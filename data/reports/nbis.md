@@ -1,4 +1,4 @@
-## NBIS Daily Briefing — 2026-12-26 20:52 HKT
+## NBIS Daily Briefing — 2026-12-27 06:21 HKT
 
 **Setup Trend: `DOWNTREND (<50D & <200D)`**
 > **Desk Alerts:** **HEAVY SHORT INTEREST (23.6% SI)** — elevated battleground tape · **REAL-RATE HEADWIND (`10Y Real 2.87%`)** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF`**
@@ -20,7 +20,7 @@
 | **Tape / Momentum** | RSI(14) **44.80** · Rel Vol **0.21x** (Avg 25.22M) · Beta 5.02 |
 | **Analyst Consensus** | **21 Buy** / 9 Hold / 0 Sell (2026-12-01) · Mean Target **$204.96** (**+115.4%**) |
 | **Insider Sentiment** | MSPR **-100.0** · Net -8,710 shares (2026-12) |
-| **Headline Sentiment** | **Mixed / Neutral** (1 bullish / 4 neutral / 1 bearish) |
+| **Headline Sentiment** | **Slightly Bearish** (0 bullish / 6 neutral / 1 bearish) |
 
 ### Institutional Relative Value & Macro Read-Across
 | Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | Sales Q/Q | GM | Debt/Eq | Short Flt |
@@ -45,17 +45,18 @@
 - **`6-K`** (2026-11-12) — [Current Report / Material Event (6-K): 1076 ER Amsterdam, the Netherlands.](https://www.sec.gov/Archives/edgar/data/1513845/000110465926126238/nbis-20261112x6k.htm)
 - **`6-K`** (2026-11-12) — [Current Report / Material Event (6-K): 1076 ER Amsterdam, the Netherlands.](https://www.sec.gov/Archives/edgar/data/1513845/000110465926126008/tm2629571d1_6k.htm)
 
-### News & Catalysts (Last 36h — 6 items)
+### News & Catalysts (Last 36h — 7 items)
 
 **Flagged Catalyst Headlines:**
+- `[EARNINGS]` `[CONTRACTS]` [CoreWeave Has a $132 Billion Revenue Backlog. How Much Could That Be Worth to Investors?](https://finnhub.io/api/news?id=23d0e99af46616244588689944aafdcdc485ec15e93c968decab4264232105d8) — _Yahoo_ (Dec 26 23:03 HKT)
 - `[CAPACITY / DC]` [SpaceX’s GPU “Payback Period Is So Short” Its Chips Pay for Themselves in a Year, per Travis Kalanick. What’s the Catch?](https://finnhub.io/api/news?id=2c5b53721ceedb04c6cff65ec1cb678001cda146919e6bfc1e7832dc6a9df2c5) — _Yahoo_ (Dec 25 21:37 HKT)
-- `[ANALYST]` [NBIS Stock Jumps Overnight As Nvidia Reveals Over 9% Stake, Analyst Sees More Upside - Stocktwits](https://news.google.com/rss/articles/CBMi3wFBVV95cUxOMGJEaW5SMTYzdjdpbkF3cm5ZcDNIUDd4M2tqXzZtQjFzN1NRSDBweG5KZ1RTaTUySHVPSUFSTHFlb3pqZWJPWFZFVjRpRGt3cGctaDJORmNTWlEyMllYQWQ2aTRTb280STNCRC0xVkN5cEdwVUdxdm9saXk5dlB1amNQWlYyUjV2em53UXZ6R0pnN0JTdVAxMkRyX21naGtHb1d3Zkkzakl0RHM5TUJLMXg2bW1ZWUdKV2hfNTJob2o3Nl9raGdldVZ2V0RJdmVpZF9SNGp5R01MQWZoa3FZ?oc=5) — _Stocktwits_ (Dec 25 20:44 HKT)
 
 **Other Recent Headlines:**
+- [A Quiet Close To The Year On Wall Street](https://finnhub.io/api/news?id=8e0fef611a0bc85a2c96e6cee7675180dae2f048bf480dc7b4d0aa5b0f9526d5) — _SeekingAlpha_ (Dec 26 19:00 HKT)
+- [Consumer Tech (Dec 21-24): Elon Musk's Neuralink Ready To Implant Device In Human, Meta Faces Sales Ban On Glasses & More](https://finnhub.io/api/news?id=db7f038d9705a265f13ebaeb47ed829939c177e9cecea464a20266557dea24cc) — _Benzinga_ (Dec 26 17:58 HKT)
 - [Oracle Is Down 38% This Year While Michael Burry Issues a ‘Could Fail’ Warning. What Would It Take to Get ORCL Stock Back to $150?](https://finnhub.io/api/news?id=d6a9ea6486d01af0147e19eb6654e013d9754c8f29b79f068f20bb72bfc69899) — _Yahoo_ (Dec 26 01:09 HKT)
 - [Nebius Is Down 68% From Its June High. What Will It Take to Get Back to $290?](https://finnhub.io/api/news?id=80479e96b9ef3ce0c40c84dc418b5030471f1017a9c51303472a6adbca3e160f) — _Yahoo_ (Dec 26 01:06 HKT)
 - [CRWV vs. NBIS: One Neocloud Stock Offers 155% Upside Heading into 2027, While the Other Sees 77% - TipRanks](https://news.google.com/rss/articles/CBMivgFBVV95cUxNSXV6UzZ6bThmeFRuMndkbW1DWTRQNW1ObS1yYTA5LWxEZnBRYUNTWVJtcW42Q2l0Z0I0cGpUOE9rR29tbW1UdFZ1UlZuU1BkZW13ZDNTX0RJMUctT0pxTE1CYnZKWkgwa0NkazJDVzB6ajk2amNfUUhlSmx4QThrTmFZTm5ETkdNZ1dsWkZ5S1F3RGtzMTl2UVRISnNXbUZfTi0yNWh0T282TE5HZEs4eTRGSl9LTXpmSWVLTGRR?oc=5) — _TipRanks_ (Dec 25 20:35 HKT)
-- [Meet the Artificial Intelligence (AI) Stock That Could Double in 2027, According to Wall Street - The Globe and Mail](https://news.google.com/rss/articles/CBMiiAJBVV95cUxNY0RwLWpwdi1tMzhVRDItXzVTdmxuSHpnM0ZLTmRyQXJWZ2xaMnkxcHQ0R1hyQTFHZmNsR2xtSTJxWEphR2VCLVM1dDg3MktLTUZpZEp2TUlNLW10RHZFOWNybnJFX3FFZzNFSDgycnh4Q3ZrRTl1UzMyMnNCVU1GVjk2TGhfN0pDV1NMNWxFQk90cVBCd1pxNDNZdXRKVjkwWTVqN3BYdGlwVFlRZmN3SHRUZklJZGVleWlJSDVoTEowSXZsbTQxWmU2LTJUUUtranJ4TGIzdzFnRFV6ZDFsdVN6dnk0RWtISERxdTlLeTZrXzI2LWJxZFBWOUNFSm9lRm5rTjMwVmc?oc=5) — _The Globe and Mail_ (Dec 25 17:32 HKT)
 
 ---
 _Automated daily monitor via GitHub Actions (`scripts/monitor_stock.py`)._

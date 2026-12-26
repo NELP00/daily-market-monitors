@@ -1,4 +1,4 @@
-## EROC Daily Briefing — 2026-12-26 20:52 HKT
+## EROC Daily Briefing — 2026-12-27 06:21 HKT
 
 **Setup Trend: `COUNTER-TREND BOUNCE (>50D, <200D)`**
 > **Desk Alerts:** **EXTREME SHORT CROWDING (56.0% SI)** — high squeeze/gap risk · **CLUSTER INSIDER SELLING (4 Form 4 sales/disposals in 14d)** · **REAL-RATE HEADWIND (`10Y Real 2.87%`)** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF`** · **EXTREME VOL (`30d IV 117%`) — size half-weight**
@@ -20,7 +20,7 @@
 | **Tape / Momentum** | RSI(14) **59.33** · Rel Vol **0.25x** (Avg 3.21M) |
 | **Analyst Consensus** | **14 Buy** / 1 Hold / 0 Sell (2026-12-01) · Mean Target **$17.67** (**+101.5%**) |
 | **Insider Sentiment** | MSPR **-27.9** · Net -445,083 shares (2026-12) |
-| **Headline Sentiment** | **Mixed / Neutral** (0 bullish / 5 neutral / 0 bearish) |
+| **Headline Sentiment** | **Mixed / Neutral** (0 bullish / 1 neutral / 0 bearish) |
 
 ### Institutional Relative Value & Macro Read-Across
 | Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | Sales Q/Q | GM | Debt/Eq | Short Flt |
@@ -45,16 +45,10 @@
 - **`8-K`** (2026-11-12) — [Current Report / Material Event (8-K): Pursuant to Section 13 or 15(d) of the Securities Exchange Act of 1934](https://www.sec.gov/Archives/edgar/data/2110029/000119312526456998/eroc-20261112.htm)
 - **`SCHEDULE 13G/A`** (2026-09-04) — [McAndrew Walter Thomas Jr. disclosed passive stake (22,587,118 shares, 31.9% stake) as of 06/11/2026](https://www.sec.gov/Archives/edgar/data/2110029/000213856826000002/0002138568-26-000002-index.html)
 
-### Latest Headlines _(No new items in the last 36h — showing most recent)_
-
-**Flagged Catalyst Headlines:**
-- `[EARNINGS]` [ERock (NYSE:EROC) Climbs 7% as Third Quarter Brings $152.8 Million in Revenue and a Return to Profit - kalkine.ca](https://news.google.com/rss/articles/CBMiygFBVV95cUxQRG5sQ2pucGZva2NLOGJueVlGLUF0bnRFVkliY3BpRkF1V0Y3TGFVVTJPNzhDUGUyQTBVSDliZkJXc0ZhblBuemZVZWk5SzBmTFh2bHFqQ3ZpeEpiSUtRRzZ5b2hVT2xzeUhIN1ZFRlJlV3hWTERScjdTSGdWQTBXdmtiY0xkNDJpbTJUUXVZM05xWjBqOS0wdWw3ZHpPRlFUQzNpX3FaRTE2RnhZRnlka2lfYkthZFJoblZRSDd1NE1aRHI2LUF5TklB?oc=5) — _kalkine.ca_ (Dec 25 04:07 HKT)
-- `[EARNINGS]` `[CAPACITY / DC]` [ERock's Q3: 3 Takeaways on Capacity and Cash](https://finnhub.io/api/news?id=a5d2c521e14f7773128e0e6b1e3b5815c191ef9d09aa0b239e74d41171e93e01) — _Yahoo_ (Dec 23 22:46 HKT)
-- `[EARNINGS]` `[CAPACITY / DC]` [ERock's Q3: 3 Takeaways on Capacity and Cash - Yahoo Finance](https://news.google.com/rss/articles/CBMimwFBVV95cUxPdzd2ZU01WURwRXJ2TEJoYkZ3WHZyZ2NBWW5SSUItc1NCTzlyS0sxOTdzcEFPRDI3MU9YcTlvdlhTWnJIVm5SeEdVck1lV1F3bWh1U216UDhIdjVOWldlWXFUQkF3ZGJNWWtZUnZHd0trWlpYZ2V1MFBVTlJCazR0c1FDMjV3V1NkSmlmS01WbjZlZlBteld6V08xQQ?oc=5) — _Yahoo Finance_ (Dec 23 22:46 HKT)
+### News & Catalysts (Last 36h — 1 items)
 
 **Other Recent Headlines:**
-- [Top ERock (EROC) Competitors 2026 - MarketBeat](https://news.google.com/rss/articles/CBMifkFVX3lxTFAtcWRTSVlkcEoyZElWcm40VGs4OVkxYTRqeWktaDF6Wi1oTnZNN0VwQ21rRkhoZjVwcjY3TFJJaGpyZlFvMFdOVk5YQzRxUDZMVW1XX2szWU0yT0pvQXZTeXEtcl9aWVlHclI5N0pSOFYxYUNaZXBUZlZQb2FsUQ?oc=5) — _MarketBeat_ (Dec 25 05:42 HKT)
-- [F1 Esports champion Leigh gets 'real world' racing chance - Formula 1](https://news.google.com/rss/articles/CBMi4AFBVV95cUxQb0dqS1h3MXl2NFlmaXdma0Zkbm9oZ0otdWFqYUZvNzNLQU9MajhIc282TnppcWRyT1NiM0t0UXhjMDJfbGJmUkNIeWMyWWd5S3h2SEFjNFJvaFNQZkpMSE9seTFxVFVWNDFSMnBaMTB2OXd3eV82cThaZ3RUMklvdWM2NmVHLVJESzhla3lMSWllUjVwS1JJajlESWIyN2JvVVVZMzJ5bXFWb082dU9vQndKZldsNHRueWlDdFA5a3laNndMMFNwaUZ0dnhudXkzMEVFc3l5eGo1QUZ2Qi0ySg?oc=5) — _Formula 1_ (Dec 24 04:25 HKT)
+- ['Sebastien was just too fast today' – Vettel loses out to Loeb in Race Of Champions final - Formula 1](https://news.google.com/rss/articles/CBMi1AFBVV95cUxPaXhpZzZaZGc5ZHowRVowMUtRQkNGMzVpQVRMTVhtRnlFR1ZCaGcxakFELWRPT2pOZkNOOGJYSW1uNzVmNWZRTjhrM25sZ2FmdkxxZDZOX0JlYmVrVXhPVVJwNEZoeWs0SUZnQmM1V2hONkcxYi1SaUhGMjllOGMxcXlfTXdtVTlKVURjUFF3eERrLWN4dUpHZE41aEIzS2RjaUlnOWZ0RzNoeGxCdjRoMkRLNWhDYnM3VWU3Z2dnVzQ4S0JZU3FSRFlyVDZ1YWFjcFRZXw?oc=5) — _Formula 1_ (Dec 25 18:27 HKT)
 
 ---
 _Automated daily monitor via GitHub Actions (`scripts/monitor_stock.py`)._

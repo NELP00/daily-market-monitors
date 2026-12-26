@@ -1,4 +1,4 @@
-## BE Daily Briefing — 2026-12-26 20:52 HKT
+## BE Daily Briefing — 2026-12-27 06:21 HKT
 
 **Setup Trend: `COUNTER-TREND BOUNCE (>50D, <200D)`**
 > **Desk Alerts:** **CLUSTER INSIDER SELLING (4 Form 4 sales/disposals in 14d)** · **REAL-RATE HEADWIND (`10Y Real 2.87%`)** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF`**
@@ -20,7 +20,7 @@
 | **Tape / Momentum** | RSI(14) **55.40** · Rel Vol **0.16x** (Avg 15.89M) · Beta 3.73 |
 | **Analyst Consensus** | **26 Buy** / 13 Hold / 1 Sell (2026-12-01) · Mean Target **$286.44** (**+34.8%**) |
 | **Insider Sentiment** | MSPR **-29.2** · Net -82,357 shares (2026-05) |
-| **Headline Sentiment** | **Bullish** (2 bullish / 10 neutral / 0 bearish) |
+| **Headline Sentiment** | **Slightly Bullish** (1 bullish / 12 neutral / 0 bearish) |
 
 ### Institutional Relative Value & Macro Read-Across
 | Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | Sales Q/Q | GM | Debt/Eq | Short Flt |
@@ -45,23 +45,24 @@
 - **`SCHEDULE 13G`** (2026-10-30) — [Vanguard Capital Management disclosed passive stake (21,769,591 shares, 7.4% stake) as of 09/30/2026](https://www.sec.gov/Archives/edgar/data/1664703/000210011926001546/0002100119-26-001546-index.html)
 - **`SCHEDULE 13G/A`** (2026-10-27) — [BlackRock, Inc. disclosed passive stake (22,229,157 shares, 7.5% stake) as of 09/30/2026](https://www.sec.gov/Archives/edgar/data/1664703/000201238326003880/0002012383-26-003880-index.html)
 
-### News & Catalysts (Last 36h — 12 items)
+### News & Catalysts (Last 36h — 13 items)
 
 **Flagged Catalyst Headlines:**
+- `[CAPACITY / DC]` [Bloom Energy’s Fremont plant expansion could lift capacity toward 5 GW - Hydrogen Fuel News](https://news.google.com/rss/articles/CBMivwFBVV95cUxPMjVhZk5CU1htYk44a0ZWbzVIMDZwc05vMlJPWWptUDJUU211WEZXR1I4ZDBTUjNmMlI1cVBUd0x6QkNSYUtwZmdkUjlYWGZwSlhIZ0g1b2VLUUlESDNsN3FMSElsMHJRRlhqQk03Z2VhV012djhUU3lTai1zNUpwdGt5UVlpS0t2S3pjWWJMUXlCM3cxMUlLcHdJTzBzcFZZZkVTeEVhdVlFU21OWllxSFpmSGhFN1AyM3RYb055dw?oc=5) — _Hydrogen Fuel News_ (Dec 26 23:50 HKT)
 - `[ANALYST]` [Bloom Energy Is Up 144% This Year as Jefferies Calls SpaceX a Key Power Catalyst. Can BE Stock Hit $250 in 2027? - The Globe and Mail](https://news.google.com/rss/articles/CBMingJBVV95cUxOX2x3a05lbG5uc3FUdnhnb1J1M0hmejhmTlc5UHhsZ0lNNEV2YzB4a2RGejR5VzF5STJpODl6OFV1d09DVEx6V0dTN2JzWmRhSFE2UFhtVGowSWxFQnl1ZFZxdTZWS042cVFkcnhzWHBCb0pmZl8zR2o4Zm1lVmphLUcwRzlGeWdDZFVibXk4Ujk2WVRqZGxhUFlVaXdEMkxhRllWY1BYVHpHbUl2WGNjUVNGUk8yMnp0MGtCRG0zNTVmSnh2R1dEWjQ2NDFtWTFCaDYyYUE5d1FWSGtIUVcyMmpWLW1qVXlIYW9pTlBNWlItLWU0MzVMOGF3aklNVHFzc2Z5ZlU2RlF1RXVCYVp2WnpjNUthVE1xSWxGd0J3?oc=5) — _The Globe and Mail_ (Dec 26 15:49 HKT)
 - `[ANALYST]` [Mizuho Sees Choppy Start to 2027, Picks Bloom Energy as Top Long, Broadcom as Safest Chip Stock - BigGo Finance](https://news.google.com/rss/articles/CBMidkFVX3lxTE4zMVZaN2dDUVgzazdva2NubEpSOWtVbjZpYWlmV1gzblp0U3U3alYxNUpYRW1Zcm9WT2I5a1hiaGxRbmZtT2Jhc0U0clljNkVNa1pzQWNveUF6TGZISHY2RzFpSmZBNXlMSllGZU1qbTd0amJZaUE?oc=5) — _BigGo Finance_ (Dec 25 20:25 HKT)
+- `[EARNINGS]` `[ANALYST]` [BE Stock Rises Overnight After Oracle Reaffirms Project Jupiter Role: Analyst Hikes Price Target On Gaining Market Acceptance Ahead Of Q3 Results - Stocktwits](https://news.google.com/rss/articles/CBMisgJBVV95cUxOYXg3YmlyVGhEWVRLSHlJYTBYU2QwS29pS05IWnhOTlVpQTRtdldfNGU1V1FiamJ6cDFnbl82dHBSQ2NoVWdhZXh6MjF2Rzh1LVRneGFxaEJHY2hVUWdrem5FNHNTSFhIMU1sY3Z5Vk5Temt2QmNKSE8wTWs0RUhMN19rVEZEbHVjejhVaEFMX01TSTZMVVQ2RWwyQTlPSVc4VF9FS0huLUJSUGZkU3NmRU9xOU5uU1U0YTRYQ3ExQmZOOFBDNFprMkthdlk5N3JqX2d2b0JiZFFyVzJwVW9kYlVER1JiY21RSXZEbXFsNkt5Ylp6WlhYc2E2dG05M1FCLTNSMHRWcG5iMHQtZUVZaWtVVURiYk9lX0s4dzV1YXF1dDlzMGxmN1R0QnRvc09lelE?oc=5) — _Stocktwits_ (Dec 25 20:03 HKT)
 - `[ANALYST]` [Mizuho Expects Choppy Start to 2027, Names Bloom Energy Top Pick and Favors Broadcom - TradingView](https://news.google.com/rss/articles/CBMi3wFBVV95cUxQZjg3Q2VjQVVNR2tpcmFONmZXT2hwa05WVzloay1oMm5CdFV0alVqcVZCTW1KVURjZDhib0FMTTZpNFAyeHRqaC1VVGVPdzVycjNJSHQyYVhBUDhtemJqc0dCRjNiZDROTUk1VEVHZzlLRzQ3YlEwYjRRSWhKc3RTbmxHVl9hR3R1bUlTanhHdzVLeHVTSzlWdDR2MzgxRG5iQ3NDQjl3Q3NDNXd5YURhN0tHbFcxVkR1V2VHdnJmUWZ4QkRDOFI4U2tqMGU1ZjNoVjRxajRndUhESHhkRktF?oc=5) — _TradingView_ (Dec 25 19:44 HKT)
-- `[ANALYST]` [Mizuho expects volatility to persist into early 2027, favors Bloom Energy and remains bullish on Broadcom - WEEX](https://news.google.com/rss/articles/CBMi9AFBVV95cUxPaldfMnlyTGpBTUtNMFN0ZElTTnhKd2lWZ2x0MS1vbmtNdEMwUWlIUDlhS1JwdEZiVkg1X08wZkM4WXlSb3FUMGNtemh4clNYZ05tMS1OLXpCYnlQZjBVTnNuUUNtVWxXUGs3d0FnN192R0tBQ3dkVWpjRmpSOGRKT202QXFWcXRobjhmTVh4NjZnSXA2QV91alQ4dk01Q0R3YVR3YkhEcnRWOU4zcmlzMTJXSmtYcDNLMzhCR0Fyc0l2LWoteWtzQzEtQzdQYzJlTDBySkIzSDhRM0o0ZFFGR0FTOHFFVlpzNjVFSWh4bXdBbFgt?oc=5) — _WEEX_ (Dec 25 16:43 HKT)
-- `[ANALYST]` [Mizuho expects volatility to persist at the start of 2027, with Bloom Energy (BE.US) as the top pick and a positive outlook on Broadcom (AVGO.US). - Moomoo](https://news.google.com/rss/articles/CBMiowFBVV95cUxNZDE3cjV2MVdjVEZaRFdFYjZUMWwtS0ZDd1FXY0Zqb21hNWhXUmZ2U1lWTmVXc25Vb3V0bDV2dDRmcVJKMWM0SExxMk0yUU53VTBVd2hRTVlCTkgya0phdEJ5ck1MMUdXTU5KNHF6MmdDbGVRU0tSR3FtOWJOclNlLVZsNWMycUxtZkpwb1hIV2g2NlM1OHRFMkt2MGlXOGVCelVR?oc=5) — _Moomoo_ (Dec 25 13:52 HKT)
 
 **Other Recent Headlines:**
+- [Oracle’s Cash Burn Ends Within “Another 10 Months,” per Jim Lebenthal. Michael Burry Thinks It Could Fail. Who’s Right?](https://finnhub.io/api/news?id=79aaa4876c221d0e9832eaf615e06766034de799dbdc0113222e3e5b84343c83) — _Yahoo_ (Dec 26 22:38 HKT)
 - [Bloom Energy stock enters KASE Global as STOXX indexes remove it - AD HOC NEWS](https://news.google.com/rss/articles/CBMixgFBVV95cUxPS1hMVUVnZmd0NnhoVnk5OGpxeVJSX3A1Q205VFY0OVVpY1BqSUNJb0pWTWg4VW8tM3ZMYWEyWFZxMjVOZXp1c0FwbnZUbjJzYS1XcFNkaHNqc3ZLU1ZqOU1CYWoxdlhmdUpLb1p0SDZEVnVjN0EwX0VSY2ZyWjRySjdLTFJITmpSYTBndmc4NXpTZW9tYk1XOUhuM3pfSGV2WkJSbDVQTkt6TjY4MDNpRmxHSUxIUlJmdy1jNXpQU1VWRkRqUXc?oc=5) — _AD HOC NEWS_ (Dec 26 17:42 HKT)
 - [Bloom Energy: Faster To Power, Easier To Permit (NYSE:BE) - Seeking Alpha](https://news.google.com/rss/articles/CBMijwFBVV95cUxNSXdqeHc0alB0Rl9Mc2dXUEZPSmN0WG8zTllnUEdzN1NFTFdiSFNpMUVnSEN4bUIzSEpSX2F3enF5WS1uM21TX09rR19JTnFDNlA1LThaaUhqUXNGR1BPUDhMZ1lmT3h2MXV5bnVhWmRqeS1LbUJYUnlaaGNrajByUHlSME5sYm9wMWk3bHhDMA?oc=5) — _Seeking Alpha_ (Dec 26 16:18 HKT)
 - [Bloom Energy Corporation (NYSE:BE) Stock Now Rated "Moderate Buy" by Wall Street Analysts - MarketBeat](https://news.google.com/rss/articles/CBMi4wFBVV95cUxQM2Q4YzY1a2FpaWsyNF9oX2hxd2RnVF9vR0ZxdG9sVnFGWHNHVVFJb3RZVGwzWFVyaGtyV0pzdzhTQ1VXd0Q3NnJmLVpYR2pnRnRWTEhZd1ZlR1A3VU1XT3BFRWJLYkJuZzNQNjkwcGVOWjlnRWg2RFJRbUVzSWNFc3pZdGZmb1E0TTBOWFVza2hGcEhLSzhCcmxoSko5aFNfMk9UZnpHZnFZYnA0Zl8tQU5yUUhIUDE5YUt3VzlaNDhZSXQ2SVhsQkxpR0xzV1dhbDYyUnZYeEpXbUhBZzBNY0xlQQ?oc=5) — _MarketBeat_ (Dec 26 15:47 HKT)
+- [Bloom Energy Corporation (BE) Stock forecasts - Yahoo Finance UK](https://news.google.com/rss/articles/CBMilAFBVV95cUxQcXpVMFA3Y2tjeFpSeWxZeVFfTWxEZEt5N1RKbFFGQ21uUjFjaFJmN19DMUh2bUk5dVc2ZW5qNUdKb1NmQm9pbVZQenpHTjNaSVJnZ1AxM1ZmS2pTTWNoX3RpanU4SEZ3TV9TSTRQdHAzRnRSTHdMV2NFRjhlclQyaWJKLUlEd1hzOUEzTURUUjdRV3F0?oc=5) — _Yahoo Finance UK_ (Dec 26 12:03 HKT)
 - [Bloom Energy: Faster To Power, Easier To Permit](https://finnhub.io/api/news?id=c17502d4769bd52f3444d4d8ec82e4c7b9965184aaea2e236204d0bdc8b5885b) — _SeekingAlpha_ (Dec 26 11:18 HKT)
 - [Bloom Energy is up 144% in 2026 as SpaceX deman... - Pluang](https://news.google.com/rss/articles/CBMiiwFBVV95cUxOLVUyaVVGV3JYczZzR2p2TFhXQl9RLWJoQUhQeHM1blBmdkQ2MldnSWNvUWVJakI2eXRxRThOVkNLbWxmOW5yci1GQzV2Yk5QRnNUQVNPdTkzbWpkTFlaYjg5UG9rTW5UZUFXWWJBdmh6T1pYN1d0M0IzaWthNlNuaENrbEJkdEJjbnVV?oc=5) — _Pluang_ (Dec 26 01:36 HKT)
-- [NIMBY Pushback to Data Centers a Boon for Bloom Energy, CEO Says - EnergyNow.com](https://news.google.com/rss/articles/CBMimgFBVV95cUxNUmVnMDE5RDcyTWRBSXRzTnpkcFRZRVdDSnlyWkRYZ0sxU19wM2otYk1iU1cyR0txb1pIWkZuR1NRS0VXdGJnaDFCRC1pLTNZM2RZVUljTVJHUkFJdlNZaFV3YmZoTXh6M1ZwYWhZZGhfN1dMc2FBdURoYS1oanFIWXJXMHVJbkNHbGFrQnpFeHctcl9PSXhmWERR?oc=5) — _EnergyNow.com_ (Dec 25 17:09 HKT)
-- [Bloom Energy’s S&P 500 Entry Could Bring A New Wave Of Buyers, Says Clear Street — Projects 20% Upside In BE Stock - Stocktwits](https://news.google.com/rss/articles/CBMixgFBVV95cUxPdUk0NWFwLUI5VlpTcHVsRHFfY0hRQkh0R2pOdmdWcDFQc0ZZb2p0VXBhLXdzSmQ5bWFNSWEtWDhMSmNMYktDaHY0bTdZN1J1S2JYLUozRFRySzRNRjMwVl9yanhyemY4SHVnM0pTY09qQmVYR1lOcEgzYkVmS2hKazhWX0FUcVJkQWd5NFQ4ZnZfak1POWNSZ24waHpFNGxFaDhKaWpreWpyV0Z0MVVpOC1YNUpNVmViRTljdlltMEVXOGJfdkE?oc=5) — _Stocktwits_ (Dec 25 17:05 HKT)
+- [NIMBY Pushback to Data Centers a Boon for Bloom Energy, CEO Says - EnergyNow.com](https://news.google.com/rss/articles/CBMimgFBVV95cUxNUmVnMDE5RDcyTWRBSXRzTnpkcFRZRVdDSnlyWkRYZ0sxU19wM2otYk1iU1cyR0txb1pIWkZuR1NRS0VXdGJnaDFCRC1pLTNZM2RZVUljTVJHUkFJdlNZaFV3YmZoTXh6M1ZwYWhZZGhfN1dMc2FBdURoYS1oanFIWXJXMHVJbkNHbGFrQnpFeHctcl9PSXhmWERR?oc=5) — _EnergyNow.com_ (Dec 25 21:03 HKT)
 
 ---
 _Automated daily monitor via GitHub Actions (`scripts/monitor_stock.py`)._

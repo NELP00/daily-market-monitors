@@ -1,4 +1,4 @@
-## RKT Daily Briefing — 2026-12-26 20:52 HKT
+## RKT Daily Briefing — 2026-12-27 06:22 HKT
 
 **Setup Trend: `UPTREND (>50D & >200D)`**
 > **Desk Alerts:** **DILUTION / EQUITY FILING (`S-8` in 30d)** · **REFI FREEZE HEADWIND (`10Y UST 5.04%`)** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF`**
@@ -20,7 +20,7 @@
 | **Tape / Momentum** | RSI(14) **57.82** · Rel Vol **0.19x** (Avg 42.83M) · Beta 2.24 |
 | **Analyst Consensus** | **11 Buy** / 9 Hold / 0 Sell (2026-12-01) · Mean Target **$16.62** (**+6.3%**) |
 | **Insider Sentiment** | MSPR **-99.9** · Net -42,917,315 shares (2026-12) |
-| **Headline Sentiment** | **Mixed / Neutral** (0 bullish / 3 neutral / 0 bearish) |
+| **Headline Sentiment** | **Mixed / Neutral** (0 bullish / 5 neutral / 0 bearish) |
 
 ### Institutional Relative Value & Macro Read-Across
 | Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | Sales Q/Q | GM | Debt/Eq | Short Flt |
@@ -43,12 +43,16 @@
 - **`SCHEDULE 13G/A`** (2026-11-16) — [T. Rowe Price Associates, Inc. disclosed passive stake (62,640,614 shares, 3.3% stake) as of 09/30/2026](https://www.sec.gov/Archives/edgar/data/1805284/000008025526000715/0000080255-26-000715-index.html)
 - **`SCHEDULE 13G/A`** (2026-11-13) — [Capital World Investors disclosed passive stake (69,951,866 shares, 3.7% stake) as of 09/30/2026](https://www.sec.gov/Archives/edgar/data/1422849/000142284926000194/0001422849-26-000194-index.html)
 
-### News & Catalysts (Last 36h — 3 items)
+### News & Catalysts (Last 36h — 5 items)
+
+**Flagged Catalyst Headlines:**
+- `[ANALYST]` [What Is JPMorgan Looking Toward at Rocket Companies (RKT)?](https://finnhub.io/api/news?id=87e1cf4cd2e93675fb005f073253828dd27bc63dfbd06328bbd7c067ba6cffea) — _Yahoo_ (Dec 27 05:30 HKT)
+- `[ANALYST]` [What Is JPMorgan Looking Toward at Rocket Companies (RKT)? - Yahoo Finance](https://news.google.com/rss/articles/CBMiqAFBVV95cUxPUlo5cTR5T0xtaEZiSWVseGh2ZlFEN1Z2bXVQXzBvcnYtX2N1OFR5ekpfaVF3YVNfVV8yVGRhZW4yekxiNlYzbmc3czd3dFgxX1lFT216SWEzMi03UFFsVWI1MmZDNU1BQ2dPUmdJdVBGNWtlbk03ZWdiaWl2WEhVczgya29iZzZoOHliWlg2UjJLb2t0d2FOcElYdXlTZzNQMkttWEltRUE?oc=5) — _Yahoo Finance_ (Dec 27 05:30 HKT)
 
 **Other Recent Headlines:**
+- [Promising Fintech Stocks To Follow Now - December 25th - MarketBeat](https://news.google.com/rss/articles/CBMisAFBVV95cUxQMlRVNjBBYXVkS0xWM1lsRDN5OHVDLXV1OXhFMmQteU5iZWU4cWRqWXk4UGhvM2doZmQya3Q1cnowNDJ6RFBJcjRORVRxR0hFVjI4SzlJVTF3RzIwcUhJQTRqTXItcjZ5Y1l4MHNac1p6QmhFd1V0V0ZkSElBcW9JWTcwUkRwUWdVR0U1cy1rUjRGQmw0a25hNllUdFcxUlpCbzhGVmd2RFFrOFFpeUd6MQ?oc=5) — _MarketBeat_ (Dec 26 04:13 HKT)
 - [RKT Stock Eyes Third Straight Week Of Gains On Upcoming S&P 500 Inclusion - Stocktwits](https://news.google.com/rss/articles/CBMi2AFBVV95cUxPWlNFYUd5cWxuSk1GVk5hWnJLendzZFhfWWlGTENNRHptQUlfUEpQMXAwMkppQmdOUjlxa2xtQ3JaN2NINWw1TnJ6ei1YYWpfNnJkcU0zcElCMU1SVjBnTTlnSXc3X2IwenJ5Z1FxZmpIWnNFVTdIYlRtaWNtc2tDallORVNOWVlCUkxXdkdGaDd0NGhVeVgzT2dRYWVSeUlBZm9oWlpodjkyd2NDM0NSaFlULVpGTUptNWljV0daNVRPN3lJTGVTSzJ5NTROaGJTUnBiRFp3MVI?oc=5) — _Stocktwits_ (Dec 26 00:40 HKT)
 - [Rocket Companies, Inc. (RKT) stock price, news, quote and history - Yahoo Finance UK](https://news.google.com/rss/articles/CBMiUEFVX3lxTE5PR2RlV2dIaXgxYllpcE56NC05WmlHaDRHaEJKUm9NLVFwSzlvd2U4ajVLU2NiaXJPdGVoRTNxbkxaVk9ZaGhkY1lueGZNRUdp?oc=5) — _Yahoo Finance UK_ (Dec 26 00:18 HKT)
-- [5 Stocks Jim Cramer Has Warned Are Too Expensive](https://finnhub.io/api/news?id=45f4c1f6266b7a042e1ab25abc76cad71978c07ecd8f8eb55311816614aa00ff) — _Yahoo_ (Dec 25 11:47 HKT)
 
 ---
 _Automated daily monitor via GitHub Actions (`scripts/monitor_stock.py`)._
