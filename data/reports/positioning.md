@@ -1,4 +1,4 @@
-## Systematic Flows & Positioning Daily Briefing — 2026-12-26 23:52 HKT
+## Systematic Flows & Positioning Daily Briefing — 2026-12-27 06:58 HKT
 
 **Positioning Regime: `FRAGILE / TRIGGER CLIFF`**
 > **Desk Stance:** Headline VIX looks calm, but `SPY`/`QQQ` sit near 50D/200D CTA flip levels with elevated tail hedging (`SKEW`), AI-beta (`SMH`/`MTUM`) drawdown and single-digit `COR1M` dispersion pinch. Avoid chasing breakouts; keep tight net beta, stage entries on confirmed support holds, and fund cheap index puts.
@@ -90,7 +90,7 @@
 _Note: CFTC COT is published Fridays for Tuesday close (3–5d lag). Short `ZN`/`ES` Lev Funds offsetting Asset Mgr longs reflect cash-futures basis/hedge books rather than pure directional bearishness; `VIX` (`1170E1`) tracks short-vol squeeze risk and `JPY` (`097741`) tracks carry-funding vulnerability._
 
 ### 5. Mechanical Flow Calendar & Active Watchlist Transmission (`NBIS`, `BE`, `EROC`, `RKT`)
-- **Quarter/Year-End Rebalance:** 5d to `2026-12-31` — pension/target-date equity-vs-bond rebalance flows.
+- **Quarter/Year-End Rebalance:** 4d to `2026-12-31` — pension/target-date equity-vs-bond rebalance flows.
 - **Buyback Blackout Window:** Discretionary corporate buyback bid reduced ahead of quarterly earnings (10b5-1 plans only).
 - **Thin Liquidity Tape:** SPY RelVol **0.29x** avg — compressed headline VIX can mask sharp air-pocket gap risk.
 - **Active Book Read-Across:** High-beta AI/power names (`NBIS`, `BE`) carry ~1.8–2.5x sensitivity to `SMH` (-15.2% vs 200D) and `ORCL`/`CRWV` 5Y CDS (356/1154 bp); rate-sensitive housing (`RKT`) is governed by 10Y Real Yield (2.87%); energy midstream (`EROC`) offers lower-beta cash-flow shelter when growth/momentum pods unwind.
