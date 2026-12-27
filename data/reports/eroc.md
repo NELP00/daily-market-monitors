@@ -1,4 +1,4 @@
-## EROC Daily Briefing — 2026-12-27 06:21 HKT
+## EROC Daily Briefing — 2026-12-28 06:23 HKT
 
 **Setup Trend: `COUNTER-TREND BOUNCE (>50D, <200D)`**
 > **Desk Alerts:** **EXTREME SHORT CROWDING (56.0% SI)** — high squeeze/gap risk · **CLUSTER INSIDER SELLING (4 Form 4 sales/disposals in 14d)** · **REAL-RATE HEADWIND (`10Y Real 2.87%`)** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF`** · **EXTREME VOL (`30d IV 117%`) — size half-weight**
@@ -45,10 +45,16 @@
 - **`8-K`** (2026-11-12) — [Current Report / Material Event (8-K): Pursuant to Section 13 or 15(d) of the Securities Exchange Act of 1934](https://www.sec.gov/Archives/edgar/data/2110029/000119312526456998/eroc-20261112.htm)
 - **`SCHEDULE 13G/A`** (2026-09-04) — [McAndrew Walter Thomas Jr. disclosed passive stake (22,587,118 shares, 31.9% stake) as of 06/11/2026](https://www.sec.gov/Archives/edgar/data/2110029/000213856826000002/0002138568-26-000002-index.html)
 
-### News & Catalysts (Last 36h — 1 items)
+### Latest Headlines _(No new items in the last 36h — showing most recent)_
 
 **Other Recent Headlines:**
-- ['Sebastien was just too fast today' – Vettel loses out to Loeb in Race Of Champions final - Formula 1](https://news.google.com/rss/articles/CBMi1AFBVV95cUxPaXhpZzZaZGc5ZHowRVowMUtRQkNGMzVpQVRMTVhtRnlFR1ZCaGcxakFELWRPT2pOZkNOOGJYSW1uNzVmNWZRTjhrM25sZ2FmdkxxZDZOX0JlYmVrVXhPVVJwNEZoeWs0SUZnQmM1V2hONkcxYi1SaUhGMjllOGMxcXlfTXdtVTlKVURjUFF3eERrLWN4dUpHZE41aEIzS2RjaUlnOWZ0RzNoeGxCdjRoMkRLNWhDYnM3VWU3Z2dnVzQ4S0JZU3FSRFlyVDZ1YWFjcFRZXw?oc=5) — _Formula 1_ (Dec 25 18:27 HKT)
+- ['Sebastien was just too fast today' – Vettel loses out to Loeb in Race Of Champions final - Formula 1](https://news.google.com/rss/articles/CBMi1AFBVV95cUxOQkZsMVFhdkR5SDI3TUN0ME9GVHJGQUFhYlJ0Y3dOTHBwMUZsbWlOTHlPbDhlcG9FNFJGT3JBSVZSNHVtam9yQWw5UW1VRTdsT2Q3UUNMTUI2OVkyUmgzc1ZSelVLLVJ5Tk0zOWJqblMzRmRkdndzc0c3enN3d1Vja2I2ZncyakJhcFhkb0xWRlQ4YXlJUHd3clNyaHd2SmxHc3lZRHltLUlzRWV1S0RtMWY1WGZkWkJJcklZdmRuck5TdWNtaFlCemFKQ2JZZk1mNjRuUQ?oc=5) — _Formula 1_ (Dec 26 02:06 HKT)
+
+### Coverage Boundary — What Free Public Data Cannot Observe
+- **Real-Time Short Borrow Utilization & Cost-to-Borrow (`CTB`) (Lagged):** Public Short Interest updates twice monthly with a ~10–14d settlement lag; live shares-on-loan, borrow-fee spikes, and prime-broker recall squeeze risk require IBKR SLB, ORTEX, or S3 Partners.
+- **Signed Options Flow & Strike-Level Dealer Gamma (`GEX`) (Unsigned):** OptionCharts volume, IV, and OI do not separate customer buy-to-open from sell-to-open direction or map exact dealer gamma flip strikes (requires paid OPRA / CBOE Open-Close data).
+- **Consensus Estimate Revision Velocity & Buy-Side Whispers (Snapshot Only):** Finviz/Finnhub report static consensus targets and trailing multiples rather than daily FactSet/Visible Alpha NTM revenue/EBITDA revision trends or buy-side whisper expectations.
+- **Dark-Pool Institutional Blocks, Pod Crowding & Channel Checks (Invisible):** Off-exchange institutional block direction, prime-brokerage hedge-fund crowding, and customer/supply-chain checks are not observable in free public feeds.
 
 ---
 _Automated daily monitor via GitHub Actions (`scripts/monitor_stock.py`)._

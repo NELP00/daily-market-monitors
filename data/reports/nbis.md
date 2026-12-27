@@ -1,4 +1,4 @@
-## NBIS Daily Briefing — 2026-12-27 06:21 HKT
+## NBIS Daily Briefing — 2026-12-28 06:23 HKT
 
 **Setup Trend: `DOWNTREND (<50D & <200D)`**
 > **Desk Alerts:** **HEAVY SHORT INTEREST (23.6% SI)** — elevated battleground tape · **REAL-RATE HEADWIND (`10Y Real 2.87%`)** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF`**
@@ -14,13 +14,13 @@
 | **Execution & Risk Sizing** | Triggers: 20D **$96.14** / 50D **$121.36** / 200D **$179.60** · 1σ 1W Move **±$11.23** (±11.8%) · ATR(14) $10.04 · Est. 1M RV **81.3%** · VRP **+3.8%** (Fairly priced vs RV) |
 | **Earnings Calendar** | Nov 12 BMO _(past — awaiting next date)_ |
 | **Short Interest** | **23.60%** of float · 57.55M shares · 2.28 days to cover |
-| **Ownership** | Institutional **57.82%** · Insider **16.75%** |
+| **Ownership** | Institutional **57.83%** · Insider **16.75%** |
 | **Options Flow** | **84.52K** contracts (Dec 24, 2026) · Put/Call Vol **0.71** |
 | **Options OI & IV** | OI **1.79M** (30d avg 1.92M) · P/C OI **0.97** · 30d IV **85.1%** (IV Rank **14**) |
 | **Tape / Momentum** | RSI(14) **44.80** · Rel Vol **0.21x** (Avg 25.22M) · Beta 5.02 |
 | **Analyst Consensus** | **21 Buy** / 9 Hold / 0 Sell (2026-12-01) · Mean Target **$204.96** (**+115.4%**) |
 | **Insider Sentiment** | MSPR **-100.0** · Net -8,710 shares (2026-12) |
-| **Headline Sentiment** | **Slightly Bearish** (0 bullish / 6 neutral / 1 bearish) |
+| **Headline Sentiment** | **Mixed / Neutral** (0 bullish / 9 neutral / 0 bearish) |
 
 ### Institutional Relative Value & Macro Read-Across
 | Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | Sales Q/Q | GM | Debt/Eq | Short Flt |
@@ -45,18 +45,26 @@
 - **`6-K`** (2026-11-12) — [Current Report / Material Event (6-K): 1076 ER Amsterdam, the Netherlands.](https://www.sec.gov/Archives/edgar/data/1513845/000110465926126238/nbis-20261112x6k.htm)
 - **`6-K`** (2026-11-12) — [Current Report / Material Event (6-K): 1076 ER Amsterdam, the Netherlands.](https://www.sec.gov/Archives/edgar/data/1513845/000110465926126008/tm2629571d1_6k.htm)
 
-### News & Catalysts (Last 36h — 7 items)
+### News & Catalysts (Last 36h — 9 items)
 
 **Flagged Catalyst Headlines:**
 - `[EARNINGS]` `[CONTRACTS]` [CoreWeave Has a $132 Billion Revenue Backlog. How Much Could That Be Worth to Investors?](https://finnhub.io/api/news?id=23d0e99af46616244588689944aafdcdc485ec15e93c968decab4264232105d8) — _Yahoo_ (Dec 26 23:03 HKT)
-- `[CAPACITY / DC]` [SpaceX’s GPU “Payback Period Is So Short” Its Chips Pay for Themselves in a Year, per Travis Kalanick. What’s the Catch?](https://finnhub.io/api/news?id=2c5b53721ceedb04c6cff65ec1cb678001cda146919e6bfc1e7832dc6a9df2c5) — _Yahoo_ (Dec 25 21:37 HKT)
 
 **Other Recent Headlines:**
+- [“At Least Four Neocloud Acquisitions” Are Coming in 2027, per SemiAnalysis. So Where Does That Leave Nebius and IREN?](https://finnhub.io/api/news?id=38ed6c79b490b6b0a4c7640e3c74165f6c46b27df19ebbedf8fc0f74b4cb97a0) — _Yahoo_ (Dec 28 02:06 HKT)
+- [NBIS Breaks Below $117.82 Support - Stock Traders Daily](https://news.google.com/rss/articles/CBMiwwFBVV95cUxPb3hPb1E1MG80VEh4ZU93a2l4U1RMc2dsLVRHMG5JRGNFUm81d0xjQ3N4eXZON3pSWXIwSVlKYWRrLThGcHduNlFOc1ZHb1U1NFlQNHB6QXhib1EyZmcyakdlRC1LMnN5cUJwTE13czVxcGtuWE5qN0hNRl81TEYzc2JMR1NlSmlDRTB5NE9ISlZmeERqQzJ4ZDlUS0dTUWtaTmJkNWFzVEVSQUV6dXE0OGNfeGpBeTh1N1VxRXNFaXB4eE0?oc=5) — _Stock Traders Daily_ (Dec 28 01:54 HKT)
+- [Anthropic Pays SpaceX Up to 3.6x Cloud Rates, per Citi. Can SpaceX Keep Selling Compute “at a Premium”?](https://finnhub.io/api/news?id=6e88c893eae10b9159babc9831e5a8928189e05729800a073463f8acc53b3ed0) — _Yahoo_ (Dec 27 22:06 HKT)
+- [Why Nebius Stock Is Likely to Struggle in 2027](https://finnhub.io/api/news?id=e1d3904debd5e35e6f166492508697183b674435ffb6bb2c8132d39597ae8db3) — _Yahoo_ (Dec 27 17:35 HKT)
+- [Why Nebius Stock Is Likely to Struggle in 2027 - The Motley Fool](https://news.google.com/rss/articles/CBMikwFBVV95cUxNOGQ1XzBoWmlCYzBISkczbWQxZS1nd0hpdmk2bUctc2ktaWs1T1pDRWlZVUF5Q2ZONzBobTd0Z2U5S3JoMHZ1bkxyN3k2UmxRZUF6YkxaTTI5Z09pTUJXMm8xTDd4X1dGTkdrOGRUY1J1SjFGX282LVZLWVlJNHJRdjlQZWxobmFXWWhpUDlHNTI2WjA?oc=5) — _The Motley Fool_ (Dec 27 17:15 HKT)
+- [Nebius Group (NBIS), What Is Driving Fresh Attention Now? - Simply Wall St](https://news.google.com/rss/articles/CBMiwgFBVV95cUxNSnB3TmRjcTZFSTBpRG1SdmFKVUs5TkR5aHBFWTU1RVMyN05sQVFsR2lZVWV4bnRSVWNQQjNvakV0ZFFoVmF5dzJoYmprUjhjYzdlUXVXZmtWUWV4M1BhWXk5ZzhGWjhMc19PblBNam1iYUZHaXlVUjVoVVlGVFJmVmxGc0dmM2tYZDB1NzV5V1hiVXZ0ZzJjYTFpMHRwNVJXN3ZKb2R0S1lmbEF0LVJMbVdVT1VBb2JicnlHcnNFZTExZ9IBxwFBVV95cUxQSXhpQUx3R1dhNDB2TkdzN0c5TmpzNXdDbWg0dnNmaHlYV2JMdU8zQ3FlV2VKd1NUMHYxWHNxWUFNbDlwWDNrODlOdjMxRkFWSDRjYjNTSDJFWlhYMDY2NjFRakhpUEFjLUFsQ3FwN0RsaE1TT2hHOEprVWdJNjB4clI3d1RGczdFV29vQXhRYThvMkNjaHJ3WURFMXpJZ3ZFSnA1cXJJRy1oXzJDUTIzOEw2TC05dFhyOTNnSTVFT0NkTUxHMlZ3?oc=5) — _Simply Wall St_ (Dec 27 17:12 HKT)
+- [Michael Burry Swaps MU, NBIS, NVDA, PLTR Shorts For Puts — Says AI Bubble May Burst ‘Sooner Than Later’ - Stocktwits](https://news.google.com/rss/articles/CBMi8gFBVV95cUxQS1E5NUVzX1RaZUNrSFpnTm82UkdUWHR6LXIxQVN1YVJYcVBodmx6eVpsLVE0RkhvM053NjdwcTV2S1VsZTFwQl85amNIY2hYd3l5M3VCLXRfNFlpRWg3TnFyRmxDXzBjWUxjRThxS0dmRjUydTdzQzB2RlNUWUloeklMbE1sQndrRTFSM21DT1B4djFvb1c3Ynd1WHJySVgwRDY4Y0pxT3ZsM2hld0dnbHpRcTB2RnZaSDlibHZKQUdJRUQwc2RibHEzdTBrV0RhSGRWcGVEdlprNWRVdTF4cW9STllLRjJyVTRBYWFjVHZuQQ?oc=5) — _Stocktwits_ (Dec 26 23:42 HKT)
 - [A Quiet Close To The Year On Wall Street](https://finnhub.io/api/news?id=8e0fef611a0bc85a2c96e6cee7675180dae2f048bf480dc7b4d0aa5b0f9526d5) — _SeekingAlpha_ (Dec 26 19:00 HKT)
-- [Consumer Tech (Dec 21-24): Elon Musk's Neuralink Ready To Implant Device In Human, Meta Faces Sales Ban On Glasses & More](https://finnhub.io/api/news?id=db7f038d9705a265f13ebaeb47ed829939c177e9cecea464a20266557dea24cc) — _Benzinga_ (Dec 26 17:58 HKT)
-- [Oracle Is Down 38% This Year While Michael Burry Issues a ‘Could Fail’ Warning. What Would It Take to Get ORCL Stock Back to $150?](https://finnhub.io/api/news?id=d6a9ea6486d01af0147e19eb6654e013d9754c8f29b79f068f20bb72bfc69899) — _Yahoo_ (Dec 26 01:09 HKT)
-- [Nebius Is Down 68% From Its June High. What Will It Take to Get Back to $290?](https://finnhub.io/api/news?id=80479e96b9ef3ce0c40c84dc418b5030471f1017a9c51303472a6adbca3e160f) — _Yahoo_ (Dec 26 01:06 HKT)
-- [CRWV vs. NBIS: One Neocloud Stock Offers 155% Upside Heading into 2027, While the Other Sees 77% - TipRanks](https://news.google.com/rss/articles/CBMivgFBVV95cUxNSXV6UzZ6bThmeFRuMndkbW1DWTRQNW1ObS1yYTA5LWxEZnBRYUNTWVJtcW42Q2l0Z0I0cGpUOE9rR29tbW1UdFZ1UlZuU1BkZW13ZDNTX0RJMUctT0pxTE1CYnZKWkgwa0NkazJDVzB6ajk2amNfUUhlSmx4QThrTmFZTm5ETkdNZ1dsWkZ5S1F3RGtzMTl2UVRISnNXbUZfTi0yNWh0T282TE5HZEs4eTRGSl9LTXpmSWVLTGRR?oc=5) — _TipRanks_ (Dec 25 20:35 HKT)
+
+### Coverage Boundary — What Free Public Data Cannot Observe
+- **Real-Time Short Borrow Utilization & Cost-to-Borrow (`CTB`) (Lagged):** Public Short Interest updates twice monthly with a ~10–14d settlement lag; live shares-on-loan, borrow-fee spikes, and prime-broker recall squeeze risk require IBKR SLB, ORTEX, or S3 Partners.
+- **Signed Options Flow & Strike-Level Dealer Gamma (`GEX`) (Unsigned):** OptionCharts volume, IV, and OI do not separate customer buy-to-open from sell-to-open direction or map exact dealer gamma flip strikes (requires paid OPRA / CBOE Open-Close data).
+- **Consensus Estimate Revision Velocity & Buy-Side Whispers (Snapshot Only):** Finviz/Finnhub report static consensus targets and trailing multiples rather than daily FactSet/Visible Alpha NTM revenue/EBITDA revision trends or buy-side whisper expectations.
+- **Dark-Pool Institutional Blocks, Pod Crowding & Channel Checks (Invisible):** Off-exchange institutional block direction, prime-brokerage hedge-fund crowding, and customer/supply-chain checks are not observable in free public feeds.
 
 ---
 _Automated daily monitor via GitHub Actions (`scripts/monitor_stock.py`)._
