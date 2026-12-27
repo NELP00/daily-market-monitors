@@ -31,17 +31,7 @@ All 6 monitors run daily on GitHub Actions, post to rolling GitHub Issues, and p
 
 ---
 
-## 3. Using Gemini Skills & Playbooks (`playbooks/`)
-
-1. Open **[gemini.google.com](https://gemini.google.com)** *(works in Hong Kong)* → **Skills** (or **Gems**) and paste a prompt from [`playbooks/04-gemini-notebooks-and-thesis-hubs.md`](./playbooks/04-gemini-notebooks-and-thesis-hubs.md) or [`playbooks/02-chrome-skills-prompts.md`](./playbooks/02-chrome-skills-prompts.md).
-2. On **[daily-market-monitors.cloud.run](https://daily-market-monitors.cloud.run)**, click a **✨ Copy for Gemini** button (or open a `/brief/<hub>` URL) and paste straight into Gemini — 100% of your live numbers intact, no file uploads needed.
-3. Optional Google Sheets live comps & intraday alerts: [`playbooks/01-google-sheets-ai-comps.md`](./playbooks/01-google-sheets-ai-comps.md) · [`playbooks/03-search-alerts-and-calendar-agent.md`](./playbooks/03-search-alerts-and-calendar-agent.md).
-
-> **Privacy:** Never upload raw IBKR brokerage CSVs to Gemini, Google Sheets, or any external tool.
-
----
-
-## 4. Agent Skills Workflow & Quality Gates (`.agents/skills/`)
+## 3. Agent Skills Workflow & Quality Gates (`.agents/skills/`)
 
 Coding agents (Antigravity, `/swarm` workers, and compatible agents) automatically discover [`AGENTS.md`](./AGENTS.md) and load specialized runbooks from [`.agents/skills/`](./.agents/skills) across a 5-stage lifecycle:
 
@@ -72,3 +62,13 @@ for f in scripts/monitor_*.py; do grep -q "Coverage Boundary" "$f" || { echo "MI
 node --check web/server.js && node --check web/app.js
 dotnet test
 ```
+
+---
+
+## 4. Using Gemini Skills & Playbooks (`playbooks/`)
+
+1. Open **[gemini.google.com](https://gemini.google.com)** *(works in Hong Kong)* → **Skills** (or **Gems**) and paste a prompt from [`playbooks/04-gemini-notebooks-and-thesis-hubs.md`](./playbooks/04-gemini-notebooks-and-thesis-hubs.md) or [`playbooks/02-chrome-skills-prompts.md`](./playbooks/02-chrome-skills-prompts.md).
+2. On **[daily-market-monitors.cloud.run](https://daily-market-monitors.cloud.run)**, click a **✨ Copy for Gemini** button (or open a `/brief/<hub>` URL) and paste straight into Gemini — 100% of your live numbers intact, no file uploads needed.
+3. Optional Google Sheets live comps & intraday alerts: [`playbooks/01-google-sheets-ai-comps.md`](./playbooks/01-google-sheets-ai-comps.md) · [`playbooks/03-search-alerts-and-calendar-agent.md`](./playbooks/03-search-alerts-and-calendar-agent.md).
+
+> **Privacy:** Never upload raw IBKR brokerage CSVs to Gemini, Google Sheets, or any external tool.
