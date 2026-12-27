@@ -1,0 +1,56 @@
+name: CI Quality Gates
+
+# Runs the same gates documented in AGENTS.md / the monitor-web-contract-qa skill.
+# Daily data commits carry [skip ci] and only touch data/, so they never trigger this workflow.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'data/**'
+      - 'playbooks/**'
+      - 'docs/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-and-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Python syntax & unit tests
+        run: |
+          python3 -m py_compile scripts/*.py
+          python3 -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Cross-layer gates (Coverage Boundary, CSV allowlist, SVG chain, crons, deps, secrets, skills)
+        run: python3 scripts/verify_gates.py
+
+      - name: Dashboard syntax & Markdown -> summary contract
+        run: |
+          node --check web/server.js
+          node --check web/app.js
+          node tests/check_summary_contract.js
+
+  dotnet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet test --nologo

@@ -28,14 +28,23 @@ Use this skill when adding a new daily market monitor, modifying an existing `sc
    - **CRITICAL:** Root `.gitignore` ignores `*.csv` by default — always add `!data/<id>-history.csv` to `.gitignore` when introducing a new history CSV.
 
 5. **GitHub Actions Schedule & Commits**
-   - Stagger cron schedules between `22:00` and `22:45 UTC` (`06:00–06:45 HKT`) so workflows don't race on `git push` (current slots: `22:00` Stocks, `22:20` GPU Rent, `22:25` FedWatch, `22:30` AI Credit, `22:35` Positioning, `22:40` Cybersecurity).
-   - Always run `git pull --rebase origin main` before `git push` and include `[skip ci]` in automated data commit messages.
+   - Give every `*-daily-monitor.yml` a unique, simple daily cron in the `22:00`–`22:45 UTC` (`06:00–06:45 HKT`) window and mirror it in `web/server.js` `MACRO_MONITORS[].scheduleHkt`. Slots are **not** listed here (a hand-kept list drifts); the `workflows` gate in `python3 scripts/verify_gates.py` enforces uniqueness and the HKT mirror.
+   - **Staggering alone is not enough.** GitHub delays cron starts (the 22:20 GPU run started 22:51 on 2026-12-26), so monitors still collide on `git push` — that run failed with `cannot lock ref 'refs/heads/main'` and lost its data commit. Every commit step MUST use the retry loop (`for attempt in 1 2 3 4 5; do if git pull --rebase origin main && git push; then exit 0; fi; git rebase --abort ...`), copied from any existing workflow, and every automated commit message MUST include `[skip ci]`.
+   - Every monitor needs `tests/test_monitor_<name>.py` covering graceful degradation with empty inputs, the `Coverage Boundary` section, and the exact summary rows `web/server.js` parses.
 
 ## Verification Checklist
 
-- [ ] `python3 -m py_compile scripts/*.py` passes.
-- [ ] `python3 -m unittest discover -s tests -p "test_*.py" -v` passes (including unit tests for the new/modified monitor).
-- [ ] Generated report includes a domain-specific `Coverage Boundary` section asserted by unit tests.
-- [ ] Live dry-run produces valid Markdown, CSV, and SVG without 429s or broken parsers.
-- [ ] New history CSV is allowlisted in `.gitignore` and new SVG is proxied in `web/server.js` + `web/app.js`.
-- [ ] No API keys or secrets are logged or written into `data/reports/`.
+Run the executable gates first; they cover most boxes below mechanically:
+
+```bash
+python3 -m py_compile scripts/*.py && python3 -m unittest discover -s tests -p "test_*.py" -v
+python3 scripts/verify_gates.py        # Coverage Boundary, CSV allowlist, SVG chain, crons, deps, secrets, skills catalog
+node tests/check_summary_contract.js   # real extractSummaryMetrics (sliced from server.js) vs data/reports/*.md
+```
+
+- [ ] Unit tests pass, including a test for the new/modified monitor.
+- [ ] Report has a domain-specific `Coverage Boundary` section asserted by a unit test (`coverage-boundary` gate fails if script or test lacks it).
+- [ ] Live dry-run (`python3 scripts/monitor_<name>.py --output /tmp/x.md`) produces valid Markdown, CSV, and SVG without 429s or broken parsers — the one check that needs the network, so it is manual.
+- [ ] New history CSV is allowlisted in `.gitignore`; new SVG is proxied in `web/server.js` + `web/app.js` (`gitignore-csv`, `svg-chain` gates).
+- [ ] New monitor id added to `REQUIRED` in `tests/check_summary_contract.js`.
+- [ ] No API keys or secrets are logged or written into `data/reports/` (`secrets` gate scans tracked files).

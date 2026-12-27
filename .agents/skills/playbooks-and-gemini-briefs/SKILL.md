@@ -36,3 +36,7 @@ Always verify every playbook, prompt, and doc uses the current canonical coordin
 
 - **Hong Kong Region:** Google AI Studio (`generativelanguage.googleapis.com`) is unavailable in Hong Kong; Gemini App web (`gemini.google.com` Skills/Gems) and Vertex AI (`aiplatform.googleapis.com`, `locations/global`) work. Never instruct the user to rely on AI Studio in Hong Kong.
 - **Brokerage Privacy:** Never instruct the user to paste or upload raw IBKR brokerage CSVs into Gemini Skills, Google Sheets, or any third-party tool — portfolio CSV analytics must remain 100% client-side on `https://daily-market-monitors.cloud.run`.
+
+## 4. Verification
+
+`python3 scripts/verify_gates.py` (`brief-hubs` gate) fails when `hubDefs` references a monitor id that has no published report. It does not check `README.md` / `playbooks/` prose, so after any hub or monitor change also grep them for the old id/URL: `grep -rn "<old-id-or-hub>" README.md playbooks/`.

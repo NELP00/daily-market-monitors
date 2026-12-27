@@ -7,53 +7,38 @@ description: Cross-layer QA verification runbook for validating Markdown-to-dash
 
 Use this skill as the **read-only QA verifier** before any commit/push or at the close of a `/swarm` wave. Its job is to catch silent contract drift between `scripts/`, `data/`, `.github/workflows/`, and `web/`.
 
-## 1. Automated Verification Suite (Run All Applicable Checks)
+## 1. Run the Executable Gates (do NOT re-type or paste checks)
 
 ```bash
-# Python syntax & full unit test suite
 python3 -m py_compile scripts/*.py
 python3 -m unittest discover -s tests -p "test_*.py" -v
-
-# Node.js dashboard syntax checks
+python3 scripts/verify_gates.py                 # add --strict-reports once every monitor has re-run since a format change
 node --check web/server.js && node --check web/app.js
-
-# C#/.NET core tests (when src/ or tests/IbkrPortfolioAnalyzer.Tests/ changed)
-dotnet test
+node tests/check_summary_contract.js            # executes the REAL extractSummaryMetrics sliced from web/server.js
+dotnet test --nologo                            # only when src/ or tests/IbkrPortfolioAnalyzer.Tests/ changed
 ```
 
-## 2. Monitor -> Dashboard Contract Checks
+The same commands run in CI (`.github/workflows/ci.yml`) on every PR and non-data push to `main`.
 
-Whenever a `scripts/monitor_*.py` report format or `web/server.js` changes, verify **every** `extractSummaryMetrics` regex against live `data/reports/*.md`:
+`scripts/verify_gates.py` gates (each prints `PASS` / `WARN` / `FAIL`; any `FAIL` blocks the merge):
 
-```bash
-node -e '
-const fs = require("fs");
-const check = (file, patterns) => {
-  const md = fs.readFileSync(file, "utf8");
-  const res = {};
-  for (const [k, re] of Object.entries(patterns)) res[k] = md.match(re)?.slice(1) || null;
-  console.log(file, res);
-};
-check("data/reports/fedwatch.md", { regime: /\*\*Rates Regime:\s*`([^`]+)`\*\*/, us10y: /\|\s*\*\*10 Yr\*\*\s*\|\s*\*\*([\d.]+%)\*\*/, real10y: /Real\s+\*\*([\d.]+%)\*\*/ });
-check("data/reports/ai-credit.md", { regime: /\*\*Stress Regime:\s*`([^`]+)`\*\*/, orcl: /\|\s*\*\*Oracle\s*\(`ORCL`\)\*\*\s*\|\s*\*\*([\d.,]+\s*bp)\*\*/ });
-check("data/reports/positioning.md", { regime: /\*\*Positioning Regime:\s*`([^`]+)`\*\*/, vix: /VIX\s+\*\*([\d.]+)\*\*/, skew: /SKEW\s+\*\*([\d.]+)\*\*/ });
-check("data/reports/cybersecurity.md", { regime: /\*\*Theme Regime:\s*`([^`]+)`\*\*/, cibr: /`CIBR`\s+\*\*([+-]?[\d.]+%)\*\*\s+1M/, kev: /\*\*30D:\s*(\d+)\*\*/ });
-'
-```
+| Gate | What it proves |
+| :--- | :--- |
+| `coverage-boundary` | Each `monitor_*.py` emits a `### Coverage Boundary` heading **and** a unit test asserts it; published `data/reports/*.md` carry it (`WARN` while stale, `FAIL` with `--strict-reports`). |
+| `gitignore-csv` | Every `data/*.csv` a workflow `git add`s survives the root `*.csv` ignore (`git check-ignore`). |
+| `svg-chain` | workflow chart → `server.js` raw loader → `app.js formatInline` allowlist → `/api/...svg` route all exist. |
+| `workflows` | Unique cron in `22:00`–`22:45 UTC`, mirrors `MACRO_MONITORS.scheduleHkt`, `[skip ci]`, no `pip install`, **push retry loop**. |
+| `zero-dependency` | No non-stdlib Python imports, no npm deps in `web/package.json`, no `Dockerfile`. |
+| `secrets` | No PAT / Google API key / Slack / Discord webhook patterns in tracked files. |
+| `skills-catalog` | Every skill has valid frontmatter and is listed in `AGENTS.md` and `README.md`; no dangling skill references. |
+| `brief-hubs` | Every id in `hubDefs` is a published monitor. |
 
-Every expected key MUST be non-null.
+## 2. Judgment Checks the Scripts Cannot Do
 
-## 3. Repository Hygiene & Safety Gates
+- **Published-report staleness:** a `WARN` from `coverage-boundary` is expected only until the next scheduled run. If the warning persists past one cron cycle, check Actions health: `gh run list --workflow <id>-daily-monitor.yml --limit 3` and `gh run view <run> --log-failed`. A failed `git push` ("cannot lock ref") means a lost data commit — the run must be re-dispatched (`gh workflow run`).
+- **Summary-contract coverage:** when a monitor's headline fields change, update `REQUIRED` in `tests/check_summary_contract.js` in the same PR; a monitor missing there only gets generic stock-key checks.
+- **Diff review for privacy:** `git diff` must show no server-side handling of IBKR CSV uploads in `web/` (analyzer stays 100% client-side), no new Starter-Tier-budget GCP resources in `DEPLOY.md` / `gcloud` commands, and no removed comments/docstrings unrelated to the change.
 
-- **Coverage Boundary Gate:** Confirm every daily monitor script (`scripts/monitor_*.py`) emits an explicit `Coverage Boundary` section explaining what free public feeds cannot observe:
-  ```bash
-  for f in scripts/monitor_*.py; do grep -q "Coverage Boundary" "$f" || { echo "MISSING Coverage Boundary: $f"; exit 1; }; done
-  ```
-- **`.gitignore` CSV Allowlist:** Every `data/*-history.csv` committed by a workflow MUST have an explicit `!data/<file>.csv` entry in `.gitignore` (root `.gitignore` ignores `*.csv` by default).
-- **SVG Proxy Allowlist:** Every `data/*-trend.svg` embedded in Markdown MUST have a matching `/api/*-trend.svg` route in `web/server.js` AND a matching allowlist check in `web/app.js` `formatInline`.
-- **Cron Staggering:** Check `.github/workflows/*-daily-monitor.yml` cron expressions so no two workflows push at the same minute (staggered across `22:00`–`22:45 UTC` / `06:00`–`06:45 HKT`), and confirm every workflow uses `git pull --rebase origin main` + `[skip ci]`.
-- **Zero Dependency & Privacy Audit:** Inspect `git diff` to confirm:
-  - Zero `pip install` or third-party imports in `scripts/`.
-  - Zero `npm` runtime dependencies or server-side IBKR CSV uploads in `web/`.
-  - Zero `Dockerfile` additions or Starter Tier budget violations in `DEPLOY.md` / GCP commands.
-  - Zero hardcoded API keys, PATs, or webhooks.
+## 3. Reporting
+
+Return a table of gate → `PASS`/`WARN`/`FAIL` with the exact failing line, then a single verdict: **MERGE** (no `FAIL`) or **BLOCK** (list each `FAIL` with its fix). Never edit files in this role.

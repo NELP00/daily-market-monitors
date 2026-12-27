@@ -13,8 +13,8 @@ Assign each editing worker an exclusive directory slice and its matching `.agent
 
 | Worker Name | Owned Paths | Paired Skill(s) | Done Criteria |
 | :--- | :--- | :--- | :--- |
-| `monitors` | `scripts/*.py`, `tests/test_monitor_*.py`, `.github/workflows/*.yml`, `.gitignore`, `data/*` | `market-monitor-dev`, `free-market-data-sources` | `py_compile` + `unittest` pass; stdlib-only; CSV allowlisted in `.gitignore`. |
-| `web` | `web/index.html`, `web/app.js`, `web/styles.css`, `web/server.js` | `dashboard-wire-and-deploy` | `node --check web/server.js && node --check web/app.js`; IBKR CSV analyzer stays 100% client-side. |
+| `monitors` | `scripts/*.py` (incl. `scripts/verify_gates.py`), `tests/test_monitor_*.py`, `tests/test_verify_gates.py`, `.github/workflows/*.yml`, `.gitignore`, `data/*` | `market-monitor-dev`, `free-market-data-sources` | `py_compile` + `unittest` pass; stdlib-only; CSV allowlisted in `.gitignore`. |
+| `web` | `web/index.html`, `web/app.js`, `web/styles.css`, `web/server.js`, `tests/check_summary_contract.js` | `dashboard-wire-and-deploy` | `node --check web/server.js && node --check web/app.js`; IBKR CSV analyzer stays 100% client-side. |
 | `docs` | `playbooks/**`, `README.md` | `playbooks-and-gemini-briefs` | All links/URLs use `NELP00/daily-market-monitors` & `https://daily-market-monitors.cloud.run`; HK & privacy rules intact. |
 | `csharp` | `src/IbkrPortfolioAnalyzer/**`, `tests/IbkrPortfolioAnalyzer.Tests/**` | *(core analyzer)* | `dotnet test` passes with zero warnings/errors. |
 | `auditor` | Read-only (no edits) | `institutional-report-auditor` | Audits live generated briefings against the 5 buy-side PM quality gates. |
@@ -38,9 +38,12 @@ Because GitHub Actions workflows push daily report commits to `main`, always reb
 git pull --rebase --autostash origin main
 ```
 
-Before landing `/swarm` output to `main`:
-1. Run `python3 -m py_compile scripts/*.py && python3 -m unittest discover -s tests -p "test_*.py" -v`.
-2. Run `node --check web/server.js && node --check web/app.js` and execute the `monitor-web-contract-qa` regex check.
-3. Run `dotnet test` (whenever C# files changed).
-4. Confirm `git diff` introduces no hardcoded secrets, no unexpected `pip`/`npm` dependencies, and no changes to `DEPLOY.md` Starter Tier constraints.
-5. If `web/` changed, redeploy via `dashboard-wire-and-deploy` and confirm `Ready: True`.
+Before landing `/swarm` output to `main`, the `qa` worker (read-only) runs, in order:
+1. `python3 -m py_compile scripts/*.py && python3 -m unittest discover -s tests -p "test_*.py" -v`
+2. `python3 scripts/verify_gates.py` — any `FAIL` blocks (it replaces the hand-run `.gitignore`/SVG/cron/secrets/dependency greps).
+3. `node --check web/server.js && node --check web/app.js && node tests/check_summary_contract.js`
+4. `dotnet test --nologo` (whenever C# files changed).
+5. `git diff` review for what scripts cannot see: no removed unrelated comments/docstrings, no changes to `DEPLOY.md` Starter Tier constraints, no server-side IBKR CSV handling.
+6. If `web/` changed, redeploy via `dashboard-wire-and-deploy` and confirm `Ready: True`.
+
+The same checks run in CI (`.github/workflows/ci.yml`); a green CI run on the pushed commit is the final confirmation. If a push to `main` is rejected, `git pull --rebase --autostash origin main` and re-run steps 1–3 before retrying.

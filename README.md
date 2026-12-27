@@ -47,7 +47,7 @@ free-market-data-sources ─▶ market-monitor-dev ───▶ institutional-re
 | **Data** | [`free-market-data-sources`](./.agents/skills/free-market-data-sources/SKILL.md) | Verified `$0` cloud-IP endpoints (CBOE, U.S. Treasury, NY Fed, CFTC, FINRA TRACE, CISA KEV, SEC EDGAR, Kalshi, Finviz batch) and blocked-source list. |
 | **Build** | [`market-monitor-dev`](./.agents/skills/market-monitor-dev/SKILL.md) | Python 3.12 stdlib invariants, report publishing, CSV `.gitignore` allowlisting, SVG charts, staggered crons, and mandatory **Coverage Boundary** section. |
 | **Audit** | [`institutional-report-auditor`](./.agents/skills/institutional-report-auditor/SKILL.md) | Read-only 5-gate buy-side PM review (relative benchmarks, flow convexity, data hygiene, sizing transmission, and blocking **Gate 5: Free-vs-Paid Coverage Boundary**). |
-| **QA** | [`monitor-web-contract-qa`](./.agents/skills/monitor-web-contract-qa/SKILL.md) | Pre-merge cross-layer verification of Markdown-to-dashboard regexes, SVG/CSV allowlists, `Coverage Boundary` grep check, and Python/Node/.NET tests. |
+| **QA** | [`monitor-web-contract-qa`](./.agents/skills/monitor-web-contract-qa/SKILL.md) | Pre-merge cross-layer verification of Markdown-to-dashboard regexes, SVG/CSV allowlists, `Coverage Boundary` gate, push-retry workflow check, and Python/Node/.NET tests — all driven by [`scripts/verify_gates.py`](./scripts/verify_gates.py) and [`tests/check_summary_contract.js`](./tests/check_summary_contract.js). |
 | **Deploy** | [`dashboard-wire-and-deploy`](./.agents/skills/dashboard-wire-and-deploy/SKILL.md) | 7-point `web/server.js` + `web/app.js` integration (Node.js 22 built-ins, 100% client-side IBKR CSV) and Cloud Run Starter Tier deploy (`--no-build --run-upload`). |
 | **Docs** | [`playbooks-and-gemini-briefs`](./.agents/skills/playbooks-and-gemini-briefs/SKILL.md) | Syncing `playbooks/`, `README.md`, `/brief/<hub>` endpoints, and Google Sheets URLs. |
 | **Parallel** | [`swarm-repo-workflow`](./.agents/skills/swarm-repo-workflow/SKILL.md) | File-ownership boundaries and handoff gates for parallel `/swarm` agent runs across `scripts/`, `web/`, `docs/`, and `src/`. |
@@ -56,10 +56,10 @@ free-market-data-sources ─▶ market-monitor-dev ───▶ institutional-re
 - **Data Audit Reference:** [`docs/positioning-data-audit-and-paid-roadmap.md`](./docs/positioning-data-audit-and-paid-roadmap.md) documents source grades, free-vs-paid boundaries, and highest-ROI paid upgrades.
 
 ```bash
-# Full verification & Coverage Boundary gate
+# Full verification (also runs in CI: .github/workflows/ci.yml)
 python3 -m py_compile scripts/*.py && python3 -m unittest discover -s tests -p "test_*.py" -v
-for f in scripts/monitor_*.py; do grep -q "Coverage Boundary" "$f" || { echo "MISSING: $f"; exit 1; }; done
-node --check web/server.js && node --check web/app.js
+python3 scripts/verify_gates.py          # Coverage Boundary, CSV allowlist, SVG chain, crons + push-retry, zero-dep, secrets, skills catalog, /brief hubs
+node --check web/server.js && node --check web/app.js && node tests/check_summary_contract.js
 dotnet test
 ```
 

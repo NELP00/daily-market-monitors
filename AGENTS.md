@@ -30,13 +30,20 @@ When writing or reviewing any Gemini API code in this repository:
 # C# unit tests
 dotnet test
 
-# Web dashboard syntax checks
+# Web dashboard syntax + Markdown -> dashboard summary contract (runs the real extractSummaryMetrics)
 node --check web/server.js && node --check web/app.js
+node tests/check_summary_contract.js
 
 # Python script syntax & unit tests
 python3 -m py_compile scripts/*.py
 python3 -m unittest discover -s tests -p "test_*.py" -v
+
+# Cross-layer quality gates: Coverage Boundary, CSV allowlist, SVG chain, cron slots + push-retry,
+# zero-dependency, secrets, skills catalog, /brief hubs. Any FAIL blocks the merge.
+python3 scripts/verify_gates.py
 ```
+
+The same checks run in CI (`.github/workflows/ci.yml`). **Definition of done:** all of the above pass locally, `git diff` removes no unrelated comments/docstrings, and (if `web/` changed) the Cloud Run deploy reports `Ready: True`. Do not re-implement these checks as pasted shell snippets in skills or docs — extend `scripts/verify_gates.py` instead.
 
 ## 5. Repo Skills Catalog (`.agents/skills/`)
 
@@ -52,8 +59,8 @@ Agents working on this repository (`NELP00/daily-market-monitors`) should load t
 ## 6. Parallel `/swarm` File Ownership Boundaries
 
 When coordinating parallel agents with `/swarm`, keep edits disjoint across these boundaries:
-- **`monitors` worker:** `scripts/monitor_*.py`, `scripts/publish_report.py`, `tests/test_monitor_*.py`, `.github/workflows/*.yml`, `.gitignore`, `data/*`
-- **`web` worker:** `web/index.html`, `web/app.js`, `web/styles.css`, `web/server.js`
+- **`monitors` worker:** `scripts/monitor_*.py`, `scripts/publish_report.py`, `tests/test_monitor_*.py`, `scripts/verify_gates.py`, `tests/test_verify_gates.py`, `.github/workflows/*.yml`, `.gitignore`, `data/*`
+- **`web` worker:** `web/index.html`, `web/app.js`, `web/styles.css`, `web/server.js`, `tests/check_summary_contract.js`
 - **`docs` worker:** `playbooks/**`, `README.md`
 - **`csharp` worker:** `src/IbkrPortfolioAnalyzer/**`, `tests/IbkrPortfolioAnalyzer.Tests/**`
 - **`auditor` / `qa` verifiers (read-only):** Run `institutional-report-auditor` and `monitor-web-contract-qa` gates before merging.
