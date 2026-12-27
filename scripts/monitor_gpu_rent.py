@@ -956,6 +956,12 @@ def build_markdown(
         lines.append("_No recent headlines found._")
 
     lines.append("")
+    lines.append("### Coverage Boundary — What Free Public Data Cannot Observe")
+    lines.append("- **Multi-Year Reserved / Take-or-Pay Cluster Pricing (Invisible):** Public pages only show on-demand / spot list rates and Gloom clearing proxies; hyperscaler and frontier-lab 3–5 year bare-metal cluster deals (10k+ GPUs) trade at negotiated discounts that do not print publicly.")
+    lines.append("- **Real Fleet Utilization, Queue Depth & Sell-Through (Invisible):** List prices can stay sticky even while actual cluster utilization softens (or firm only on thin spot inventory); true utilization, idle GPU hours, and GPU-hour gross margins only surface quarterly in earnings or channel checks.")
+    lines.append("- **All-In Networking, Storage & Egress Bundling (Excluded):** Per-GPU-hour headline rates exclude InfiniBand/RoCE fabric, NVMe storage, egress fees, and managed Slurm/Kubernetes attach that drive realized neocloud ARPU.")
+    lines.append("- **Financing Cost & Depreciation Spreads (Not Modeled):** Spot rental rates alone do not show neocloud ROIC without pairing against GPU-backed SPV debt coupons, power/PUE costs, and depreciation schedules (cross-check `ai-credit` for funding stress).")
+    lines.append("")
     lines.append("---")
     lines.append(
         "_Automated daily monitor via GitHub Actions (`scripts/monitor_gpu_rent.py`). "

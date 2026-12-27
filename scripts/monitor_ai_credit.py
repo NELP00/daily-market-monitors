@@ -1555,6 +1555,13 @@ def build_markdown(
 
     lines += [
         "",
+        "### Coverage Boundary — What Free Public Data Cannot Observe",
+        "- **Bilateral Private-Credit / GPU-Backed SPV Debt & Covenants (Invisible):** A large share of neocloud and AI data-center financing sits in private direct-lending facilities, GPU-collateralized SPVs, and lease guarantees whose pricing, LTV triggers, and covenant waivers never print on FINRA TRACE or public CDS tapes.",
+        "- **Single-Name CDS Dealer Depth, Upfront Points & Net Notional (Proxied):** Gloom 5Y CDS marks are indicative composites and can print `0`-trade holiday marks; live executable bid/ask, distressed upfront points (>500 bp), and DTCC net notional exposure require Markit/S&P Global or Bloomberg.",
+        "- **TRACE Trade Direction, Block-Size Caps & Odd-Lot Noise (Partial):** Public FINRA TRACE caps reported block size (`$5M+` IG / `$1M+` HY), omits dealer-vs-customer buy/sell direction on many prints, and can be skewed by retail odd-lots (mitigated here via 3D medians, not eliminated).",
+        "- **Revolver Utilization, Off-Balance-Sheet Leases & Rating Triggers (Quarterly Lag):** Liquidity runways, vendor financing, and S&P/Moody's downgrade thresholds only surface in quarterly 10-Q/10-K footnotes and private rating-agency notes.",
+        "",
+        "---",
         f"_Generated at {now_utc.strftime('%Y-%m-%d %H:%M UTC')} · Sources: [Gloom Data]({GLOOM_URLS['ORCL']}) (5Y CDS: ORCL, CRWV, F, META, GOOG, AMZN, MSFT), [FINRA TRACE](https://www.finra.org/finra-data/fixed-income/corp-and-agency) (2Y/3.5Y/5Y/10Y & Conv cash bonds), [U.S. Treasury](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve) (par yield curve), Finviz (Credit-Equity & Private Credit tape), Google News RSS._",
     ]
     return "\n".join(lines) + "\n"

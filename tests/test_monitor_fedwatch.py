@@ -84,6 +84,7 @@ class TestMonitorFedwatch(unittest.TestCase):
         self.assertIn("ON RRP **$0.85B**", md)
         self.assertIn("RRP buffer drained", md)
         self.assertIn("Portfolio Rates-Transmission Tape", md)
+        self.assertIn("Coverage Boundary — What Free Public Data Cannot Observe", md)
         self.assertEqual(overlay["regime"], "REAL-RATE SHOCK (5%+ UST)")
 
         with tempfile.TemporaryDirectory() as tmp:

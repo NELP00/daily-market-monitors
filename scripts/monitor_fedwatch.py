@@ -928,6 +928,12 @@ def build_markdown(
         lines.append("_No recent headlines found._")
 
     lines.append("")
+    lines.append("### 5. Coverage Boundary — What Free Public Data Cannot Observe")
+    lines.append("- **Institutional SOFR Futures / OIS Curve & Swap Spreads (Proxied):** Kalshi (`KXFEDDECISION`) is an event-contract venue whose far-dated meetings can have wide bid-ask spreads and thin open interest; institutional desks price exact cuts/hikes via CME Fed Funds / SOFR futures (`ZQ`, `SR3`) and OIS swaps.")
+    lines.append("- **Live MBS Primary-Secondary Spread & Mortgage Lock Volume (Invisible):** `MBB`/`RKT` market proxies do not show live UMBS 30Y current-coupon OAS, dealer MSR convexity hedging flows, or weekly MBA refi-application/lock volumes on release.")
+    lines.append("- **Intraday Treasury Auction Tails, Dealer Inventory & Repo Fails (Invisible):** EOD U.S. Treasury par yields and NY Fed `EFFR`/`SOFR`/`ON RRP` miss intraday 2Y/10Y/30Y auction tails, primary-dealer net Treasury inventory (FR 2004), and specials repo / settlement-fail stress.")
+    lines.append("- **Rates Volatility (`MOVE`) & Swaption Skew (Unavailable):** Free public feeds exclude ICE BofA `MOVE` index history and OTC 1m10y/3m10y swaption implied vol, which drive MBS spreads and risk-parity bond de-leveraging.")
+    lines.append("")
     lines.append("---")
     lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitor_fedwatch.py`). Sources: Kalshi (`KXFEDDECISION`), U.S. Treasury Nominal & Real (TIPS) curves, NY Fed Markets API (EFFR/SOFR/ON RRP), Finviz, Google News RSS._")
 

@@ -101,6 +101,7 @@ class TestMonitorAiCredit(unittest.TestCase):
         self.assertIn("CRWV` Convertible", md)
         self.assertIn("Credit-vs-Equity Divergence", md)
         self.assertIn("DIVERGENCE", md)
+        self.assertIn("Coverage Boundary — What Free Public Data Cannot Observe", md)
 
 
 if __name__ == "__main__":

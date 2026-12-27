@@ -1484,6 +1484,12 @@ def build_markdown(
                 lines.append(f"- [{item['title']}]({item['link']}) — _{item['source']}_ ({ts})")
 
     lines.append("")
+    lines.append("### Coverage Boundary — What Free Public Data Cannot Observe")
+    lines.append("- **Real-Time Short Borrow Utilization & Cost-to-Borrow (`CTB`) (Lagged):** Public Short Interest updates twice monthly with a ~10–14d settlement lag; live shares-on-loan, borrow-fee spikes, and prime-broker recall squeeze risk require IBKR SLB, ORTEX, or S3 Partners.")
+    lines.append("- **Signed Options Flow & Strike-Level Dealer Gamma (`GEX`) (Unsigned):** OptionCharts volume, IV, and OI do not separate customer buy-to-open from sell-to-open direction or map exact dealer gamma flip strikes (requires paid OPRA / CBOE Open-Close data).")
+    lines.append("- **Consensus Estimate Revision Velocity & Buy-Side Whispers (Snapshot Only):** Finviz/Finnhub report static consensus targets and trailing multiples rather than daily FactSet/Visible Alpha NTM revenue/EBITDA revision trends or buy-side whisper expectations.")
+    lines.append("- **Dark-Pool Institutional Blocks, Pod Crowding & Channel Checks (Invisible):** Off-exchange institutional block direction, prime-brokerage hedge-fund crowding, and customer/supply-chain checks are not observable in free public feeds.")
+    lines.append("")
     lines.append("---")
     lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitor_stock.py`)._")
     return "\n".join(lines) + "\n"

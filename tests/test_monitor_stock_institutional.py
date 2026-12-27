@@ -166,6 +166,7 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         self.assertIn("CRWV 5Y CDS **1,154.4 bp** [ELEVATED (1,000–1,300 bp)]", md)
         self.assertIn("Rates & Discount-Rate Backdrop", md)
         self.assertIn("Systematic Positioning Gate", md)
+        self.assertIn("Coverage Boundary — What Free Public Data Cannot Observe", md)
 
 
 if __name__ == "__main__":
