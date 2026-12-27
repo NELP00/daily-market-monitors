@@ -32,6 +32,7 @@ The same commands run in CI (`.github/workflows/ci.yml`) on every PR and non-dat
 | `secrets` | No PAT / Google API key / Slack / Discord webhook patterns in tracked files. |
 | `skills-catalog` | Every skill has valid frontmatter and is listed in `AGENTS.md` and `README.md`; no dangling skill references. |
 | `brief-hubs` | Every id in `hubDefs` is a published monitor. |
+| `agents-md` | Repo paths cited in `AGENTS.md` exist and every command in its verification block is run by `ci.yml`. |
 
 ## 2. Judgment Checks the Scripts Cannot Do
 

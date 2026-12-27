@@ -58,7 +58,7 @@ free-market-data-sources ─▶ market-monitor-dev ───▶ institutional-re
 ```bash
 # Full verification (also runs in CI: .github/workflows/ci.yml)
 python3 -m py_compile scripts/*.py && python3 -m unittest discover -s tests -p "test_*.py" -v
-python3 scripts/verify_gates.py          # Coverage Boundary, CSV allowlist, SVG chain, crons + push-retry, zero-dep, secrets, skills catalog, /brief hubs
+python3 scripts/verify_gates.py          # Coverage Boundary, CSV allowlist, SVG chain, crons + push-retry, zero-dep, secrets, skills catalog, /brief hubs, AGENTS.md drift
 node --check web/server.js && node --check web/app.js && node tests/check_summary_contract.js
 dotnet test
 ```

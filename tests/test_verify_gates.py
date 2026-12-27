@@ -59,11 +59,26 @@ class TestVerifyGates(unittest.TestCase):
         self.assertIn("[skip ci]", msgs)
         self.assertIn("outside 22:00-22:45", msgs)
 
+    def test_agents_md_gate_flags_missing_path_and_command_not_in_ci(self):
+        root = self._root({})
+        (root / "AGENTS.md").write_text(
+            "See `scripts/ghost.py` and `web/server.js`.\n"
+            "## 4. Verification Commands\n```bash\n# c\npython3 scripts/verify_gates.py\nnode only_local.js\n```\n"
+        )
+        (root / "web" / "server.js").write_text("")
+        (root / ".github" / "workflows" / "ci.yml").write_text("run: python3 scripts/verify_gates.py\n")
+        msgs = " | ".join(m for _, m in vg.gate_agents_md(root))
+        self.assertIn("scripts/ghost.py", msgs)
+        self.assertNotIn("web/server.js", msgs)
+        self.assertIn("node only_local.js", msgs)
+        self.assertNotIn("verify_gates.py`", msgs)
+
     def test_repo_workflows_pass_against_real_tree(self):
         root = Path(__file__).resolve().parent.parent
         self.assertEqual(vg.gate_workflows(root), [])
         self.assertEqual(vg.gate_svg_chain(root), [])
         self.assertEqual(vg.gate_skills_catalog(root), [])
+        self.assertEqual(vg.gate_agents_md(root), [])
 
 
 if __name__ == "__main__":

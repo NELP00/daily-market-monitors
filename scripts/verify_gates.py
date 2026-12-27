@@ -222,6 +222,36 @@ def gate_brief_hubs(root: Path) -> list[Finding]:
     return findings
 
 
+def gate_agents_md(root: Path) -> list[Finding]:
+    """AGENTS.md must not rot: referenced repo paths exist, and every verification command runs in CI."""
+    findings: list[Finding] = []
+    text = _read(root / "AGENTS.md")
+    seen: set[str] = set()
+    for token in re.findall(r"`([^`\n]+)`", text):
+        for cand in re.split(r"[ ,]+", token):
+            cand = cand.strip("`,.;:)(")
+            if (
+                re.match(r"^(scripts|tests|web|src|data|docs|playbooks|\.github|\.agents)/[\w./\-]+$", cand)
+                and not any(c in cand for c in "*<>")
+                and not cand.endswith("/...")
+                and cand not in seen
+            ):
+                seen.add(cand)
+                if not (root / cand).exists():
+                    findings.append((FAIL, f"AGENTS.md references missing path `{cand}`"))
+    ci = _read(root / ".github" / "workflows" / "ci.yml")
+    block = re.search(r"## 4\. Verification Commands.*?```bash\n(.*?)```", text, re.DOTALL)
+    if not block:
+        return findings + [(FAIL, "AGENTS.md: section 4 verification command block not found")]
+    for line in block.group(1).splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        for cmd in (c.strip() for c in line.split("&&")):
+            if cmd and cmd not in ci and cmd.replace(" -v", "") not in ci:
+                findings.append((FAIL, f"AGENTS.md verification command not run in ci.yml: `{cmd}`"))
+    return findings
+
+
 GATES = [
     ("coverage-boundary", None),  # needs strict flag, handled in run()
     ("gitignore-csv", gate_gitignore_csv),
@@ -231,6 +261,7 @@ GATES = [
     ("secrets", gate_secrets),
     ("skills-catalog", gate_skills_catalog),
     ("brief-hubs", gate_brief_hubs),
+    ("agents-md", gate_agents_md),
 ]
 
 
