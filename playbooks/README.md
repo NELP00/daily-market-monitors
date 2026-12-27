@@ -8,7 +8,6 @@ Ready-to-use templates, prompts, and checklists pairing Google's 2026 AI workflo
 | **2** | **Reusable Due-Diligence Skills (`/`)** | [`02-chrome-skills-prompts.md`](./02-chrome-skills-prompts.md) | Tips #6 & #35 (Chrome / Gemini Skills) | Gradual in Chrome *(works now in `gemini.google.com` Skills)* |
 | **3** | **Intraday Catalyst Alerts, Markdown Review & Calendar Sync** | [`03-search-alerts-and-calendar-agent.md`](./03-search-alerts-and-calendar-agent.md) | Tips #5, #13, #16, #19 | Yes |
 | **4** | **Per-Thesis Gemini Skills Hubs & Trade Journal** | [`04-gemini-notebooks-and-thesis-hubs.md`](./04-gemini-notebooks-and-thesis-hubs.md) | Gemini Skills + 1-Click Copy / `/brief/<hub>` | Yes *(NotebookLM not yet in HK)* |
-| **5** | **Positioning Data Audit & Paid Data ROI Roadmap** | [`05-positioning-data-audit-and-paid-roadmap.md`](./05-positioning-data-audit-and-paid-roadmap.md) | PM Source Grades, Free-vs-Paid Boundary & Data Budget ROI | Yes |
 
 ## Quick Daily Routine (HKT)
 
