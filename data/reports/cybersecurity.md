@@ -1,4 +1,4 @@
-## Cybersecurity Theme Daily Briefing — 2026-12-27 07:08 HKT
+## Cybersecurity Theme Daily Briefing — 2026-12-28 07:10 HKT
 
 **Theme Regime: `PARABOLIC / CROWDED BREAKOUT`**
 > **Desk Stance:** Powerful institutional rotation into Cyber as an AI-proof software shelter, but short-term stretch is extreme (`CIBR` +26.3% 1M) while 10Y Real Yield sits at **2.87%** (100% of names above 50-DMA; median name -7.1% vs. consensus target). Avoid chasing extended breakouts; stage entries on 20-DMA pullbacks or pair **Long Cyber Platform Leaders vs. Short Legacy SaaS (`IGV`)**.
@@ -13,7 +13,7 @@
 | **Fundamentals & Sell-Side** | Med Sales Growth **20.5%** · Med FCF Mgn **25.1%** · Med Rule of 40 **43** · Med vs Target **-7.1%** (12/14 above target) · Fwd EPS revisions: _building history_ | **Price running ahead of sell-side — rerating, not estimate-driven** |
 | **Breadth & Extension** | **100%** > 50-DMA · **100%** > 200-DMA · 29% RSI≥70 · 1M dispersion σ **14.6pp** · `CIBR` **+16.0%** vs 50-DMA | **Broad, stretched advance — adds only on pullbacks** |
 | **CISA KEV Threat Velocity** | **30D: 59** (7D: 6) vs. 12M Avg **28.8/mo** (**2.08x** raw · **1.83x** batch-adj) · Fresh 51 / Backlog 8 · Edge 10 · Ransomware: 1 | **Elevated exploitation wave — CISO budget & IR tailwind (lagging)** |
-| **Ransomware Leak-Site Victims** | **1700** posted 30D (7D: 363) vs. 12M Avg **884/mo** (**1.95x**) · US share 40% | **Extortion volume surging — MDR / IR / backup demand tailwind** |
+| **Ransomware Leak-Site Victims** | **1765** posted 30D (7D: 362) vs. 12M Avg **885/mo** (**2.02x**) · US share 40% | **Extortion volume surging — MDR / IR / backup demand tailwind** |
 | **SEC 8-K Item 1.05 Breaches** | **2** material public-company breach filing(s) (30D) · 90D: 3 · Item 8.01 voluntary cyber: 0 (30D) | INTERNATIONAL BANCSHAR, AGCO CORP /DE |
 | **Macro & Positioning** | 10Y Real **2.87%** (+0.14pp 4W) · Positioning `FRAGILE / TRIGGER CLIFF` | **Macro veto on adding long-duration beta** |
 | **Data Quality & Calendar** | Coverage **14/14** names · ⚠️ YTD 0.00% stale field: `CHKP` (excluded from YTD aggregates) | Review flagged fields |
@@ -29,7 +29,7 @@
 | **Valuation vs. Growth** | Med EV/Sales ÷ Growth 0.79x · Med P/S 13.4x | ⚪ **+0** | Growth-adjusted multiple; >1.0x = paying up |
 | **Price vs. Sell-Side Targets** | Median -7.1% to mean target · 12/14 above target | 🔴 **-2** | Price running ahead of estimates |
 | **Extension / Crowding** | `CIBR` +16.0% vs 50-DMA · Med RSI 64 · 29% RSI≥70 | 🔴 **-2** | Mean-reversion risk on adds |
-| **Threat Demand (lagging)** | KEV batch-adj 1.83x · Ransomware victims 1.95x | 🟢 **+1** | Budget tailwind, 1-3Q lag; low weight |
+| **Threat Demand (lagging)** | KEV batch-adj 1.83x · Ransomware victims 2.02x | 🟢 **+1** | Budget tailwind, 1-3Q lag; low weight |
 | **Estimate Revisions (proxy)** | Building history (needs ≥28D of comps snapshots) | ⚪ **+0** | Revisions drive multiple sustainability |
 | **Macro Discount Rate & Positioning** | 10Y Real 2.87% (+0.14pp 4W) · Positioning `FRAGILE / TRIGGER CLIFF` | 🔴 **-2** | Long-duration equity sensitivity / macro veto |
 | **Net** | **`NEUTRAL / NO NEW GROSS — TRIM EXTENDED`** | **+0** | ≥+5 press · +2..+4 hold/add dips · −1..+1 no new gross · ≤−2 de-gross |
@@ -80,7 +80,7 @@ _Notes: Sales Gr = latest quarter YoY (Finviz `Sales Q/Q`). FCF Mgn = P/S ÷ P/F
   - `2026-12-23` **`CVE-2026-156441`** — Quantum CatDV: Quantum CatDV Server Missing Authentication for Critical Function Vulnerability
   - `2026-12-23` **`CVE-2026-125615`** — Six Apart Movable Type: Six Apart Movable Type OS Command Injection Vulnerability
   - `2026-12-23` **`CVE-2026-144980`** — Six Apart Movable Type: Six Apart Movable Type Observable Discrepancy Vulnerability
-- **Ransomware Leak-Site Postings (ransomware.live):** **1700** victims posted in 30D (**363** in 7D) vs. **884/mo** over 12 completed months → **1.95x**; US share **40%**. Top groups: **thegentlemen** (217), **N0n** (198), **2027 Dataleaks** (145), **qilin** (101). Top sectors: Healthcare (244), Professional Services (241), Manufacturing (189), Retail & E-Commerce (173).
+- **Ransomware Leak-Site Postings (ransomware.live):** **1765** victims posted in 30D (**362** in 7D) vs. **885/mo** over 12 completed months → **2.02x**; US share **40%**. Top groups: **thegentlemen** (218), **N0n** (198), **2027 Dataleaks** (145), **qilin** (110). Top sectors: Professional Services (255), Healthcare (253), Manufacturing (202), Technology (177).
 - **SEC Form 8-K Item 1.05 Material Cyber Incidents — 30D: 2 · 90D: 3 (incl. 8-K/A updates):**
   - `2026-12-08` [INTERNATIONAL BANCSHARES CORP  (IBOC)](https://www.sec.gov/Archives/edgar/data/315709/000110465926135614/0001104659-26-135614-index.htm) — `8-K` Item 1.05
   - `2026-12-07` [AGCO CORP /DE  (AGCO)](https://www.sec.gov/Archives/edgar/data/880266/000110465926135257/0001104659-26-135257-index.htm) — `8-K` Item 1.05
@@ -107,7 +107,7 @@ _A KEV on a security vendor's own product is a **negative** idiosyncratic signal
 - `Dec 22` `FTNT` `OKTA` `PANW` [Palo Alto, Okta and Fortinet Stocks Are All on Pace for Their Best Years Ever](https://news.google.com/rss/articles/CBMivAFBVV95cUxNUVdHNVdXWWV5clJTalhTZnNLR1hEQ2hjTF9OQnJlMFl4M2FvSHhZTzFiSTBycF9tLUVSM0E5TmJ4ODZ4dHVTd3NKcHY4Yk1LNUttaTExM1RoWTBiRDhveWh0UlJuVFJ1ekJaZVBBbDVoWEJ6SHhIMk9rZWwzTmJma3pZYS1MQTlzTlhPaEpncHVsN2VPMkJQVXBJOW5xRl9mTW5ENkJiMTVkam51ZjRhWjlHSzd6d0U1WmhoSw?oc=5) — _24/7 Wall St._
 - `Dec 21` `OKTA` [Weekly Recap: Okta issues weaker fourth-quarter guidance and analysts raise price targets](https://news.google.com/rss/articles/CBMi5AFBVV95cUxPWVI3dmxmazYtRlhkZU1QcllZUGRVX0owSFB6c2RBdjJ6VmU1bFZuX3pGbDYtQ0twaEtxZVBjWWZBNnZMb0ViSU95SGc2NVBsQkJNeTdFcEE2bXctTk5tWmtyWlVMdjllNGVDRFNzNzYwS3l5cVh3d1lEQjdqOEE3ZGk4Q1h4bnJzX3lEM3Y4UDZsUzZkd3REdEI5QzhPcmQzUGs5Xzc0RmxTS1l5VXVqNE9oYmg0T0k4bXZvcjRpRHIxWXdFVkxwYzZQcV8xNHhpZlVHdWw1RUU1UFhaSVNNSTUwaWI?oc=5) — _TradingView_
 - `Dec 14` `NET` [Cloudflare climbs after landing $8.6B CPU computing deal; raises guidance](https://news.google.com/rss/articles/CBMirAFBVV95cUxPRFZRcXEtbkhNenNNVWhwQTdBVmxHMTctNGVuZWp3dUh0OFc3NWN6c0M0OHlQNWxHeGdzOTZYTmo3MmpCc3IyeU9RVGY4cERxaTVRN3I3SVpOelRwWDl1NV9KMXhfb3NfaGVTWEZ0dDNLMVdIN3kwVkR6NFNHTnNXMEJUa25xWHYxSHNKQS1vVkg1NG5BN3RGcldWU2lSUkxxQjNRRWZoeXZ2WXlW?oc=5) — _Seeking Alpha_
-- `Dec 09` `PANW` `QLYS` [AI Stocks Rally on Strong Chip Design Earnings and Data Centre Demand; Synopsys, Qualys and Palo Alto Networks Gain](https://news.google.com/rss/articles/CBMi7AFBVV95cUxPQklwWXlzTmFJRGV4Tk4tbnRzWW1Qd3R2a0pPMUdGLVA4NzBqZE1KS24wRkdpV0xLdnZkWWxrT2tyYVFCQ0hmQVhiTW5VaU1Vb04yQlNhSU9VYWJMWEZ5ZU5FRTU0YXRLemQ4S3hEcFoteEpkRm45ZUdKbWtidEhNMmt6T0prbzF2M3p5UUoyQjQ3YWN6b1lXbFM1OFhqRWNvV09WVDVYb0dsWUZheDg2MGNpZWFLRUxhYXJULTRwTm5KcHlTZnlvWTRUUHhXVE5IdVBaZXhsWG16aEFwbDRKZzFzY0hfNWhSS0FCUQ?oc=5) — _Kotak Neo_
+- `Dec 08` `SAIL` [SailPoint Earnings In Line, But Stock Jumps On Key AI Metric](https://news.google.com/rss/articles/CBMimAFBVV95cUxQSHR0SjFUc3VHRDBjOXJ3bVpNdU8wNlJaemx4WE1UMnZiMzFleERSU1p5dG5lMlh6dnNmY29SbmZjT1dETEp0OXZyc2gxZ3h5TkItaWlrOTh4dUYxZ205ckVTNGhJYmNYZkh1VEFvZ1FPWkF0WHFZRE4wMUF1RW11Z0JSSjdMNHNNVktya0Z2V19MSVJET2p6RA?oc=5) — _Investor's Business Daily_
 
 ### 7. Coverage Boundary — What Free Data Cannot See
 - **Bookings quality:** billings, cRPO, ARR net-new, NRR and gross retention only surface quarterly in earnings — the single biggest driver of cyber multiples is invisible day-to-day.
