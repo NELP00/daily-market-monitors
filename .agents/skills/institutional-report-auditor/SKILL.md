@@ -33,11 +33,13 @@ Every report must explicitly answer **"So what for sizing?"**:
 - Top-line **Regime / Setup Banner** + concise **Desk Stance / Alerts** (cluster insider selling, dilution filings, extreme short crowding, macro veto).
 - Explicit read-across to active watchlist themes (`NBIS`, `BE`, `EROC`, `RKT`) via local repo CSVs (`gpu-rent-history.csv`, `ai-credit-history.csv`, `fedwatch-history.csv`, `positioning-history.csv`).
 
-### Gate 5: Honest Free-vs-Paid Coverage Boundary
-State clearly what free public feeds **cannot** observe (e.g. prime-brokerage gross/net leverage, bilateral private GPU-SPV covenants, intraday dealer 0DTE GEX, live stock borrow fee CTB, FactSet forward consensus revisions) so the investor never mistakes a proxy for institutional truth.
+### Gate 5: Honest Free-vs-Paid Coverage Boundary (Blocking Gate)
+Every generated report (`data/reports/<id>.md`) MUST contain an explicit, domain-specific **`Coverage Boundary`** Markdown section before the footer — **fail the audit** if it is missing or reduced to generic boilerplate. Verify it concretely states:
+- What the free public feeds **cannot** observe (e.g., prime-brokerage gross/net leverage, bilateral private GPU-SPV covenants, signed 0DTE dealer GEX, live stock-borrow `CTB`/utilization, FactSet forward consensus revisions, private cluster take-or-pay discounts, live UMBS OAS/`MOVE`).
+- Structural lag or distortion in the free proxies actually used (e.g., 3–5d CFTC COT lag, unsigned options volume, bi-monthly Short Interest lag, TRACE block-size caps).
 
 ## Audit Output Format
 Return:
 1. **Verdict** (% institutional readiness + whether sufficient on its own for sizing).
 2. **Concrete Flaws Visible in Today's Live Numbers** (cite exact lines/values).
-3. **Free ($0) Actionable Upgrades** vs. **Institutional Paywall Limits**.
+3. **Free ($0) Actionable Upgrades** vs. **Highest-ROI Paid Data Gaps**.

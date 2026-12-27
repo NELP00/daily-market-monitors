@@ -17,10 +17,11 @@ Use this skill when adding a new daily market monitor, modifying an existing `sc
    - Consult `free-market-data-sources` before adding any HTTP endpoint (never rely on Yahoo Finance 429s, Stooq bot blocks, FRED timeouts, or mixed stock+ETF Finviz queries).
    - Wrap each independent data source in `try/except`, log `[warn] ...` to `sys.stderr`, and still emit a valid Markdown report with all available sections.
 
-3. **Report Publishing & Cross-Layer Markdown Contract**
+3. **Report Publishing, Coverage Boundary & Cross-Layer Markdown Contract**
    - Output Markdown with `--output <path>` and timestamps in **Hong Kong Time (HKT / UTC+8)**.
    - Publish to `data/reports/<id>.md` and update `data/reports/index.json` using `scripts/publish_report.py`.
    - Preserve exact summary lines/table headers parsed by `web/server.js` (`extractSummaryMetrics`), or coordinate regex updates in the same PR.
+   - **Mandatory Free-Data Coverage Boundary:** Every `scripts/monitor_*.py` report MUST end with a domain-specific `### Coverage Boundary — What Free Public Data Cannot Observe` (or numbered `### N. Coverage Boundary ...`) section detailing exact latency, unsigned-flow, or private-market blind spots (no generic boilerplate) and assert it in unit tests.
 
 4. **SVG Trend Charts, CSV History & `.gitignore` Allowlisting**
    - Append to `data/<id>-history.csv` idempotently by date (replace today's row on re-run) and generate self-contained dark-theme SVGs under `data/<id>-trend.svg` using pure Python string formatting.
@@ -34,6 +35,7 @@ Use this skill when adding a new daily market monitor, modifying an existing `sc
 
 - [ ] `python3 -m py_compile scripts/*.py` passes.
 - [ ] `python3 -m unittest discover -s tests -p "test_*.py" -v` passes (including unit tests for the new/modified monitor).
+- [ ] Generated report includes a domain-specific `Coverage Boundary` section asserted by unit tests.
 - [ ] Live dry-run produces valid Markdown, CSV, and SVG without 429s or broken parsers.
 - [ ] New history CSV is allowlisted in `.gitignore` and new SVG is proxied in `web/server.js` + `web/app.js`.
 - [ ] No API keys or secrets are logged or written into `data/reports/`.

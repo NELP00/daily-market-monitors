@@ -45,6 +45,10 @@ Every expected key MUST be non-null.
 
 ## 3. Repository Hygiene & Safety Gates
 
+- **Coverage Boundary Gate:** Confirm every daily monitor script (`scripts/monitor_*.py`) emits an explicit `Coverage Boundary` section explaining what free public feeds cannot observe:
+  ```bash
+  for f in scripts/monitor_*.py; do grep -q "Coverage Boundary" "$f" || { echo "MISSING Coverage Boundary: $f"; exit 1; }; done
+  ```
 - **`.gitignore` CSV Allowlist:** Every `data/*-history.csv` committed by a workflow MUST have an explicit `!data/<file>.csv` entry in `.gitignore` (root `.gitignore` ignores `*.csv` by default).
 - **SVG Proxy Allowlist:** Every `data/*-trend.svg` embedded in Markdown MUST have a matching `/api/*-trend.svg` route in `web/server.js` AND a matching allowlist check in `web/app.js` `formatInline`.
 - **Cron Staggering:** Check `.github/workflows/*-daily-monitor.yml` cron expressions so no two workflows push at the same minute (staggered across `22:00`–`22:45 UTC` / `06:00`–`06:45 HKT`), and confirm every workflow uses `git pull --rebase origin main` + `[skip ci]`.
