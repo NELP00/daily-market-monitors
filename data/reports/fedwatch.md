@@ -1,4 +1,4 @@
-## FedWatch & US Rates Daily Briefing — 2026-12-27 06:51 HKT
+## FedWatch & US Rates Daily Briefing — 2026-12-28 06:53 HKT
 
 **Rates Regime: `REAL-RATE SHOCK (5%+ UST)`**
 > **Desk Stance:** 10Y nominal >= 5.0% and/or 10Y real yield >= 2.50% creates acute discount-rate compression on long-duration AI (`NBIS`, `BE`) and freezes `RKT` mortgage refis; wait for real yields to roll over before pressing duration.
@@ -16,14 +16,14 @@
 ### 1. FOMC Meeting Rate Probabilities _(Kalshi CFTC-Regulated Exchange)_
 | Meeting | Cut >25bp | Cut 25bp | Hold | Hike 25bp | Hike >25bp | Base Case | Cum. Move (Implied) | Book Liquidity |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- | ---: | :--- |
-| **Jan 2027** | 0.5% | 0.5% | 10.3% | 87.2% | 1.5% | **Hike 25bp (87%)** | +22 bps (4.36%) | Liquid (3572k OI) |
-| **Mar 2027** | 1.4% | 3.4% | 35.3% | 59.4% | 0.5% | **Hike 25bp (59%)** | +36 bps (4.50%) | Liquid (223k OI) |
-| **Apr 2027** | 1.5% | 7.7% | 65.5% | 24.2% | 1.0% | **Hold (65%)** | +40 bps (4.54%) | Liquid (290k OI) |
-| **Jun 2027** | 2.0% | 4.5% | 61.9% | 31.2% | 0.5% | **Hold (62%)** | +46 bps (4.60%) | Mod (36k OI) |
-| **Jul 2027** | 0.5% | 11.6% | 81.9% | 5.5% | 0.5% | **Hold (82%)** | +44 bps (4.58%) | Liquid (174k OI) |
-| **Sep 2027** | 1.0% | 13.4% | 80.2% | 5.0% | 0.5% | **Hold (80%)** | +42 bps (4.56%) | Mod (49k OI) |
-| **Oct 2027** | 1.4% | 8.6% | 88.0% | 1.4% | 0.5% | **Hold (88%)** | +39 bps (4.53%) | Liquid (188k OI) |
-| **Dec 2027** | 1.0% | 6.5% | 90.5% | 1.5% | 0.5% | **Hold (91%)** | +38 bps (4.52%) | Liquid (121k OI) |
+| **Jan 2027** | 0.5% | 0.5% | 9.5% | 88.1% | 1.5% | **Hike 25bp (88%)** | +22 bps (4.36%) | Liquid (3989k OI) |
+| **Mar 2027** | 0.5% | 3.9% | 34.8% | 60.3% | 0.5% | **Hike 25bp (60%)** | +36 bps (4.50%) | Liquid (229k OI) |
+| **Apr 2027** | 1.5% | 7.7% | 65.3% | 24.0% | 1.5% | **Hold (65%)** | +41 bps (4.55%) | Liquid (290k OI) |
+| **Jun 2027** | 2.0% | 4.4% | 62.3% | 30.9% | 0.5% | **Hold (62%)** | +46 bps (4.60%) | Mod (36k OI) |
+| **Jul 2027** | 0.5% | 15.1% | 79.5% | 4.4% | 0.5% | **Hold (80%)** | +44 bps (4.58%) | Liquid (175k OI) |
+| **Sep 2027** | 1.0% | 13.8% | 79.8% | 4.9% | 0.5% | **Hold (80%)** | +41 bps (4.55%) | Mod (49k OI) |
+| **Oct 2027** | 1.0% | 8.2% | 88.9% | 1.4% | 0.5% | **Hold (89%)** | +39 bps (4.53%) | Liquid (188k OI) |
+| **Dec 2027** | 1.0% | 6.4% | 90.2% | 2.0% | 0.5% | **Hold (90%)** | +38 bps (4.52%) | Liquid (122k OI) |
 
 ### 2. US Treasury Nominal, Real (TIPS) & Breakeven Curve _(as of 12/24/2026)_
 | Tenor | Yield | 1-Week Change | 1-Month Change | Real Yield (TIPS) | Breakeven Inflation |
@@ -50,12 +50,18 @@
 | **`BE`** | Bloom Energy | $212.42 | 0.10% | **35.81%** | 144.47% | -7.04% | 68.7% | High-duration multiple headwind (`10Y Real 2.87%`) |
 
 ### 4. Top Fed & Rates Headlines (Last 7 Days)
-- [What Would Another Fed Rate Hike Mean for Crypto & Stocks? - Coinpaper](https://news.google.com/rss/articles/CBMikAFBVV95cUxNaVZLZW5uUFE3Qk90V3AyalJXbU4yRGZHVzlTYzBuZnBvbHVaMWN1YXhVT0phVkloT0NRdThwcEI1T2V3VXZPVWVlNnJta2QxU05ZTlA2R1IxTC1IVUFCTHNYWFd0RVdVeHZiQXg3SnJaYmczaVZYYU5NNlY3cUJSR0E1UHFjdmRaSm5qYlpwTEc?oc=5) — _Coinpaper_ (Dec 27 01:19 HKT)
-- [US Federal Reserve Expected to Raise Rates in January and March - www.jordannews.jo](https://news.google.com/rss/articles/CBMitgFBVV95cUxOWTZORjZiVEVZR1NoWWZjRVEwbjVQTGM3YkNkdnoxS2x2Tk1rN2djLXFKb3JHdFBUdTRfZXdORm01bmRwVVBGMExqcWtsMUtWT3BRYkhtUnRvdUNwRnhkZG8wZTNHS21hMWNaeDlvV0hpUmQxQlBRMElBa0ZfeWVaN0tNTmVZQ0JidHUzRTJCNm5IWGNCRGNnS1lTU0dXUWFEYkE1NnJWUkxRVjJGbV9zTUc1MVNrUQ?oc=5) — _www.jordannews.jo_ (Dec 26 19:19 HKT)
-- [Trump and Federal Reserve set for confrontation in 2027 - The Hill](https://news.google.com/rss/articles/CBMie0FVX3lxTE1uRTN0c0hYRlczdE5HM3JvVVhEYmtHc0dLbUtvcDJHMVJiVGZrZ2JMcC1zLWMzU0thMEpSZEROdGRMYS1fcUtFQm9YU1YxVGFNc2NmQ0xyTGhiY0pXRnQ1NWNYRVliYWM0NHZuRHJYYlFRNUd2Qmh5NGhUY9IBgAFBVV95cUxOdmVRUWVESHdIUlV6MGxicEFFdXFBN1IyMlM4d3JPVU95ZnFEdGFYaElHOUdCSlNESVNReklfbXdObWVFcHN5MEZyMU03OU5RTU16OHZ0N1E5WjA4elVYUUhqRXlweXh2UExDSHNlQzdFaVVEWGhmRXVONDd3WTh1OQ?oc=5) — _The Hill_ (Dec 26 19:00 HKT)
-- [Stock Market Investors Just Got a Rare Warning From the Federal Reserve. History Says This Could Happen in 2027. - The Motley Fool](https://news.google.com/rss/articles/CBMioAFBVV95cUxOR0s1TDVnazBsR2lWRFZ6bm51Y3cyUkdwYmJmaGdLUnJzYXBZMHdvRmZLM1hiYnc1LWhGc2lDcGx4d0RWaVoyQ2plSjQ4RXhOdVBWR0E2SFpoYll5YjVvME5ucF9TMFlJdngzQ0lJVkhiYVR0aFkxX3U5STUtZkFBUnotNTZZbGlnQ2FxVVZlOFVmY1B0U2dzLVlRNHZLeTda?oc=5) — _The Motley Fool_ (Dec 26 17:12 HKT)
-- [Federal Reserve minutes dominate a holiday-shortened week, providing insight into inflation fight - AP News](https://news.google.com/rss/articles/CBMiqAFBVV95cUxPWTltYVpidEhHVVVlSkFIZTdIRktDSkxBbUxnaFRfTWtabjVJTUxqX1hxMmNhcjM4QzJNQjVRMmpRVlBENEd0X0dVU1dfWTJMLWplMFF0bWVveUlHYk90NFlxNEJYemF4YXF1VHZuM1R2OVNreHdiVUpfSDNDT1FCX0VTenNMbndhX3pQRnFJQlFXMm9XNU94bUczQ0FpbnY5MEZTNUxoczM?oc=5) — _AP News_ (Dec 26 17:00 HKT)
-- [3 US Bank Stocks In Focus As 10 Year Treasury Yield Tops 5% - Yahoo Finance](https://news.google.com/rss/articles/CBMikAFBVV95cUxObGRxcnNEVldfZDg1djRFb1E4RDA0RTBKN0R3ZVMwc1k1X01rSXZPZ0F4ZHJmS0dOZjRFblpyNEU0Z0o3aVlWNWJLd1JLZGJnbkNLWm02Z3d0Sk1zeTNod1Nuc1ZuTUt2dzRKcS1DdXhhQ0tKZHFPWmRkRDdZaEtZM1lJdXNhWWlHeTNwOWROeG4?oc=5) — _Yahoo Finance_ (Dec 26 15:07 HKT)
+- [Netflix vs. Coca-Cola Stock: Which Can Better Withstand Fed Rate Hikes? - Coinpaper](https://news.google.com/rss/articles/CBMinAFBVV95cUxPYWZmNjJfb2pJbEFKOEdheUEzVi1Cd3RUX1VUSU5DUm5SZHdvVjVFUnF3Vlp2bzNaRjhFdzAwQmptVUotbDd3SjlST2xyaW9waks5cmRmSmtONGJPZVc1akZlS2V3cEdXa0kxY0xOYzVCVDA4V096by1ma05Td0tSMEpaUlVFUHBqZ28wY21OMWNoSGtJbzFZY1AzNG8?oc=5) — _Coinpaper_ (Dec 28 04:34 HKT)
+- [How did Robert M. La Follette view the Federal Reserve Board? - Britannica](https://news.google.com/rss/articles/CBMinAFBVV95cUxNcW5TWEdYWXhxUWdRYUNUeEZhcVdWdDltVDZneUF6SzVyWVVISUFKU2JFcjNlcW16SEdoUXF1c1V1LXhhRTNSZENMdDFUcVdUVnNaa1RRdGQ4X3VSdjk5OXVCWjVrTmlOM1d5c0s4NldleVgzWlNreGY1NUZGUXo2ZWM5alQ2aFktZ2NRSFcxSjFjdnVjbkF4SGdVVUQ?oc=5) — _Britannica_ (Dec 28 04:19 HKT)
+- [US Bond Market Focus Turns to Fed Minutes in Last Week of Year - Bloomberg.com](https://news.google.com/rss/articles/CBMiswFBVV95cUxPSExiMGV5dVRzUk54UG05ZnUtOG9GOFFBVktxekdkUGd4Q3dTZUU2Z05oSUdfS3dWQUI0VmNjNXMtWWJFZ2lCSFlXS3VIOVdnTXVkTXdvTEZWZVdIalltMkJkN1pnSDhlUnUyZmpZUHZFekt2Zk4ybzNyM1VXZHlVeHlyUldnbGNNRHBWQkxnYnJMYjg5VVFKbEhGSVpYOEVXQk5WdHBmYm5DbzJYTVM1dmd2SQ?oc=5) — _Bloomberg.com_ (Dec 28 04:00 HKT)
+- [Real World Economics: A primer on the Federal Reserve, Part II - Pioneer Press](https://news.google.com/rss/articles/CBMioAFBVV95cUxOX2xkeGlfZk1TTDQ1RW1vbWYyTUNTWDlBb0NhSHFQVXZKZnpyVkZFVjFhQXh1S0pBSjV3amJQY1gxRUJ3b1liSzZaMXdRYUlLUEJyNVB6M2l4UWZkSDdHa0R6WUdZM1Q5WWVYdkRPekc3SFJUVy1YY0ZlQnh3c0xNckxNMEhWWDlaZlR3b2l4WTZPNUUwWFZ3RjIxQ21NU3Bn?oc=5) — _Pioneer Press_ (Dec 27 23:04 HKT)
+- [Solana Co-Founder Shares 2027 Predictions: No Fed Rate Cuts and $1 Trillion for Stablecoins - TradingView](https://news.google.com/rss/articles/CBMi4AFBVV95cUxPU2FjY0lMZHgtQk5lQkxKYm4zVnI0LUFUZDhMOEhCVzZQa0pQUkVmald3TzRRZHBPaW95Vjl6X2Y5YzdBOVVWVGRzaElva3JNM3NLZ3VENWdSeDljaVRmUExBS1lMcVJTcDFFejlKYTV2dHB6aU15d0tqUnVvWFV6OUhCeWJuN3Z1am9uVTdPXzI1WWlVb09pcHJybDJicW9EdFlRSU1tSXNsOEF2Mnp4MFp0WjlBdDZPcC13TC0yU3VscmYyNW9iZHo4N1VkTTQ5UTkxSXRwRW1oQWhUVF9jMA?oc=5) — _TradingView_ (Dec 27 18:37 HKT)
+- [What to Expect in the Week Ahead (FOMC Minutes; Earnings from Anavex Life Sciences) - Moomoo](https://news.google.com/rss/articles/CBMiqwFBVV95cUxNbHhCMHNLM1QtTVhueWRPU3ZlcGFtTWxaZ2M1QmNPcDBUZXRFTXppelJzSFFQNUtWQ2xWTC1WcWF2MW4tMVJIZUJfT0JGM25HNlJtWEhHLTVMMEhKM1N0SWYzWnpTZHJXeEFSbFBzYmwyLWtGbng0N09PMmhhZ1czUml5ZGJ3UEFDOWtBZ1RWaXlPX2ViNThpdjZzaDJ3bUhYMEgtVFhyd0I2RTA?oc=5) — _Moomoo_ (Dec 27 12:51 HKT)
+
+### 5. Coverage Boundary — What Free Public Data Cannot Observe
+- **Institutional SOFR Futures / OIS Curve & Swap Spreads (Proxied):** Kalshi (`KXFEDDECISION`) is an event-contract venue whose far-dated meetings can have wide bid-ask spreads and thin open interest; institutional desks price exact cuts/hikes via CME Fed Funds / SOFR futures (`ZQ`, `SR3`) and OIS swaps.
+- **Live MBS Primary-Secondary Spread & Mortgage Lock Volume (Invisible):** `MBB`/`RKT` market proxies do not show live UMBS 30Y current-coupon OAS, dealer MSR convexity hedging flows, or weekly MBA refi-application/lock volumes on release.
+- **Intraday Treasury Auction Tails, Dealer Inventory & Repo Fails (Invisible):** EOD U.S. Treasury par yields and NY Fed `EFFR`/`SOFR`/`ON RRP` miss intraday 2Y/10Y/30Y auction tails, primary-dealer net Treasury inventory (FR 2004), and specials repo / settlement-fail stress.
+- **Rates Volatility (`MOVE`) & Swaption Skew (Unavailable):** Free public feeds exclude ICE BofA `MOVE` index history and OTC 1m10y/3m10y swaption implied vol, which drive MBS spreads and risk-parity bond de-leveraging.
 
 ---
 _Automated daily monitor via GitHub Actions (`scripts/monitor_fedwatch.py`). Sources: Kalshi (`KXFEDDECISION`), U.S. Treasury Nominal & Real (TIPS) curves, NY Fed Markets API (EFFR/SOFR/ON RRP), Finviz, Google News RSS._
