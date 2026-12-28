@@ -2,8 +2,8 @@ name: Stocks Daily News Monitor
 
 on:
   schedule:
-    # Runs daily at 22:00 UTC (06:00 AM Hong Kong Time, after US market close)
-    - cron: '0 22 * * *'
+    # Runs daily at 22:45 UTC (06:45 AM Hong Kong Time, after upstream macro CSV monitors finish)
+    - cron: '45 22 * * *'
   workflow_dispatch:
     inputs:
       ticker:
@@ -63,7 +63,14 @@ jobs:
               env["NEWS_LOOKBACK_HOURS"] = "36"
 
               subprocess.run(
-                  ["python3", "scripts/monitor_stock.py", "--output", out_file],
+                  [
+                      "python3",
+                      "scripts/monitor_stock.py",
+                      "--output",
+                      out_file,
+                      "--history-csv",
+                      "data/stocks-history.csv",
+                  ],
                   env=env,
                   check=True,
               )
@@ -88,7 +95,7 @@ jobs:
                   body = (
                       f"Automated daily briefing thread for **{ticker} ({company})** "
                       "price, positioning, options flow, sentiment, SEC EDGAR filings, and news catalysts. "
-                      "Subscribe to this issue to receive daily notifications at 6:00 AM HKT."
+                      "Subscribe to this issue to receive daily notifications at 6:45 AM HKT."
                   )
                   url = subprocess.check_output(
                       ["gh", "issue", "create", "--title", issue_title, "--body", body],
@@ -121,6 +128,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/reports/
+          if [ -f data/stocks-history.csv ]; then
+            git add data/stocks-history.csv
+          fi
           if ! git diff --cached --quiet; then
             git commit -m "Update latest stock monitor reports [skip ci]"
             # GitHub delays cron starts, so staggered monitors can still race on push:

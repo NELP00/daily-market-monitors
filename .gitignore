@@ -23,6 +23,7 @@ __pycache__/
 !data/cybersecurity-history.csv
 !data/cybersecurity-comps-history.csv
 !data/cybersecurity-ransomware-monthly.csv
+!data/stocks-history.csv
 
 # Track web dashboard files
 !web/package.json

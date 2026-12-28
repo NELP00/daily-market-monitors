@@ -186,9 +186,17 @@
         const pillClass = chg.startsWith('+') ? 'pill-pos' : chg.startsWith('-') ? 'pill-neg' : 'pill-neu';
         primaryHtml = `<span>${escapeHtml(s.price || '—')}</span>${chg ? `<span class="${pillClass}">${escapeHtml(chg)}</span>` : ''}`;
         const footParts = [];
+        if (s.sizingDirective) {
+          const shortDir = s.sizingDirective.split('/')[0].trim();
+          footParts.push(shortDir);
+        }
         if (s.shortFloat) footParts.push(`SI ${s.shortFloat}`);
         if (s.iv30d) footParts.push(`IV ${s.iv30d}`);
-        if (s.sentiment) footParts.push(s.sentiment);
+        if (s.tauricStance) {
+          footParts.push(`Tauric ${s.tauricStance}`);
+        } else if (s.sentiment) {
+          footParts.push(s.sentiment);
+        }
         footHtml = footParts.length ? escapeHtml(footParts.join(' · ')) : footHtml;
       } else if (m.id === 'gpu-rent') {
         primaryHtml = `<span>${escapeHtml(s.h100 || '—')}</span><span class="pill-neu">H100</span>`;

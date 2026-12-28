@@ -293,6 +293,15 @@ function extractSummaryMetrics(monitor, markdown) {
 
     const targetMatch = markdown.match(/Mean Target\s+\*\*\$([\d.,]+)\*\*/);
     if (targetMatch) summary.target = `$${targetMatch[1]}`;
+
+    const trendMatch = markdown.match(/\*\*Setup Trend:\s*`([^`]+)`\*\*/);
+    if (trendMatch) summary.setupTrend = trendMatch[1].trim();
+
+    const sizingMatch = markdown.match(/\*\*PM Sizing Directive:\s*`([^`]+)`\*\*/);
+    if (sizingMatch) summary.sizingDirective = sizingMatch[1].trim();
+
+    const stanceMatch = markdown.match(/\*\*Tauric Research Stance:\*\*[^`]*`([^`]+)`/);
+    if (stanceMatch) summary.tauricStance = stanceMatch[1].trim();
   } else if (monitor.id === 'gpu-rent') {
     const b200 = markdown.match(/\|\s*\*\*B200\*\*\s*\|\s*\*\*\$([\d.]+)\*\*/);
     const h200 = markdown.match(/\|\s*\*\*H200 SXM\*\*\s*\|\s*\*\*\$([\d.]+)\*\*/);
@@ -397,7 +406,7 @@ async function loadMonitorsData(forceRefresh = false, token = '') {
       subtitle: item.companyName || ticker,
       cik: item.cik || '',
       category: 'stock',
-      scheduleHkt: '06:00 HKT',
+      scheduleHkt: '06:45 HKT',
       issueTitle: `${ticker} Daily News & Catalyst Monitor`,
       fallbackIssueNumber: null,
     };
