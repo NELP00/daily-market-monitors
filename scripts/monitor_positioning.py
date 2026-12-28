@@ -512,14 +512,17 @@ def fetch_finviz_etf_batch(tickers: list[str]) -> dict[str, dict[str, str]]:
 
 
 def compute_cta_metrics(pos: dict[str, str]) -> dict[str, Any]:
-    """Compute implied 20/50/200-DMA trigger levels, cliff proximity, 1W/1M RV, and CTA score (-100 to +100)."""
+    """Compute implied 20/50/200-DMA trigger levels, directional cliffs, 1W/1M RV, and CTA score (-100..+100).
+
+    Normative spec: docs/positioning-cta-shock-spec.md.
+    """
     px = _parse_float(pos.get("Price"))
     sma20 = _parse_float(pos.get("SMA20"))
     sma50 = _parse_float(pos.get("SMA50"))
     sma200 = _parse_float(pos.get("SMA200"))
 
     triggers: dict[str, float | None] = {"dma20": None, "dma50": None, "dma200": None}
-    if px:
+    if px is not None and px > 0:
         if sma20 is not None and (1.0 + sma20 / 100.0) > 0:
             triggers["dma20"] = px / (1.0 + sma20 / 100.0)
         if sma50 is not None and (1.0 + sma50 / 100.0) > 0:
@@ -535,7 +538,8 @@ def compute_cta_metrics(pos: dict[str, str]) -> dict[str, Any]:
             sig = max(-1.0, min(1.0, pct / 5.0))
             score += sig * w
             weight_sum += w
-    norm_score = round((score / weight_sum) * 100.0, 0) if weight_sum > 0 else 0.0
+    raw_score = (score / weight_sum) * 100.0 if weight_sum > 0 else 0.0
+    norm_score = int(round(raw_score))
 
     # Finviz Volatility is "weekly_range% monthly_range%" (daily high-low range);
     # approximate annualized close-to-close realized vol via Parkinson factor (~0.60 * range * sqrt(252))
@@ -543,18 +547,23 @@ def compute_cta_metrics(pos: dict[str, str]) -> dict[str, Any]:
     rv_1w = rv_1m = None
     if len(vol_raw) >= 1:
         v1 = _parse_float(vol_raw[0])
-        if v1 is not None:
+        if v1 is not None and v1 > 0:
             rv_1w = round(v1 * 0.60 * math.sqrt(252), 1)
     if len(vol_raw) >= 2:
         v2 = _parse_float(vol_raw[1])
-        if v2 is not None:
+        if v2 is not None and v2 > 0:
             rv_1m = round(v2 * 0.60 * math.sqrt(252), 1)
 
-    cliff_flags: list[str] = []
-    if sma50 is not None and abs(sma50) <= 1.5:
-        cliff_flags.append(f"50D ({sma50:+.2f}%)")
-    if sma200 is not None and abs(sma200) <= 1.5:
-        cliff_flags.append(f"200D ({sma200:+.2f}%)")
+    # Directional cliffs: 0.0 <= sma <= 1.5 = downside sell cliff; -1.5 <= sma < 0.0 = upside reclaim cliff
+    sell_cliff_flags: list[str] = []
+    reclaim_cliff_flags: list[str] = []
+    for lbl, sma_val in (("50D", sma50), ("200D", sma200)):
+        if sma_val is None:
+            continue
+        if 0.0 <= sma_val <= 1.5:
+            sell_cliff_flags.append(f"{lbl} ({sma_val:+.2f}%)")
+        elif -1.5 <= sma_val < 0.0:
+            reclaim_cliff_flags.append(f"{lbl} ({sma_val:+.2f}%)")
 
     return {
         "price": px,
@@ -563,15 +572,24 @@ def compute_cta_metrics(pos: dict[str, str]) -> dict[str, Any]:
         "sma200": sma200,
         "rsi": _parse_float(pos.get("RSI (14)")),
         "triggers": triggers,
-        "cta_score": int(norm_score),
+        "cta_score_raw": raw_score,
+        "cta_score": norm_score,
         "rv_1w_est": rv_1w,
         "rv_1m_est": rv_1m,
         "rel_vol": _parse_float(pos.get("Rel Volume")),
         "perf_1w": _parse_float(pos.get("Perf Week")),
         "perf_1m": _parse_float(pos.get("Perf Month")),
         "perf_ytd": _parse_float(pos.get("Perf YTD")),
-        "cliff_flags": cliff_flags,
+        "sell_cliff_flags": sell_cliff_flags,
+        "reclaim_cliff_flags": reclaim_cliff_flags,
+        "cliff_flags": list(sell_cliff_flags),
     }
+
+
+def _cta_row_raw_score(row: dict[str, Any]) -> float:
+    m = row["metrics"]
+    raw = m.get("cta_score_raw")
+    return float(raw) if raw is not None else float(m.get("cta_score", 0.0))
 
 
 def compute_weighted_cta_score(cta_rows: list[dict[str, Any]]) -> tuple[int, int]:
@@ -579,13 +597,13 @@ def compute_weighted_cta_score(cta_rows: list[dict[str, Any]]) -> tuple[int, int
     eq_rows = [r for r in cta_rows if r["ticker"] in ("SPY", "QQQ", "IWM")]
     if not eq_rows:
         return 0, 0
-    eq_avg = int(round(sum(r["metrics"]["cta_score"] for r in eq_rows) / len(eq_rows)))
+    eq_avg = int(round(sum(_cta_row_raw_score(r) for r in eq_rows) / len(eq_rows)))
     w_sum = sum(CTA_EQUITY_WEIGHTS.get(r["ticker"], 0.0) for r in eq_rows)
     if w_sum <= 0:
         return eq_avg, eq_avg
     w_avg = int(
         round(
-            sum(r["metrics"]["cta_score"] * CTA_EQUITY_WEIGHTS.get(r["ticker"], 0.0) for r in eq_rows) / w_sum
+            sum(_cta_row_raw_score(r) * CTA_EQUITY_WEIGHTS.get(r["ticker"], 0.0) for r in eq_rows) / w_sum
         )
     )
     return eq_avg, w_avg
@@ -656,6 +674,7 @@ def compute_cta_shock_matrix(cta_rows: list[dict[str, Any]]) -> list[dict[str, A
     """Simulate 1-week equity shock scenarios (+2%, Flat, -1.5%, -3%) across SPY/QQQ/IWM CTA triggers.
 
     Implied flow is driven by *marginal score change (delta_score) and fresh DMA trigger flips*, not static level.
+    Normative spec: docs/positioning-cta-shock-spec.md.
     """
     eq_rows = [r for r in cta_rows if r["ticker"] in ("SPY", "QQQ", "IWM")]
     if not eq_rows:
@@ -673,11 +692,12 @@ def compute_cta_shock_matrix(cta_rows: list[dict[str, Any]]) -> list[dict[str, A
         above_cnt = 0
         total_cnt = 0
         scores: list[tuple[str, float]] = []
-        notable: list[str] = []
+        all_flips: list[str] = []
+        major_flips: list[str] = []
         for r in eq_rows:
             m = r["metrics"]
             px = m.get("price")
-            if not px:
+            if px is None or px <= 0:
                 continue
             sim_px = px * (1.0 + shock)
             tr = m["triggers"]
@@ -685,18 +705,23 @@ def compute_cta_shock_matrix(cta_rows: list[dict[str, Any]]) -> list[dict[str, A
             w_sum = 0.0
             for key, dma_label, w in (("dma20", "20D", 25.0), ("dma50", "50D", 35.0), ("dma200", "200D", 40.0)):
                 lvl = tr.get(key)
-                if not lvl:
+                if lvl is None or lvl <= 0:
                     continue
                 total_cnt += 1
                 dist_pct = ((sim_px / lvl) - 1.0) * 100.0
                 if dist_pct >= 0:
                     above_cnt += 1
                 cur_dist = m.get(f"sma{dma_label[:-1]}")
-                if shock != 0.0 and r["ticker"] in ("SPY", "QQQ") and key in ("dma50", "dma200") and cur_dist is not None:
+                if shock != 0.0 and key in ("dma50", "dma200") and cur_dist is not None:
+                    flip_txt = ""
                     if cur_dist >= 0 and dist_pct < 0:
-                        notable.append(f"{r['ticker']} breaks {dma_label}")
+                        flip_txt = f"{r['ticker']} breaks {dma_label}"
                     elif cur_dist < 0 and dist_pct >= 0:
-                        notable.append(f"{r['ticker']} reclaims {dma_label}")
+                        flip_txt = f"{r['ticker']} reclaims {dma_label}"
+                    if flip_txt:
+                        all_flips.append(flip_txt)
+                        if r["ticker"] in ("SPY", "QQQ"):
+                            major_flips.append(flip_txt)
                 s_sum += max(-1.0, min(1.0, dist_pct / 5.0)) * w
                 w_sum += w
             if w_sum > 0:
@@ -710,11 +735,11 @@ def compute_cta_shock_matrix(cta_rows: list[dict[str, Any]]) -> list[dict[str, A
 
         if shock == 0.0 or abs(w_delta) <= 4:
             flow = "Minimal Marginal CTA Turnover (Hold)"
-        elif w_delta >= 18 or (w_delta >= 10 and any("reclaims" in n for n in notable)):
+        elif w_delta >= 18 or (w_delta >= 10 and any("reclaims" in n for n in major_flips)):
             flow = "CTA Buying / Short-Covering Acceleration"
         elif w_delta > 4:
             flow = "Modest CTA Re-Risking Bid"
-        elif w_delta <= -20 or any("breaks 200D" in n or "breaks 50D" in n for n in notable):
+        elif w_delta <= -20 or any("breaks 200D" in n or "breaks 50D" in n for n in major_flips):
             flow = "Broad CTA Selling / Cliff De-risking"
         else:
             flow = "Moderate CTA Supply"
@@ -729,7 +754,7 @@ def compute_cta_shock_matrix(cta_rows: list[dict[str, Any]]) -> list[dict[str, A
                 "delta_score": delta,
                 "weighted_delta": w_delta,
                 "flow": flow,
-                "flips": ", ".join(notable) if notable else "No major SPY/QQQ 50D/200D flips",
+                "flips": ", ".join(all_flips) if all_flips else "No major 50D/200D flips",
             }
         )
     return results
@@ -1217,6 +1242,25 @@ def _format_feed_status_badge(status: str) -> str:
     return "`UNAVAILABLE`"
 
 
+def classify_term_structure(vix_ratio: float | None) -> str:
+    """Classify VIX / VIX3M term structure (aligned with Scorecard Signal 1; spec: docs/positioning-regime-spec.md)."""
+    if vix_ratio is None:
+        return "Unavailable"
+    if vix_ratio >= 1.00:
+        return "Backwardation (Stress)"
+    if vix_ratio >= 0.95:
+        return "Flat / Watch"
+    return "Contango (Calm)"
+
+
+def compute_factor_stress(smh_sma200: float | None, mtum_sma200: float | None) -> bool:
+    """Return True when SMH (<= -10%) or MTUM (<= -5%) signals pod-shop drawdown (aligned with Scorecard Signal 7)."""
+    return bool(
+        (smh_sma200 is not None and smh_sma200 <= -10.0)
+        or (mtum_sma200 is not None and mtum_sma200 <= -5.0)
+    )
+
+
 def classify_positioning_regime(
     vix: float | None,
     vix_ratio: float | None,
@@ -1230,13 +1274,18 @@ def classify_positioning_regime(
     has_trigger_cliff: bool = False,
     factor_stress: bool = False,
     correlation_pinch: bool = False,
+    vol_ctrl_flow: str | None = None,
 ) -> tuple[str, str]:
-    """Classify the institutional systematic-flow regime and actionable desk stance."""
+    """Classify the institutional systematic-flow regime and actionable desk stance.
+
+    Normative spec: docs/positioning-regime-spec.md.
+    """
     if (
-        (vix_ratio is not None and vix_ratio >= 1.02)
+        (vix_ratio is not None and vix_ratio >= 1.00)
         or (vix9d_ratio is not None and vix9d_ratio >= 1.08)
         or (vix is not None and vix >= 25.0)
         or cta_score <= -35
+        or vol_ctrl_flow == "FORCED SELLING"
     ):
         return (
             "MECHANICAL FLUSH",
@@ -1246,7 +1295,7 @@ def classify_positioning_regime(
         (vix is not None and vix <= 13.0)
         and (vol_ctrl_alloc is not None and vol_ctrl_alloc >= 115.0)
         and cta_score >= 60
-        and (es_pct is None or es_pct >= 80.0)
+        and (es_pct is not None and es_pct >= 80.0)
     ):
         return (
             "CROWDED / AIR-POCKET",
@@ -1790,11 +1839,7 @@ def build_markdown(
     vix6m = vix6m_series[-1][1] if vix6m_series else None
     vix_ratio = round(vix / vix3m, 3) if (vix is not None and vix3m and vix3m > 0) else None
     v3_v6_ratio = round(vix3m / vix6m, 3) if (vix3m is not None and vix6m and vix6m > 0) else None
-    term_label = (
-        "Backwardation (Stress)"
-        if (vix_ratio is not None and vix_ratio >= 1.0)
-        else ("Flat / Watch" if (vix_ratio is not None and vix_ratio >= 0.94) else "Contango (Calm)")
-    )
+    term_label = classify_term_structure(vix_ratio)
 
     vix9d = vix9d_series[-1][1] if vix9d_series else None
     vix9d_ratio = round(vix9d / vix, 3) if (vix9d is not None and vix and vix > 0) else None
@@ -1833,10 +1878,7 @@ def build_markdown(
 
     smh_sma200 = smh_row["metrics"]["sma200"] if smh_row else None
     mtum_sma200 = mtum_row["metrics"]["sma200"] if mtum_row else None
-    factor_stress = bool(
-        (smh_sma200 is not None and smh_sma200 <= -5.0)
-        or (mtum_sma200 is not None and mtum_sma200 <= -5.0)
-    )
+    factor_stress = compute_factor_stress(smh_sma200, mtum_sma200)
 
     def _pair_spread(a: dict[str, Any] | None, b: dict[str, Any] | None, horizon: str) -> float | None:
         va = a["metrics"].get(horizon) if a else None
@@ -1860,7 +1902,7 @@ def build_markdown(
     regime, stance = classify_positioning_regime(
         vix,
         vix_ratio,
-        composite_cta,
+        weighted_cta,
         vol_ctrl_alloc,
         es_pct,
         vix9d_ratio=vix9d_ratio,
@@ -1869,6 +1911,7 @@ def build_markdown(
         has_trigger_cliff=has_trigger_cliff,
         factor_stress=factor_stress,
         correlation_pinch=disp["pinch"],
+        vol_ctrl_flow=vol_ctrl_flow,
     )
 
     pm_score = build_pm_positioning_scorecard(
