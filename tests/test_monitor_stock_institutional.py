@@ -4,9 +4,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import io
+import json
 import sys
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
@@ -80,6 +84,79 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         self.assertIn("DILUTION / EQUITY FILING", joined)
         self.assertIn("REAL-RATE HEADWIND", joined)
 
+    def test_tauric_digest_and_thesis_parsing_and_provenance(self) -> None:
+        with self.assertRaises(ValueError):
+            ms.parse_tauric_digest({"bad": True})
+        with self.assertRaises(ValueError):
+            ms.parse_tauric_thesis({"content": {}})
+
+        # Unset key -> not_configured, retryable=False
+        st_unset: dict[str, dict] = {}
+        self.assertIsNone(ms.fetch_tauric_digest("NBIS", "", feed_states=st_unset))
+        self.assertIsNone(ms.fetch_tauric_thesis("NBIS", "", feed_states=st_unset))
+        self.assertEqual(st_unset["tauric_digest"]["status"], "unavailable")
+        self.assertIn("not_configured", st_unset["tauric_digest"]["reason"])
+        self.assertFalse(st_unset["tauric_digest"]["retryable"])
+        self.assertFalse(st_unset["tauric_thesis"]["retryable"])
+
+        # HTTP 404 not_published with retry=never (e.g., EROC) -> retryable=False
+        st_404: dict[str, dict] = {}
+        err_body = io.BytesIO(
+            json.dumps({"error": {"code": "not_published", "retry": "never", "message": "No digest"}}).encode("utf-8")
+        )
+        err_404 = urllib.error.HTTPError("https://api.tauric.ai", 404, "Not Found", {}, err_body)
+        with mock.patch.object(ms, "tauric_http_get", side_effect=err_404):
+            self.assertIsNone(ms.fetch_tauric_digest("EROC", "dummy-key", feed_states=st_404))
+        self.assertEqual(st_404["tauric_digest"]["reason"], "not_published")
+        self.assertFalse(st_404["tauric_digest"]["retryable"])
+
+        # HTTP 429 -> retryable=True
+        st_429: dict[str, dict] = {}
+        err_429 = urllib.error.HTTPError("https://api.tauric.ai", 429, "Too Many Requests", {}, io.BytesIO(b"{}"))
+        with mock.patch.object(ms, "tauric_http_get", side_effect=err_429):
+            self.assertIsNone(ms.fetch_tauric_thesis("NBIS", "dummy-key", feed_states=st_429))
+        self.assertIn("rate_limited", st_429["tauric_thesis"]["reason"])
+        self.assertTrue(st_429["tauric_thesis"]["retryable"])
+
+        # Valid digest & thesis responses -> ok
+        digest_bytes = json.dumps(
+            {
+                "digest_date": "2026-12-28",
+                "generated_at": "2026-12-28T07:40:00Z",
+                "content": {
+                    "headline": "Cantor Fitzgerald cuts Nebius to Neutral on 2027 funding risk",
+                    "bullets": [
+                        {"text": "Downgraded from Overweight to Neutral.", "polarity": "negative", "event_type": "analyst_rating"},
+                        {"text": "Backlog remains above $40B.", "polarity": "positive", "event_type": "other"},
+                    ],
+                    "watch_items": ["Whether Q4 revenue lands within guidance range."],
+                },
+            }
+        ).encode("utf-8")
+        thesis_bytes = json.dumps(
+            {
+                "revision": "rv_test",
+                "generated_at": "2026-12-28T08:33:00Z",
+                "content": {
+                    "narrative": "Nebius is a high-growth neocloud balancing $40B+ backlog against 2027 capex funding.",
+                    "drivers": [{"text": "Q3 revenue grew 571% YoY to $980.8M."}],
+                    "risks": [{"text": "2027 capex plan of $40B-$45B requires significant external financing."}],
+                    "catalysts": [{"text": "Q4 2026 earnings and Vineland delivery update."}],
+                    "open_questions": [{"text": "How will 2027 capex be financed without heavy dilution?"}],
+                },
+            }
+        ).encode("utf-8")
+
+        st_ok: dict[str, dict] = {}
+        with mock.patch.object(ms, "tauric_http_get", return_value=digest_bytes):
+            digest = ms.fetch_tauric_digest("NBIS", "dummy-key", feed_states=st_ok)
+        with mock.patch.object(ms, "tauric_http_get", return_value=thesis_bytes):
+            thesis = ms.fetch_tauric_thesis("NBIS", "dummy-key", feed_states=st_ok)
+        self.assertIsNotNone(digest)
+        self.assertIsNotNone(thesis)
+        self.assertEqual(st_ok["tauric_digest"]["status"], "ok")
+        self.assertEqual(st_ok["tauric_thesis"]["status"], "ok")
+
     def test_build_markdown_includes_institutional_tearsheet(self) -> None:
         positioning = {
             "Price": "95.17",
@@ -142,6 +219,28 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
             "fedwatch": {"date": "2026-12-24", "us10y": "5.04", "real_10y": "2.87", "be_10y": "2.17", "regime": "REAL-RATE SHOCK (5%+ UST)"},
             "positioning": {"date": "2026-12-24", "regime": "FRAGILE / TRIGGER CLIFF", "vix": "14.82", "skew": "152.37", "cta_score": "-4"},
         }
+        tauric_digest = {
+            "digest_date": "2026-12-28",
+            "generated_at": "2026-12-28T07:40:00Z",
+            "headline": "Cantor Fitzgerald cuts Nebius to Neutral on 2027 funding risk",
+            "bullets": [
+                {"text": "Downgraded from Overweight to Neutral.", "polarity": "negative", "event_type": "analyst_rating"},
+            ],
+            "watch_items": ["Whether Q4 revenue lands within guidance range."],
+        }
+        tauric_thesis = {
+            "revision": "rv_test",
+            "generated_at": "2026-12-28T08:33:00Z",
+            "narrative": "High-growth AI infrastructure provider balancing backlog against funding risk.",
+            "drivers": ["$40B+ investment-grade backlog."],
+            "risks": ["$40B-$45B 2027 capex financing requirements."],
+            "catalysts": ["Q4 2026 earnings report."],
+            "open_questions": ["Share issuance vs. asset-backed debt mix?"],
+        }
+        feed_states = {
+            "tauric_digest": ms.make_feed_state("Tauric (`Security Digest`)", "ok", as_of="2026-12-28", detail="1 bullets"),
+            "tauric_thesis": ms.make_feed_state("Tauric (`Live Thesis`)", "ok", as_of="2026-12-28", detail="1 drivers · 1 risks"),
+        }
         md = ms.build_markdown(
             quote=None,
             positioning=positioning,
@@ -152,6 +251,9 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
             now_utc=dt.datetime(2026, 12, 26, 10, 0, tzinfo=dt.timezone.utc),
             peer_comps=peers,
             cross_context=cross,
+            tauric_digest=tauric_digest,
+            tauric_thesis=tauric_thesis,
+            feed_states=feed_states,
         )
         self.assertIn("**Setup Trend: `DOWNTREND (<50D & <200D)`**", md)
         self.assertIn("**Valuation & EV**", md)
@@ -166,6 +268,12 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         self.assertIn("CRWV 5Y CDS **1,154.4 bp** [ELEVATED (1,000–1,300 bp)]", md)
         self.assertIn("Rates & Discount-Rate Backdrop", md)
         self.assertIn("Systematic Positioning Gate", md)
+        self.assertIn("### Tauric AI Daily Digest & Thesis", md)
+        self.assertIn("Cantor Fitzgerald cuts Nebius to Neutral", md)
+        self.assertIn("`[analyst rating]`", md)
+        self.assertIn("**Key Risks:**", md)
+        self.assertIn("### Feed Provenance & Health", md)
+        self.assertIn("Tauric (`Security Digest`) | `OK` | 2026-12-28", md)
         self.assertIn("Coverage Boundary — What Free Public Data Cannot Observe", md)
 
 

@@ -5,6 +5,7 @@ Uses Python standard library only (no external pip dependencies required).
 Configurable via env vars (MONITOR_TICKER, COMPANY_NAME, SEC_CIK, NEWS_LOOKBACK_HOURS).
 Optional env vars:
   FINNHUB_API_KEY   - Free Finnhub API key for reliable SEC filings, analyst/insider sentiment & company news
+  TAURIC_API_KEY    - Optional Tauric API key for daily AI security digest & live institutional thesis
   ALERT_WEBHOOK_URL - Optional Discord/Slack webhook URL for push alerts
 """
 
@@ -18,6 +19,7 @@ import json
 import math
 import os
 import re
+import socket
 import sys
 import time
 import urllib.error
@@ -41,6 +43,58 @@ COMPANY_NAME = os.getenv("COMPANY_NAME", "Nebius Group")
 SEC_CIK = os.getenv("SEC_CIK", "0001513845").zfill(10)
 LOOKBACK_HOURS = int(os.getenv("NEWS_LOOKBACK_HOURS", "36"))
 FINNHUB_API_KEY = os.getenv("FINNHUB_API_KEY", "").strip()
+TAURIC_API_KEY = os.getenv("TAURIC_API_KEY", "").strip()
+TAURIC_BASE_URL = "https://api.tauric.ai"
+TAURIC_MAX_BYTES = 1_500_000
+
+FEED_PROVENANCE_ORDER = (
+    "finnhub_quote",
+    "finviz_positioning",
+    "optioncharts_flow",
+    "sec_filings",
+    "tauric_digest",
+    "tauric_thesis",
+    "news_feed",
+)
+
+
+def make_feed_state(
+    source: str,
+    status: str,
+    *,
+    as_of: str = "",
+    reason: str = "",
+    retryable: bool = False,
+    detail: str = "",
+) -> dict[str, Any]:
+    """Structured provenance record inspired by FieldStates ({status, reason, retryable})."""
+    return {
+        "source": source,
+        "status": status,
+        "as_of": as_of,
+        "reason": reason,
+        "retryable": bool(retryable),
+        "detail": detail,
+    }
+
+
+def _classify_fetch_error(exc: Exception) -> tuple[str, bool]:
+    """Classify an upstream fetch/parse exception into (reason, retryable)."""
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code == 429:
+            return ("rate_limited (HTTP 429)", True)
+        if exc.code >= 500:
+            return (f"upstream_5xx (HTTP {exc.code})", True)
+        if exc.code in (401, 403):
+            return (f"auth_error (HTTP {exc.code})", False)
+        return (f"http_error (HTTP {exc.code})", False)
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return ("timeout", True)
+    if isinstance(exc, urllib.error.URLError):
+        return (f"network_error ({exc.reason})", True)
+    if isinstance(exc, (json.JSONDecodeError, ET.ParseError, ValueError)):
+        return (f"malformed_payload ({type(exc).__name__})", True)
+    return (f"fetch_error ({type(exc).__name__})", True)
 
 MATERIAL_CORP_FORMS = {
     "6-K", "6-K/A", "20-F", "20-F/A", "10-Q", "10-Q/A", "10-K", "10-K/A",
@@ -1080,6 +1134,320 @@ def compute_headline_sentiment(items: list[dict[str, Any]]) -> dict[str, Any]:
     return {"bull": bull, "bear": bear, "neutral": neutral, "label": label}
 
 
+def _clean_text(val: Any) -> str:
+    if not isinstance(val, str):
+        return ""
+    return re.sub(r"\s+", " ", val).strip()
+
+
+def _extract_tauric_text_list(items: Any, limit: int = 6) -> list[str]:
+    out: list[str] = []
+    if not isinstance(items, list):
+        return out
+    for item in items:
+        txt = _clean_text(item.get("text") if isinstance(item, dict) else item)
+        if txt:
+            out.append(txt)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _parse_tauric_http_error(exc: urllib.error.HTTPError) -> tuple[str, bool]:
+    """Parse Tauric JSON error envelope ({error: {code, retry}}) into (reason, retryable)."""
+    try:
+        raw = exc.read().decode("utf-8", errors="replace")
+        body = json.loads(raw)
+        err = body.get("error") if isinstance(body, dict) else None
+        if isinstance(err, dict):
+            code = _clean_text(err.get("code"))
+            retry = _clean_text(err.get("retry")).lower()
+            if code:
+                if retry == "never":
+                    return (code, False)
+                if retry in ("later", "soon", "immediate", "always"):
+                    return (f"{code} (HTTP {exc.code})", True)
+                return (f"{code} (HTTP {exc.code})", exc.code in (429, 500, 502, 503, 504))
+    except Exception:
+        pass
+    return _classify_fetch_error(exc)
+
+
+def tauric_http_get(path: str, api_key: str, timeout: int = 18) -> bytes:
+    """Fetch JSON bytes from api.tauric.ai using Bearer auth with a strict byte bound."""
+    url = f"{TAURIC_BASE_URL}{path}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "DailyMarketMonitors/1.0",
+            "Accept": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read(TAURIC_MAX_BYTES + 1)
+        if len(raw) > TAURIC_MAX_BYTES:
+            raise ValueError(f"Tauric response exceeded {TAURIC_MAX_BYTES} bytes")
+        return raw
+
+
+def parse_tauric_digest(payload: Any) -> dict[str, Any]:
+    """Validate and normalize a Tauric /v1/securities/{symbol}/digest response."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("content"), dict):
+        raise ValueError("Tauric digest payload missing content object")
+    content = payload["content"]
+    headline = _clean_text(content.get("headline"))
+    bullets: list[dict[str, str]] = []
+    raw_bullets = content.get("bullets")
+    if isinstance(raw_bullets, list):
+        for b in raw_bullets:
+            if not isinstance(b, dict):
+                continue
+            txt = _clean_text(b.get("text"))
+            if not txt:
+                continue
+            bullets.append(
+                {
+                    "text": txt,
+                    "polarity": _clean_text(b.get("polarity")).lower() or "neutral",
+                    "event_type": _clean_text(b.get("event_type")).lower() or "other",
+                }
+            )
+    watch_items = _extract_tauric_text_list(content.get("watch_items"), limit=5)
+    if not headline and not bullets:
+        raise ValueError("Tauric digest payload empty")
+    return {
+        "digest_date": _clean_text(payload.get("digest_date")),
+        "generated_at": _clean_text(payload.get("generated_at")),
+        "headline": headline,
+        "bullets": bullets,
+        "watch_items": watch_items,
+    }
+
+
+def parse_tauric_thesis(payload: Any) -> dict[str, Any]:
+    """Validate and normalize a Tauric /v1/securities/{symbol}/thesis response."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("content"), dict):
+        raise ValueError("Tauric thesis payload missing content object")
+    content = payload["content"]
+    narrative = _clean_text(content.get("narrative"))
+    drivers = _extract_tauric_text_list(content.get("drivers"), limit=6)
+    risks = _extract_tauric_text_list(content.get("risks"), limit=6)
+    catalysts = _extract_tauric_text_list(content.get("catalysts"), limit=4)
+    open_questions = _extract_tauric_text_list(content.get("open_questions"), limit=4)
+    if not narrative and not drivers and not risks:
+        raise ValueError("Tauric thesis payload empty")
+    return {
+        "revision": _clean_text(payload.get("revision")),
+        "generated_at": _clean_text(payload.get("generated_at")),
+        "narrative": narrative,
+        "drivers": drivers,
+        "risks": risks,
+        "catalysts": catalysts,
+        "open_questions": open_questions,
+    }
+
+
+def fetch_tauric_digest(
+    ticker: str,
+    api_key: str,
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Fetch daily AI security digest from Tauric API (optional via TAURIC_API_KEY)."""
+    if not api_key:
+        if feed_states is not None:
+            feed_states["tauric_digest"] = make_feed_state(
+                "Tauric (`Security Digest`)",
+                "unavailable",
+                reason="not_configured (TAURIC_API_KEY unset)",
+                retryable=False,
+            )
+        return None
+    sym = urllib.parse.quote(ticker.strip().upper())
+    try:
+        payload = json.loads(tauric_http_get(f"/v1/securities/{sym}/digest", api_key).decode("utf-8"))
+        digest = parse_tauric_digest(payload)
+        if feed_states is not None:
+            as_of = digest.get("digest_date") or digest.get("generated_at", "")[:10] or "live"
+            feed_states["tauric_digest"] = make_feed_state(
+                "Tauric (`Security Digest`)",
+                "ok",
+                as_of=as_of,
+                detail=f"{len(digest['bullets'])} bullets · {len(digest['watch_items'])} watch items",
+            )
+        return digest
+    except urllib.error.HTTPError as exc:
+        reason, retryable = _parse_tauric_http_error(exc)
+        print(f"[warn] Tauric digest unavailable for {ticker}: {reason}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_digest"] = make_feed_state(
+                "Tauric (`Security Digest`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+    except Exception as exc:
+        reason, retryable = _classify_fetch_error(exc)
+        print(f"[warn] Tauric digest unavailable for {ticker}: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_digest"] = make_feed_state(
+                "Tauric (`Security Digest`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+
+
+def fetch_tauric_thesis(
+    ticker: str,
+    api_key: str,
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Fetch live institutional security thesis from Tauric API (optional via TAURIC_API_KEY)."""
+    if not api_key:
+        if feed_states is not None:
+            feed_states["tauric_thesis"] = make_feed_state(
+                "Tauric (`Live Thesis`)",
+                "unavailable",
+                reason="not_configured (TAURIC_API_KEY unset)",
+                retryable=False,
+            )
+        return None
+    sym = urllib.parse.quote(ticker.strip().upper())
+    try:
+        payload = json.loads(tauric_http_get(f"/v1/securities/{sym}/thesis", api_key).decode("utf-8"))
+        thesis = parse_tauric_thesis(payload)
+        if feed_states is not None:
+            as_of = thesis.get("generated_at", "")[:10] or "live"
+            feed_states["tauric_thesis"] = make_feed_state(
+                "Tauric (`Live Thesis`)",
+                "ok",
+                as_of=as_of,
+                detail=f"{len(thesis['drivers'])} drivers · {len(thesis['risks'])} risks · {len(thesis['catalysts'])} catalysts",
+            )
+        return thesis
+    except urllib.error.HTTPError as exc:
+        reason, retryable = _parse_tauric_http_error(exc)
+        print(f"[warn] Tauric thesis unavailable for {ticker}: {reason}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_thesis"] = make_feed_state(
+                "Tauric (`Live Thesis`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+    except Exception as exc:
+        reason, retryable = _classify_fetch_error(exc)
+        print(f"[warn] Tauric thesis unavailable for {ticker}: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_thesis"] = make_feed_state(
+                "Tauric (`Live Thesis`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+
+
+def _format_feed_status_badge(status: str) -> str:
+    if status == "ok":
+        return "`OK`"
+    if status == "degraded":
+        return "`DEGRADED`"
+    return "`UNAVAILABLE`"
+
+
+def _build_stock_feed_states(
+    quote: dict[str, Any] | None,
+    positioning: dict[str, str],
+    options_flow: dict[str, str],
+    filings: list[dict[str, Any]],
+    news_items: list[dict[str, Any]],
+    tauric_digest: dict[str, Any] | None,
+    tauric_thesis: dict[str, Any] | None,
+    explicit: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Merge explicit feed provenance records with baseline derived states for all stock feeds."""
+    states: dict[str, dict[str, Any]] = {}
+    if quote:
+        states["finnhub_quote"] = make_feed_state("Finnhub (`Quote`)", "ok", as_of="live", detail="real-time quote")
+    else:
+        states["finnhub_quote"] = make_feed_state(
+            "Finnhub (`Quote`)",
+            "unavailable",
+            reason="not_configured (FINNHUB_API_KEY unset)" if not FINNHUB_API_KEY else "no_quote_returned",
+            retryable=bool(FINNHUB_API_KEY),
+        )
+    states["finviz_positioning"] = make_feed_state(
+        "Finviz (`Valuation & Positioning`)",
+        "ok" if positioning else "unavailable",
+        as_of="live" if positioning else "",
+        reason="" if positioning else "empty_or_blocked",
+        retryable=not bool(positioning),
+        detail=f"{len(positioning)} fields" if positioning else "",
+    )
+    states["optioncharts_flow"] = make_feed_state(
+        "OptionCharts (`IV & OI Flow`)",
+        "ok" if options_flow else "unavailable",
+        as_of="live" if options_flow else "",
+        reason="" if options_flow else "no_options_data",
+        retryable=not bool(options_flow),
+        detail=f"{len(options_flow)} metrics" if options_flow else "",
+    )
+    states["sec_filings"] = make_feed_state(
+        "SEC EDGAR / Finnhub (`Filings`)",
+        "ok" if filings else "unavailable",
+        as_of=filings[0].get("date", "") if filings else "",
+        reason="" if filings else "no_filings_returned",
+        retryable=not bool(filings),
+        detail=f"{len(filings)} filings" if filings else "",
+    )
+    if tauric_digest:
+        states["tauric_digest"] = make_feed_state(
+            "Tauric (`Security Digest`)",
+            "ok",
+            as_of=tauric_digest.get("digest_date") or tauric_digest.get("generated_at", "")[:10] or "live",
+            detail=f"{len(tauric_digest.get('bullets', []))} bullets",
+        )
+    else:
+        states["tauric_digest"] = make_feed_state(
+            "Tauric (`Security Digest`)",
+            "unavailable",
+            reason="not_configured (TAURIC_API_KEY unset)" if not TAURIC_API_KEY else "unavailable",
+            retryable=bool(TAURIC_API_KEY),
+        )
+    if tauric_thesis:
+        states["tauric_thesis"] = make_feed_state(
+            "Tauric (`Live Thesis`)",
+            "ok",
+            as_of=tauric_thesis.get("generated_at", "")[:10] or "live",
+            detail=f"{len(tauric_thesis.get('drivers', []))} drivers · {len(tauric_thesis.get('risks', []))} risks",
+        )
+    else:
+        states["tauric_thesis"] = make_feed_state(
+            "Tauric (`Live Thesis`)",
+            "unavailable",
+            reason="not_configured (TAURIC_API_KEY unset)" if not TAURIC_API_KEY else "unavailable",
+            retryable=bool(TAURIC_API_KEY),
+        )
+    states["news_feed"] = make_feed_state(
+        "News (`Finnhub / Google RSS`)",
+        "ok" if news_items else "degraded",
+        as_of=f"{LOOKBACK_HOURS}h window",
+        reason="" if news_items else "no_matching_headlines",
+        retryable=False,
+        detail=f"{len(news_items)} headlines" if news_items else "0 headlines",
+    )
+    if explicit:
+        states.update(explicit)
+    return states
+
+
 def build_markdown(
     quote: dict[str, Any] | None,
     positioning: dict[str, str],
@@ -1090,6 +1458,10 @@ def build_markdown(
     now_utc: dt.datetime,
     peer_comps: list[dict[str, Any]] | None = None,
     cross_context: dict[str, Any] | None = None,
+    *,
+    tauric_digest: dict[str, Any] | None = None,
+    tauric_thesis: dict[str, Any] | None = None,
+    feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> str:
     hkt = dt.timezone(dt.timedelta(hours=8))
     now_hkt = now_utc.astimezone(hkt)
@@ -1444,6 +1816,45 @@ def build_markdown(
             )
         lines.append("")
 
+    # 1c. Tauric AI Daily Digest & Live Institutional Thesis (optional via TAURIC_API_KEY)
+    if tauric_digest or tauric_thesis:
+        lines.append("### Tauric AI Daily Digest & Thesis")
+        if tauric_digest:
+            d_date = tauric_digest.get("digest_date") or tauric_digest.get("generated_at", "")[:10] or "latest"
+            if tauric_digest.get("headline"):
+                lines.append(f"> **Daily Digest ({d_date}):** {tauric_digest['headline']}")
+            for b in (tauric_digest.get("bullets") or [])[:5]:
+                pol = b.get("polarity", "neutral")
+                icon = "🟢" if pol == "positive" else ("🔴" if pol == "negative" else "⚪")
+                ev = b.get("event_type", "")
+                ev_tag = f"`[{ev.replace('_', ' ')}]` " if ev and ev not in ("other", "none") else ""
+                lines.append(f"- {icon} {ev_tag}{b['text']}")
+            watch_items = tauric_digest.get("watch_items") or []
+            if watch_items:
+                lines.append("")
+                lines.append("**Key Watch Items:**")
+                for w in watch_items[:3]:
+                    lines.append(f"- {w}")
+            lines.append("")
+
+        if tauric_thesis:
+            t_date = tauric_thesis.get("generated_at", "")[:10] or "latest"
+            if tauric_thesis.get("narrative"):
+                lines.append(f"**Live Thesis Narrative ({t_date}):** {tauric_thesis['narrative']}")
+                lines.append("")
+            for heading, key, lim in (
+                ("Key Drivers", "drivers", 3),
+                ("Key Risks", "risks", 3),
+                ("Upcoming Catalysts", "catalysts", 3),
+                ("Open Questions", "open_questions", 3),
+            ):
+                items = tauric_thesis.get(key) or []
+                if items:
+                    lines.append(f"**{heading}:**")
+                    for txt in items[:lim]:
+                        lines.append(f"- {txt}")
+                    lines.append("")
+
     # 2. SEC EDGAR Filings
     lines.append(f"### SEC EDGAR Filings (CIK {SEC_CIK})")
     if filings:
@@ -1483,6 +1894,34 @@ def build_markdown(
                 ts = item["published"].astimezone(hkt).strftime("%b %d %H:%M HKT") if item["published"] else ""
                 lines.append(f"- [{item['title']}]({item['link']}) — _{item['source']}_ ({ts})")
 
+    resolved_states = _build_stock_feed_states(
+        quote,
+        positioning,
+        options_flow,
+        filings,
+        news_items,
+        tauric_digest,
+        tauric_thesis,
+        explicit=feed_states,
+    )
+    lines.append("")
+    lines.append("### Feed Provenance & Health")
+    lines.append("| Feed | Status | As Of | Detail / Reason | Retryable |")
+    lines.append("| :--- | :--- | :--- | :--- | :--- |")
+    ordered_keys = [k for k in FEED_PROVENANCE_ORDER if k in resolved_states] + [
+        k for k in resolved_states if k not in FEED_PROVENANCE_ORDER
+    ]
+    for key in ordered_keys:
+        st = resolved_states[key]
+        status = st.get("status", "unavailable")
+        as_of = st.get("as_of") or "—"
+        detail_parts = [p for p in (st.get("detail"), st.get("reason")) if p]
+        detail_s = " · ".join(detail_parts) if detail_parts else "—"
+        retry_s = "—" if status == "ok" else ("yes" if st.get("retryable") else "no")
+        lines.append(
+            f"| {st.get('source', key)} | {_format_feed_status_badge(status)} | {as_of} | {detail_s} | {retry_s} |"
+        )
+
     lines.append("")
     lines.append("### Coverage Boundary — What Free Public Data Cannot Observe")
     lines.append("- **Real-Time Short Borrow Utilization & Cost-to-Borrow (`CTB`) (Lagged):** Public Short Interest updates twice monthly with a ~10–14d settlement lag; live shares-on-loan, borrow-fee spikes, and prime-broker recall squeeze risk require IBKR SLB, ORTEX, or S3 Partners.")
@@ -1515,6 +1954,7 @@ def main() -> int:
     args = parser.parse_args()
 
     now_utc = dt.datetime.now(dt.timezone.utc)
+    feed_states: dict[str, dict[str, Any]] = {}
     quote = fetch_quote_finnhub(TICKER, FINNHUB_API_KEY)
     positioning = fetch_finviz_positioning(TICKER)
     options_flow = fetch_options_flow(TICKER)
@@ -1523,6 +1963,8 @@ def main() -> int:
     news = fetch_news(TICKER, now_utc)
     peer_comps = fetch_peer_comps(TICKER)
     cross_context = load_cross_monitor_context(TICKER)
+    tauric_digest = fetch_tauric_digest(TICKER, TAURIC_API_KEY, feed_states=feed_states)
+    tauric_thesis = fetch_tauric_thesis(TICKER, TAURIC_API_KEY, feed_states=feed_states)
     md = build_markdown(
         quote,
         positioning,
@@ -1533,6 +1975,9 @@ def main() -> int:
         now_utc,
         peer_comps=peer_comps,
         cross_context=cross_context,
+        tauric_digest=tauric_digest,
+        tauric_thesis=tauric_thesis,
+        feed_states=feed_states,
     )
 
     if args.output:

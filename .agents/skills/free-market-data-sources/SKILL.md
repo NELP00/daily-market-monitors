@@ -23,6 +23,7 @@ Consult this skill **before** choosing HTTP data sources for any new or upgraded
 | **Options Flow & IV** | **OptionCharts:** `https://optioncharts.io/options/{TICKER}` and `.../open-interest/{TICKER}` | Regex-extracts volume, P/C ratio, 30d IV, IV Rank, total OI & 30d avg OI. |
 | **SEC Filings & Item 1.05 Breaches** | **SEC EDGAR:** `https://data.sec.gov/submissions/CIK{10d}.json` and `https://efts.sec.gov/LATEST/search-index` | **MUST** send descriptive email-style `User-Agent` (e.g. `DailyMarketMonitors/1.0 (contact@...)`) + `Accept: application/json`; generic browser UAs get HTTP 403. |
 | **Cyber Threat Telemetry** | **CISA KEV Catalog:** `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | Full official zero-day catalog (`dateAdded`, `vendorProject`, `product`, `knownRansomwareCampaignUse`) — compute 7D/30D velocity vs. 12M baseline directly. |
+| **Equity AI Digest & Live Thesis *(optional key)*** | **Tauric API:** `https://api.tauric.ai/v1/securities/{SYMBOL}/{digest,thesis}` | Optional `Authorization: Bearer $TAURIC_API_KEY` (`3,000 req/day`). Returns daily polarity-tagged digest bullets + live thesis (`narrative`, `drivers`, `risks`, `catalysts`, `open_questions`). Uncovered tickers return HTTP 404 `code: "not_published", retry: "never"` — degrade cleanly via `Feed Provenance & Health`. |
 
 ## 2. Known Blocked / Unreliable Sources (Do Not Use)
 
