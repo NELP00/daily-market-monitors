@@ -44,6 +44,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -52,6 +53,7 @@ USER_AGENT = (
 TAURIC_API_KEY = os.getenv("TAURIC_API_KEY", "").strip()
 TAURIC_BASE_URL = "https://api.tauric.ai"
 TAURIC_MAX_BYTES = 1_500_000
+CROSS_CONTEXT_MAX_AGE_DAYS = 7
 
 FEED_PROVENANCE_ORDER = (
     "cboe_indices",
@@ -854,6 +856,16 @@ def _third_friday(year: int, month: int) -> dt.date:
     return first + dt.timedelta(days=days_to_fri + 14)
 
 
+def us_market_date(now_utc: dt.datetime) -> dt.date:
+    """Convert a UTC timestamp to the US Eastern (America/New_York) calendar date (spec: docs/positioning-cot-calendar-spec.md)."""
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=dt.timezone.utc)
+    try:
+        return now_utc.astimezone(ZoneInfo("America/New_York")).date()
+    except Exception:
+        return now_utc.astimezone(dt.timezone(dt.timedelta(hours=-5))).date()
+
+
 def is_quarterly_roll_date(date_str: str) -> bool:
     """Return True if a COT date falls within +/-7 calendar days of Mar/Jun/Sep/Dec Quad Witching."""
     try:
@@ -905,47 +917,41 @@ def compute_mechanical_calendar(ref_date: dt.date, spy_rel_vol: float | None = N
     return flags
 
 
-def fetch_cftc_cot() -> list[dict[str, Any]]:
-    """Fetch 52-week CFTC TFF COT for ES, NQ, RTY, ZN, VIX, and JPY with Asset Mgr/Dealer decomposition."""
-    codes = ",".join(f"'{c}'" for c, _, _ in COT_CONTRACTS)
-    query = urllib.parse.urlencode(
-        {
-            "$limit": "450",
-            "$order": "report_date_as_yyyy_mm_dd DESC",
-            "$where": f"cftc_contract_market_code in ({codes})",
-        }
-    )
-    try:
-        rows = json.loads(http_get(f"{CFTC_TFF_URL}?{query}", timeout=18).decode("utf-8"))
-        if not isinstance(rows, list):
-            return []
-    except Exception as exc:
-        print(f"[warn] CFTC TFF API unavailable: {exc}", file=sys.stderr)
-        return []
+def parse_cftc_cot_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Pure parser for CFTC TFF rows: descending sort, date dedup, 52W percentiles, and distortion caveats.
 
+    Normative spec: docs/positioning-cot-calendar-spec.md.
+    """
     by_code: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
+        if not isinstance(r, dict):
+            continue
         code = str(r.get("cftc_contract_market_code") or "").strip()
         if code:
             by_code.setdefault(code, []).append(r)
+
+    def _net(r: dict[str, Any], l_key: str, s_key: str) -> int:
+        return int(float(r.get(l_key) or 0)) - int(float(r.get(s_key) or 0))
 
     out: list[dict[str, Any]] = []
     for code, sym, label in COT_CONTRACTS:
         series = by_code.get(code, [])
         if not series:
             continue
+        dated = [
+            (str(r.get("report_date_as_yyyy_mm_dd") or "")[:10], r)
+            for r in series
+            if str(r.get("report_date_as_yyyy_mm_dd") or "")[:10]
+        ]
+        dated.sort(key=lambda item: item[0], reverse=True)
         seen_dates: set[str] = set()
         deduped: list[dict[str, Any]] = []
-        for r in series:
-            d = str(r.get("report_date_as_yyyy_mm_dd") or "")[:10]
-            if d and d not in seen_dates:
+        for d, r in dated:
+            if d not in seen_dates:
                 seen_dates.add(d)
                 deduped.append(r)
         if not deduped:
             continue
-
-        def _net(r: dict[str, Any], l_key: str, s_key: str) -> int:
-            return int(float(r.get(l_key) or 0)) - int(float(r.get(s_key) or 0))
 
         latest = deduped[0]
         prev_1w = deduped[1] if len(deduped) > 1 else None
@@ -971,7 +977,11 @@ def fetch_cftc_cot() -> list[dict[str, Any]]:
         elif sym == "ES" and lev_net < 0 and am_net > 0:
             caveats.append("Index hedge/arb vs Asset Mgr long")
         elif sym == "VIX":
-            caveats.append("Short-vol squeeze fuel if <20th pct" if lev_net < 0 and pct_52w <= 20 else "Vol carry / tail hedge")
+            caveats.append(
+                "Short-vol squeeze fuel if <=20th pct"
+                if (lev_net < 0 and pct_52w is not None and pct_52w <= 20.0)
+                else "Vol carry / tail hedge"
+            )
         elif sym == "JPY":
             caveats.append("Yen carry funding short" if (lev_net < 0 and am_net < 0) else "FX macro positioning")
         if sym in ("ES", "NQ", "RTY", "ZN") and is_quarterly_roll_date(report_date):
@@ -1000,8 +1010,48 @@ def fetch_cftc_cot() -> list[dict[str, Any]]:
     return out
 
 
-def read_cross_monitor_context(fedwatch_csv: Path | None, ai_credit_csv: Path | None) -> dict[str, Any]:
-    """Read latest US Real/Nominal 10Y rates and ORCL/CRWV/Ford 5Y CDS from local repo CSVs."""
+def fetch_cftc_cot() -> list[dict[str, Any]]:
+    """Fetch 52-week CFTC TFF COT for ES, NQ, RTY, ZN, VIX, and JPY with Asset Mgr/Dealer decomposition."""
+    codes = ",".join(f"'{c}'" for c, _, _ in COT_CONTRACTS)
+    query = urllib.parse.urlencode(
+        {
+            "$limit": "600",
+            "$order": "report_date_as_yyyy_mm_dd DESC",
+            "$where": f"cftc_contract_market_code in ({codes})",
+        }
+    )
+    try:
+        rows = json.loads(http_get(f"{CFTC_TFF_URL}?{query}", timeout=18).decode("utf-8"))
+        if not isinstance(rows, list):
+            return []
+    except Exception as exc:
+        print(f"[warn] CFTC TFF API unavailable: {exc}", file=sys.stderr)
+        return []
+    return parse_cftc_cot_rows(rows)
+
+
+def _csv_row_age_days(date_str: str, ref_date: dt.date | None) -> int | None:
+    if ref_date is None or not date_str:
+        return None
+    try:
+        return (ref_date - dt.date.fromisoformat(date_str[:10])).days
+    except ValueError:
+        return None
+
+
+def read_cross_monitor_context(
+    fedwatch_csv: Path | None,
+    ai_credit_csv: Path | None,
+    *,
+    ref_date: dt.date | None = None,
+    max_age_days: int = CROSS_CONTEXT_MAX_AGE_DAYS,
+) -> dict[str, Any]:
+    """Read latest US Real/Nominal 10Y rates and ORCL/CRWV/Ford 5Y CDS from local repo CSVs with staleness guard.
+
+    When `ref_date` is provided and a CSV's latest row is older than `max_age_days`, its numeric fields
+    are omitted and `*_stale` is set to True so stale upstream CSVs cannot silently fire Signal 9 vetoes.
+    Normative spec: docs/positioning-cot-calendar-spec.md.
+    """
     out: dict[str, Any] = {}
     if fedwatch_csv and fedwatch_csv.exists():
         try:
@@ -1009,10 +1059,18 @@ def read_cross_monitor_context(fedwatch_csv: Path | None, ai_credit_csv: Path | 
                 rows = [r for r in csv.DictReader(f) if _parse_float(r.get("us10y")) is not None or _parse_float(r.get("real_10y")) is not None]
             if rows:
                 last = rows[-1]
-                out["rates_date"] = last.get("date", "")
-                out["us10y"] = _parse_float(last.get("us10y"))
-                out["real_10y"] = _parse_float(last.get("real_10y"))
-                out["rates_regime"] = (last.get("regime") or "").strip()
+                r_date = (last.get("date") or "").strip()
+                r_age = _csv_row_age_days(r_date, ref_date)
+                out["rates_date"] = r_date
+                if r_age is not None:
+                    out["rates_age_days"] = r_age
+                if r_age is not None and r_age > max_age_days:
+                    out["rates_stale"] = True
+                else:
+                    out["rates_stale"] = False
+                    out["us10y"] = _parse_float(last.get("us10y"))
+                    out["real_10y"] = _parse_float(last.get("real_10y"))
+                    out["rates_regime"] = (last.get("regime") or "").strip()
         except Exception:
             pass
 
@@ -1022,10 +1080,18 @@ def read_cross_monitor_context(fedwatch_csv: Path | None, ai_credit_csv: Path | 
                 rows = [r for r in csv.DictReader(f) if _parse_float(r.get("orcl_5y_bp")) is not None or _parse_float(r.get("crwv_5y_bp")) is not None]
             if rows:
                 last = rows[-1]
-                out["credit_date"] = last.get("date", "")
-                out["orcl_cds"] = _parse_float(last.get("orcl_5y_bp"))
-                out["crwv_cds"] = _parse_float(last.get("crwv_5y_bp"))
-                out["ford_cds"] = _parse_float(last.get("ford_5y_bp"))
+                c_date = (last.get("date") or "").strip()
+                c_age = _csv_row_age_days(c_date, ref_date)
+                out["credit_date"] = c_date
+                if c_age is not None:
+                    out["credit_age_days"] = c_age
+                if c_age is not None and c_age > max_age_days:
+                    out["credit_stale"] = True
+                else:
+                    out["credit_stale"] = False
+                    out["orcl_cds"] = _parse_float(last.get("orcl_5y_bp"))
+                    out["crwv_cds"] = _parse_float(last.get("crwv_5y_bp"))
+                    out["ford_cds"] = _parse_float(last.get("ford_5y_bp"))
         except Exception:
             pass
     return out
@@ -2349,7 +2415,7 @@ def build_markdown(
     lines.append("")
 
     # Section 5: Mechanical Flow Calendar & Watchlist Transmission
-    cal_flags = compute_mechanical_calendar(now_hkt.date(), spy_rel_vol=spy_rel_vol)
+    cal_flags = compute_mechanical_calendar(us_market_date(now_utc), spy_rel_vol=spy_rel_vol)
     lines.append("### 5. Mechanical Flow Calendar & Active Watchlist Transmission (`NBIS`, `BE`, `EROC`, `RKT`)")
     for title, desc in cal_flags:
         lines.append(f"- **{title}:** {desc}")
@@ -2476,6 +2542,7 @@ def main() -> int:
     cross_context = read_cross_monitor_context(
         Path(args.fedwatch_csv) if args.fedwatch_csv else None,
         Path(args.ai_credit_csv) if args.ai_credit_csv else None,
+        ref_date=us_market_date(now_utc),
     )
     tauric_move = fetch_tauric_move(TAURIC_API_KEY, feed_states=feed_states)
     tauric_credit = fetch_tauric_credit_spreads(TAURIC_API_KEY, feed_states=feed_states)

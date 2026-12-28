@@ -618,6 +618,86 @@ class TestMonitorPositioning(unittest.TestCase):
         self.assertEqual(s_bal["date"], "2026-12-24")
         self.assertIn("Balanced", s_bal["read"])
 
+    def test_cot_calendar_and_cross_csv_staleness_spec(self):
+        # 1. Pure COT parser: out-of-order rows, duplicate date dedup, WoW/4W math, and caveat rules
+        def _cot_row(code: str, date_s: str, lev_l: int, lev_s: int, am_l: int, am_s: int, oi: int):
+            return {
+                "cftc_contract_market_code": code,
+                "report_date_as_yyyy_mm_dd": f"{date_s}T00:00:00.000",
+                "lev_money_positions_long": str(lev_l),
+                "lev_money_positions_short": str(lev_s),
+                "asset_mgr_positions_long": str(am_l),
+                "asset_mgr_positions_short": str(am_s),
+                "dealer_positions_long_all": "1000",
+                "dealer_positions_short_all": "2000",
+                "open_interest_all": str(oi),
+            }
+
+        # ES rows intentionally out-of-order + duplicate latest date on Dec 15 (within +/-7d of Dec 18 Quad Witching)
+        raw_rows = [
+            _cot_row("13874A", "2026-11-17", 100000, 120000, 500000, 100000, 1000000),
+            _cot_row("13874A", "2026-12-08", 100000, 140000, 500000, 100000, 1000000),
+            _cot_row("13874A", "2026-12-01", 100000, 130000, 500000, 100000, 1000000),
+            _cot_row("13874A", "2026-11-24", 100000, 125000, 500000, 100000, 1000000),
+            _cot_row("13874A", "2026-12-15", 100000, 150000, 500000, 100000, 1000000),
+            _cot_row("13874A", "2026-12-15", 999999, 150000, 500000, 100000, 1000000),  # duplicate date ignored
+            # ZN basis trade: lev_net = -300k, oi = 1M -> -30% OI >= 20%
+            _cot_row("043602", "2026-12-01", 100000, 400000, 600000, 100000, 1000000),
+            # VIX crowded short (lowest of 5 weeks -> 20th pct <= 20)
+            _cot_row("1170E1", "2026-12-15", 10000, 90000, 50000, 10000, 200000),
+            _cot_row("1170E1", "2026-12-08", 20000, 70000, 50000, 10000, 200000),
+            _cot_row("1170E1", "2026-12-01", 30000, 60000, 50000, 10000, 200000),
+            _cot_row("1170E1", "2026-11-24", 40000, 50000, 50000, 10000, 200000),
+            _cot_row("1170E1", "2026-11-17", 50000, 40000, 50000, 10000, 200000),
+            # JPY carry funding short (both lev_net < 0 and am_net < 0) + zero OI safety on NQ
+            _cot_row("097741", "2026-12-08", 10000, 50000, 10000, 40000, 200000),
+            _cot_row("209742", "2026-11-10", 50000, 20000, 30000, 20000, 0),
+        ]
+        parsed = {r["symbol"]: r for r in mp.parse_cftc_cot_rows(raw_rows)}
+        self.assertEqual(parsed["ES"]["date"], "2026-12-15")
+        self.assertEqual(parsed["ES"]["lev_net"], -50000)
+        self.assertEqual(parsed["ES"]["lev_wow"], -10000)
+        self.assertEqual(parsed["ES"]["lev_4w"], -30000)
+        self.assertIn("Index hedge/arb", parsed["ES"]["caveat"])
+        self.assertIn("Roll-week WoW noise", parsed["ES"]["caveat"])
+
+        self.assertIn("Basis trade", parsed["ZN"]["caveat"])
+        self.assertIn("Short-vol squeeze fuel", parsed["VIX"]["caveat"])
+        self.assertIn("Yen carry funding short", parsed["JPY"]["caveat"])
+        self.assertEqual(parsed["NQ"]["lev_pct_oi"], 0.0)
+        self.assertEqual(parsed["NQ"]["caveat"], "Directional fast-money read")
+
+        # 2. US-market date vs HKT off-by-one + calendar boundaries
+        # 2026-12-28 22:35 UTC is 2026-12-29 06:35 HKT, but still 2026-12-28 17:35 EST in New York
+        self.assertEqual(
+            mp.us_market_date(dt.datetime(2026, 12, 28, 22, 35, tzinfo=dt.timezone.utc)),
+            dt.date(2026, 12, 28),
+        )
+        self.assertFalse(mp.is_quarterly_roll_date("not-a-date"))
+        clean_cal = mp.compute_mechanical_calendar(dt.date(2026, 5, 6), spy_rel_vol=1.0)
+        self.assertEqual([t for t, _ in clean_cal], ["Clean Flow Window"])
+        opex_cal = mp.compute_mechanical_calendar(dt.date(2026, 5, 13), spy_rel_vol=0.55)
+        opex_titles = [t for t, _ in opex_cal]
+        self.assertIn("Monthly OpEx", opex_titles)
+        self.assertIn("Thin Liquidity Tape", opex_titles)
+
+        # 3. Cross-monitor CSV staleness rejection
+        with tempfile.TemporaryDirectory() as tmp:
+            fw_path = Path(tmp) / "fedwatch.csv"
+            ac_path = Path(tmp) / "ai_credit.csv"
+            fw_path.write_text("date,us10y,real_10y,regime\n2026-12-24,4.80,2.60,HIGHER FOR LONGER\n", encoding="utf-8")
+            ac_path.write_text("date,orcl_5y_bp,crwv_5y_bp,ford_5y_bp\n2026-12-10,360.0,1150.0,175.0\n", encoding="utf-8")
+
+            ctx = mp.read_cross_monitor_context(fw_path, ac_path, ref_date=dt.date(2026, 12, 28), max_age_days=7)
+            # FedWatch is 4d old (<= 7d) -> accepted
+            self.assertFalse(ctx["rates_stale"])
+            self.assertAlmostEqual(ctx["real_10y"], 2.60)
+            # AI Credit is 18d old (> 7d) -> marked stale and numeric CDS fields omitted
+            self.assertTrue(ctx["credit_stale"])
+            self.assertEqual(ctx["credit_age_days"], 18)
+            self.assertNotIn("orcl_cds", ctx)
+            self.assertNotIn("crwv_cds", ctx)
+
 
 if __name__ == "__main__":
     unittest.main()
