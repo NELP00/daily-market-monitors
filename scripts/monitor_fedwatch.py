@@ -87,6 +87,9 @@ OUTCOME_BPS = {
 
 POLYMARKET_SEARCH_URL = "https://gamma-api.polymarket.com/public-search"
 POLYMARKET_MAX_BYTES = 2_000_000
+TAURIC_API_KEY = os.getenv("TAURIC_API_KEY", "").strip()
+TAURIC_BASE_URL = "https://api.tauric.ai"
+TAURIC_MAX_BYTES = 1_500_000
 
 NYFED_EFFR_URL = "https://markets.newyorkfed.org/api/rates/unsecured/effr/last/5.json"
 NYFED_SOFR_URL = "https://markets.newyorkfed.org/api/rates/secured/sofr/last/5.json"
@@ -141,6 +144,7 @@ FEED_PROVENANCE_ORDER = (
     "polymarket_fomc",
     "treasury_curves",
     "nyfed_plumbing",
+    "tauric_move",
     "finviz_tape",
     "fed_news",
 )
@@ -1210,6 +1214,106 @@ def render_rates_svg(series_60d: list[dict[str, Any]], out_path: Path) -> None:
     out_path.write_text(svg, encoding="utf-8")
 
 
+def tauric_http_get(path: str, api_key: str, timeout: int = 18) -> bytes:
+    """Fetch JSON bytes from api.tauric.ai using Bearer auth with a strict byte bound."""
+    url = f"{TAURIC_BASE_URL}{path}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "DailyMarketMonitors/1.0",
+            "Accept": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read(TAURIC_MAX_BYTES + 1)
+        if len(raw) > TAURIC_MAX_BYTES:
+            raise ValueError(f"Tauric response exceeded {TAURIC_MAX_BYTES} bytes")
+        return raw
+
+
+def parse_tauric_move_history(payload: Any) -> dict[str, Any]:
+    """Parse Tauric /v1/series/us.volatility_index.move/history into MOVE rates-vol metrics."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        raise ValueError("Tauric MOVE payload missing data list")
+    pts: list[tuple[str, float]] = []
+    for bar in payload["data"]:
+        if not isinstance(bar, dict):
+            continue
+        d = str(bar.get("date") or "").strip()
+        c = _parse_float(bar.get("close"))
+        if d and c is not None and c > 0:
+            pts.append((d, c))
+    if not pts:
+        raise ValueError("Tauric MOVE payload contained 0 valid bars")
+    pts.sort(key=lambda x: x[0])
+    vals = [v for _, v in pts]
+    last_date, spot = pts[-1]
+    prev_1w = vals[-6] if len(vals) >= 6 else (vals[0] if len(vals) > 1 else None)
+    prev_1m = vals[-22] if len(vals) >= 22 else (vals[0] if len(vals) > 1 else None)
+    chg_1w = round(spot - prev_1w, 2) if prev_1w is not None else None
+    chg_1m = round(spot - prev_1m, 2) if prev_1m is not None else None
+    pct_60d = round(sum(1 for v in vals if v <= spot) / len(vals) * 100.0, 1) if len(vals) >= 5 else None
+    if spot >= 120.0:
+        read = "**ACUTE RATES VOL (`MOVE ≥ 120`)** — widens MBS spreads (`MBB`/`RKT`) & pressures risk-parity duration"
+    elif spot >= 100.0:
+        read = "**ELEVATED RATES VOL (`MOVE 100–120`)** — MBS spread & mortgage-rate headwind"
+    elif spot >= 85.0:
+        read = "Moderate rates volatility (`MOVE 85–100`) — manageable MBS spread backdrop"
+    else:
+        read = "Contained rates volatility (`MOVE < 85`) — constructive for MBS spreads once 10Y eases"
+    return {
+        "date": last_date,
+        "spot": round(spot, 2),
+        "chg_1w": chg_1w,
+        "chg_1m": chg_1m,
+        "pct_60d": pct_60d,
+        "bars": len(pts),
+        "read": read,
+    }
+
+
+def fetch_tauric_move(
+    api_key: str,
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Fetch ICE BofA MOVE Index + 60D history from Tauric API (optional via TAURIC_API_KEY)."""
+    if not api_key:
+        if feed_states is not None:
+            feed_states["tauric_move"] = make_feed_state(
+                "Tauric (`ICE BofA MOVE`)",
+                "unavailable",
+                reason="not_configured (TAURIC_API_KEY unset)",
+                retryable=False,
+            )
+        return None
+    try:
+        payload = json.loads(
+            tauric_http_get("/v1/series/us.volatility_index.move/history?interval=1d&limit=60", api_key).decode("utf-8")
+        )
+        move = parse_tauric_move_history(payload)
+        if feed_states is not None:
+            feed_states["tauric_move"] = make_feed_state(
+                "Tauric (`ICE BofA MOVE`)",
+                "ok",
+                as_of=move["date"],
+                detail=f"MOVE {move['spot']:.2f} ({move['bars']}d bars)",
+            )
+        return move
+    except Exception as exc:
+        reason, retryable = _classify_fetch_error(exc)
+        print(f"[warn] Tauric MOVE index unavailable: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_move"] = make_feed_state(
+                "Tauric (`ICE BofA MOVE`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+
+
 def _format_feed_status_badge(status: str) -> str:
     if status == "ok":
         return "`OK`"
@@ -1225,6 +1329,7 @@ def _derive_default_feed_states(
     plumbing: dict[str, Any],
     tape: dict[str, dict[str, str]],
     news: list[dict[str, Any]],
+    move_data: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build baseline provenance records when build_markdown is called without explicit feed_states."""
     states: dict[str, dict[str, Any]] = {}
@@ -1270,6 +1375,14 @@ def _derive_default_feed_states(
         retryable=not has_plumb,
         detail="plumbing loaded" if has_plumb else "",
     )
+    states["tauric_move"] = make_feed_state(
+        "Tauric (`ICE BofA MOVE`)",
+        "ok" if move_data else "unavailable",
+        as_of=move_data["date"] if move_data else "",
+        reason="" if move_data else ("not_configured (TAURIC_API_KEY unset)" if not TAURIC_API_KEY else "unavailable"),
+        retryable=bool(TAURIC_API_KEY) and not bool(move_data),
+        detail=f"MOVE {move_data['spot']:.2f}" if move_data else "",
+    )
     states["finviz_tape"] = make_feed_state(
         "Finviz (`Rates ETF + Stock Batch`)",
         "ok" if tape else "unavailable",
@@ -1299,6 +1412,7 @@ def build_markdown(
     tape: dict[str, dict[str, str]] | None = None,
     chart_url: str = "",
     polymarket: list[dict[str, Any]] | None = None,
+    move_data: dict[str, Any] | None = None,
     feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     hkt = dt.timezone(dt.timedelta(hours=8))
@@ -1309,7 +1423,7 @@ def build_markdown(
     resolved_states = (
         feed_states
         if feed_states is not None
-        else _derive_default_feed_states(meetings, polymarket, treasury, plumbing, tape, news)
+        else _derive_default_feed_states(meetings, polymarket, treasury, plumbing, tape, news, move_data=move_data)
     )
     venue_cmp = compare_venue_odds(meetings, polymarket)
 
@@ -1414,6 +1528,18 @@ def build_markdown(
                 p_reads.append("Active RRP liquidity cushion")
         lines.append(
             f"| **NY Fed Funding Plumbing** | {' · '.join(p_parts)} | {' · '.join(p_reads)} |"
+        )
+    if move_data:
+        m_deltas = []
+        if move_data.get("chg_1w") is not None:
+            m_deltas.append(f"{move_data['chg_1w']:+.1f} 1W")
+        if move_data.get("chg_1m") is not None:
+            m_deltas.append(f"{move_data['chg_1m']:+.1f} 1M")
+        if move_data.get("pct_60d") is not None:
+            m_deltas.append(f"P{move_data['pct_60d']:.0f} 60D")
+        m_suffix = f" ({', '.join(m_deltas)})" if m_deltas else ""
+        lines.append(
+            f"| **Rates Volatility (`ICE BofA MOVE`)** | MOVE **{move_data['spot']:.2f}**{m_suffix} _(as of {move_data['date']})_ | {move_data['read']} |"
         )
     lines.append("")
 
@@ -1581,10 +1707,10 @@ def build_markdown(
     lines.append("- **Institutional SOFR Futures / OIS Curve & Swap Spreads (Proxied):** Kalshi (`KXFEDDECISION`) and Polymarket (`gamma-api`, live snapshot only with no historical odds archive) are retail/crypto event-contract venues whose far-dated meetings can exhibit wide spreads or venue basis; institutional desks price exact cuts/hikes via CME Fed Funds / SOFR futures (`ZQ`, `SR3`) and OIS swaps.")
     lines.append("- **Live MBS Primary-Secondary Spread & Mortgage Lock Volume (Invisible):** `MBB`/`RKT` market proxies do not show live UMBS 30Y current-coupon OAS, dealer MSR convexity hedging flows, or weekly MBA refi-application/lock volumes on release.")
     lines.append("- **Intraday Treasury Auction Tails, Dealer Inventory & Repo Fails (Invisible):** EOD U.S. Treasury par yields and NY Fed `EFFR`/`SOFR`/`ON RRP` miss intraday 2Y/10Y/30Y auction tails, primary-dealer net Treasury inventory (FR 2004), and specials repo / settlement-fail stress.")
-    lines.append("- **Rates Volatility (`MOVE`) & Swaption Skew (Unavailable):** Free public feeds exclude ICE BofA `MOVE` index history and OTC 1m10y/3m10y swaption implied vol, which drive MBS spreads and risk-parity bond de-leveraging.")
+    lines.append("- **OTC Swaption Skew & Rates Vol Surface (Partially Proxied):** Optional Tauric API provides daily ICE BofA `MOVE` index history when `TAURIC_API_KEY` is configured (falling back to `TLT` RV when unset), but OTC 1m10y/3m10y swaption implied vol and payer/receiver skew remain invisible in public feeds.")
     lines.append("")
     lines.append("---")
-    lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitor_fedwatch.py`). Sources: Kalshi (`KXFEDDECISION`), Polymarket (`gamma-api`), U.S. Treasury Nominal & Real (TIPS) curves, NY Fed Markets API (EFFR/SOFR/ON RRP), Finviz, Google News RSS._")
+    lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitor_fedwatch.py`). Sources: Kalshi (`KXFEDDECISION`), Polymarket (`gamma-api`), U.S. Treasury Nominal & Real (TIPS) curves, NY Fed Markets API (EFFR/SOFR/ON RRP), optional Tauric API (`MOVE`), Finviz, Google News RSS._")
 
     overlay = {
         "date": treasury["iso_date"] if treasury else now_hkt.strftime("%Y-%m-%d"),
@@ -1624,6 +1750,7 @@ def main() -> int:
     polymarket = fetch_polymarket_fomc_odds(max_meetings=8, feed_states=feed_states)
     treasury = fetch_treasury_curves(now_utc, feed_states=feed_states)
     plumbing = fetch_nyfed_plumbing(feed_states=feed_states)
+    move_data = fetch_tauric_move(TAURIC_API_KEY, feed_states=feed_states)
     tape = fetch_rates_transmission_tape(feed_states=feed_states)
     news = fetch_fed_news(limit=6, feed_states=feed_states)
 
@@ -1639,6 +1766,7 @@ def main() -> int:
         tape=tape,
         chart_url=args.chart_url,
         polymarket=polymarket,
+        move_data=move_data,
         feed_states=feed_states,
     )
 

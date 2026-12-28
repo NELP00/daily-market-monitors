@@ -325,15 +325,22 @@ class TestMonitorFedwatch(unittest.TestCase):
             "polymarket_fomc": mf.make_feed_state("Polymarket (`gamma-api`)", "ok", as_of="live", detail="2 open meetings (live-only)"),
             "fed_news": mf.make_feed_state("Google News RSS (`Fed/FOMC`)", "unavailable", reason="rate_limited (HTTP 429)", retryable=True),
         }
+        move_data = {
+            "date": "2026-12-24", "spot": 82.73, "chg_1w": -4.86, "chg_1m": -15.40,
+            "pct_60d": 15.0, "bars": 60,
+            "read": "Contained rates volatility (`MOVE < 85`) — constructive for MBS spreads once 10Y eases",
+        }
         md, overlay = mf.build_markdown(
             meetings, treasury, [], dt.datetime(2026, 12, 26, 12, 0, tzinfo=dt.timezone.utc),
             plumbing=plumbing, tape=tape, chart_url="https://example.com/fedwatch-trend.svg",
-            polymarket=polymarket, feed_states=feed_states,
+            polymarket=polymarket, move_data=move_data, feed_states=feed_states,
         )
         self.assertIn("**Rates Regime: `REAL-RATE SHOCK (5%+ UST)`**", md)
         self.assertIn("Nominal **5.04%** = Real **2.87%** + BE **2.17%**", md)
         self.assertIn("ON RRP **$0.85B**", md)
         self.assertIn("RRP buffer drained", md)
+        self.assertIn("Rates Volatility (`ICE BofA MOVE`)", md)
+        self.assertIn("MOVE **82.73**", md)
         self.assertIn("Polymarket Cross-Check", md)
         self.assertIn("Cross-Venue Divergence (Kalshi vs. Polymarket)", md)
         self.assertIn("Portfolio Rates-Transmission Tape", md)
@@ -342,6 +349,16 @@ class TestMonitorFedwatch(unittest.TestCase):
         self.assertIn("| `UNAVAILABLE` | — | rate_limited (HTTP 429) | yes |", md)
         self.assertIn("### 6. Coverage Boundary — What Free Public Data Cannot Observe", md)
         self.assertEqual(overlay["regime"], "REAL-RATE SHOCK (5%+ UST)")
+
+        # Parse MOVE history & unset key provenance check
+        parsed_move = mf.parse_tauric_move_history(
+            {"data": [{"date": "2026-12-18", "close": 90.0}, {"date": "2026-12-24", "close": 105.5}]}
+        )
+        self.assertEqual(parsed_move["spot"], 105.5)
+        self.assertIn("ELEVATED RATES VOL", parsed_move["read"])
+        st_move: dict = {}
+        self.assertIsNone(mf.fetch_tauric_move("", feed_states=st_move))
+        self.assertFalse(st_move["tauric_move"]["retryable"])
 
         # Kalshi empty + Polymarket present -> graceful Polymarket fallback table
         md_fallback, _ = mf.build_markdown(
