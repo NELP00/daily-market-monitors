@@ -294,11 +294,11 @@ def summarize_cboe_options(daily_snapshots: list[dict[str, Any]]) -> dict[str, A
     vix_oi_cp = (latest.get("vix_book") or {}).get("oi_cp")
     eq_oi_pc = (latest.get("equity_book") or {}).get("oi_pc")
 
-    if eq_spot is not None and eq_spot <= 0.48 and (spx_spot or 0) >= 0.78:
+    if eq_spot is not None and eq_spot <= 0.48 and spx_spot is not None and spx_spot >= 0.78:
         read = "**Retail single-stock call froth vs. institutional SPX/VIX hedging**"
     elif eq_spot is not None and eq_spot >= 0.80:
         read = "**Broad retail put capitulation / fear (contrarian support)**"
-    elif (spx_spot or 0) >= 1.10:
+    elif spx_spot is not None and spx_spot >= 1.10:
         read = "**Heavy institutional index put buying active**"
     else:
         read = "Balanced options put/call flow"
@@ -341,11 +341,26 @@ def fetch_cboe_options_stats(trading_dates: list[str], lookback: int = 5) -> dic
     return summarize_cboe_options(snaps)
 
 
-def compute_percentile(value: float, series: list[float]) -> float:
+def compute_percentile(value: float, series: list[float]) -> float | None:
+    """Return empirical percentile in [0.0, 100.0], or None if series is empty (spec: docs/positioning-vol-options-spec.md)."""
     if not series:
-        return 50.0
+        return None
     below = sum(1 for x in series if x <= value)
     return round((below / len(series)) * 100.0, 1)
+
+
+def _aligned_latest_pair(
+    series_a: list[tuple[str, float]],
+    series_b: list[tuple[str, float]],
+) -> tuple[float, float, str] | None:
+    """Return (val_a, val_b, date) on the latest common trading date present in both series."""
+    if not series_a or not series_b:
+        return None
+    map_b = dict(series_b)
+    for d, va in reversed(series_a):
+        if d in map_b:
+            return va, map_b[d], d
+    return None
 
 
 def analyze_dispersion_correlation(
@@ -356,8 +371,14 @@ def analyze_dispersion_correlation(
     vxn_series: list[tuple[str, float]] | None = None,
     rvx_series: list[tuple[str, float]] | None = None,
 ) -> dict[str, Any]:
-    """Diagnose S&P 500 dispersion pod crowding (COR1M, COR3M, DSPX - VIX) and cross-index vol spreads (VXN, RVX)."""
-    vix = vix_series[-1][1] if vix_series else None
+    """Diagnose S&P 500 dispersion pod crowding (COR1M, COR3M, DSPX - VIX) and cross-index vol spreads (VXN, RVX).
+
+    Cross-series spreads are computed strictly on date-aligned pairs (spec: docs/positioning-vol-options-spec.md).
+    """
+    vix_dt = vix_series[-1][0] if vix_series else None
+    cor1m_dt = cor1m_series[-1][0] if cor1m_series else None
+    dspx_dt = dspx_series[-1][0] if dspx_series else None
+
     cor1m = cor1m_series[-1][1] if cor1m_series else None
     cor3m = cor3m_series[-1][1] if cor3m_series else None
     dspx = dspx_series[-1][1] if dspx_series else None
@@ -366,16 +387,54 @@ def analyze_dispersion_correlation(
 
     cor1m_pct = compute_percentile(cor1m, [x for _, x in cor1m_series]) if cor1m is not None else None
     dspx_pct = compute_percentile(dspx, [x for _, x in dspx_series]) if dspx is not None else None
-    disp_spread = round(dspx - vix, 1) if (dspx is not None and vix is not None) else None
-    cor_slope = round(cor3m - cor1m, 1) if (cor3m is not None and cor1m is not None) else None
-    vxn_spread = round(vxn - vix, 2) if (vxn is not None and vix is not None) else None
-    rvx_spread = round(rvx - vix, 2) if (rvx is not None and vix is not None) else None
 
-    pinch = bool(
-        cor1m is not None
-        and (cor1m <= 14.0 or (cor1m_pct is not None and cor1m_pct <= 15.0))
-        and (disp_spread is None or disp_spread >= 15.0)
+    aligned_dates: dict[str, str] = {}
+    disp_pair = _aligned_latest_pair(dspx_series, vix_series)
+    if disp_pair is not None:
+        disp_spread = round(disp_pair[0] - disp_pair[1], 1)
+        aligned_dates["disp_spread"] = disp_pair[2]
+    else:
+        disp_spread = None
+
+    cor_pair = _aligned_latest_pair(cor3m_series, cor1m_series)
+    if cor_pair is not None:
+        cor_slope = round(cor_pair[0] - cor_pair[1], 1)
+        aligned_dates["cor_slope"] = cor_pair[2]
+    else:
+        cor_slope = None
+
+    vxn_pair = _aligned_latest_pair(vxn_series or [], vix_series)
+    if vxn_pair is not None:
+        vxn_spread = round(vxn_pair[0] - vxn_pair[1], 2)
+        aligned_dates["vxn_spread"] = vxn_pair[2]
+    else:
+        vxn_spread = None
+
+    rvx_pair = _aligned_latest_pair(rvx_series or [], vix_series)
+    if rvx_pair is not None:
+        rvx_spread = round(rvx_pair[0] - rvx_pair[1], 2)
+        aligned_dates["rvx_spread"] = rvx_pair[2]
+    else:
+        rvx_spread = None
+
+    stale_mismatch = bool(
+        vix_dt is not None
+        and (
+            (cor1m_dt is not None and cor1m_dt != vix_dt)
+            or (dspx_dt is not None and dspx_dt != vix_dt)
+        )
     )
+
+    if disp_spread is not None:
+        pinch = bool(
+            cor1m is not None
+            and (cor1m <= 14.0 or (cor1m_pct is not None and cor1m_pct <= 15.0))
+            and disp_spread >= 15.0
+        )
+    else:
+        # Without DSPX confirmation, only extreme single-digit COR1M (<= 10.0%) fires pinch
+        pinch = bool(cor1m is not None and cor1m <= 10.0)
+
     corr_spike = bool(cor1m is not None and cor1m >= 32.0)
 
     if pinch:
@@ -402,6 +461,8 @@ def analyze_dispersion_correlation(
         "rvx_spread": rvx_spread,
         "pinch": pinch,
         "corr_spike": corr_spike,
+        "stale_mismatch": stale_mismatch,
+        "aligned_dates": aligned_dates,
         "read": read,
     }
 
@@ -610,12 +671,19 @@ def compute_weighted_cta_score(cta_rows: list[dict[str, Any]]) -> tuple[int, int
 
 
 def compute_vol_control_allocation(vix: float | None, rv_1m_est: float | None, target_vol: float = 10.0) -> float | None:
-    """Estimate 10%-target Vol-Control fund equity allocation % (capped at 150%)."""
-    eff_vol = rv_1m_est if (rv_1m_est and rv_1m_est > 0) else vix
-    if not eff_vol or eff_vol <= 0:
+    """Estimate 10%-target Vol-Control fund equity allocation % (capped at 150%; spec: docs/positioning-vol-control-spec.md)."""
+    if target_vol <= 0:
         return None
-    if rv_1m_est and vix:
-        eff_vol = 0.70 * rv_1m_est + 0.30 * vix
+    has_rv = rv_1m_est is not None and rv_1m_est > 0
+    has_vix = vix is not None and vix > 0
+    if has_rv and has_vix:
+        eff_vol = 0.70 * rv_1m_est + 0.30 * vix  # type: ignore[operator]
+    elif has_rv:
+        eff_vol = rv_1m_est  # type: ignore[assignment]
+    elif has_vix:
+        eff_vol = vix  # type: ignore[assignment]
+    else:
+        return None
     return round(min(150.0, (target_vol / eff_vol) * 100.0), 1)
 
 
@@ -624,22 +692,42 @@ def compute_vol_control_details(
     rv_1w: float | None,
     rv_1m: float | None,
     target_vol: float = 10.0,
-) -> dict[str, float | None]:
-    """Compute Fast (1M-RV) vs Blended Vol-Control allocations, projected steady-state delta, and daily SPY breakeven %."""
+) -> dict[str, Any]:
+    """Compute Fast vs Blended Vol-Control allocations, variance-weighted 5D delta, breakeven %, and vol_source."""
+    has_rv1m = rv_1m is not None and rv_1m > 0
+    has_rv1w = rv_1w is not None and rv_1w > 0
+    has_vix = vix is not None and vix > 0
+
+    if has_rv1m and has_vix:
+        vol_source = "blended_rv_vix"
+    elif has_rv1m:
+        vol_source = "rv_only"
+    elif has_vix:
+        vol_source = "vix_fallback"
+    else:
+        vol_source = "unavailable"
+
     blended = compute_vol_control_allocation(vix, rv_1m, target_vol=target_vol)
-    fast_cur = round(min(150.0, (target_vol / rv_1m) * 100.0), 1) if (rv_1m and rv_1m > 0) else None
-    # Steady-state allocation if current 1W RV replaces 1M RV while VIX holds steady
-    proj_blended = compute_vol_control_allocation(vix, rv_1w, target_vol=target_vol) if (rv_1w and rv_1w > 0) else None
-    # Next 5-session (~25% of 21D window) marginal allocation shift
-    delta_5d = round((proj_blended - blended) * (5.0 / 21.0), 1) if (proj_blended is not None and blended is not None) else None
+    fast_cur = round(min(150.0, (target_vol / rv_1m) * 100.0), 1) if (has_rv1m and target_vol > 0) else None
+    # Steady-state allocation if current 1W RV persists for a full 21D window while VIX holds steady
+    proj_blended = compute_vol_control_allocation(vix, rv_1w, target_vol=target_vol) if has_rv1w else None
+    # Variance-weighted 5-session-ahead 1M RV avoids 1/sigma linear convexity overstatement
+    if has_rv1m and has_rv1w:
+        rv_1m_5d = math.sqrt((16.0 * (rv_1m ** 2) + 5.0 * (rv_1w ** 2)) / 21.0)  # type: ignore[operator]
+        alloc_5d = compute_vol_control_allocation(vix, rv_1m_5d, target_vol=target_vol)
+    else:
+        alloc_5d = None
+    delta_5d = round(alloc_5d - blended, 1) if (alloc_5d is not None and blended is not None) else None
     # Daily SPY close-to-close move % above which realized vol expands (annualized RV / sqrt(252))
-    breakeven_daily_pct = round(rv_1m / math.sqrt(252), 2) if (rv_1m and rv_1m > 0) else None
+    breakeven_daily_pct = round(rv_1m / math.sqrt(252), 2) if has_rv1m else None
     return {
         "blended_alloc": blended,
         "fast_alloc": fast_cur,
         "projected_alloc": proj_blended,
+        "alloc_5d": alloc_5d,
         "delta_5d_pp": delta_5d,
         "breakeven_daily_pct": breakeven_daily_pct,
+        "vol_source": vol_source,
     }
 
 
@@ -649,9 +737,9 @@ def compute_vol_control_flow(
     vix_ratio: float | None,
 ) -> tuple[str, str]:
     """Infer next 5-10 session Vol-Control marginal flow direction from 1W vs 1M RV compression/expansion."""
-    if vix_ratio is not None and vix_ratio >= 1.0:
+    if vix_ratio is not None and vix_ratio >= 1.00:
         return "FORCED SELLING", "VIX backwardation active; Vol-Control funds de-risking mechanically."
-    if rv_1w is not None and rv_1m is not None and rv_1m > 0:
+    if rv_1w is not None and rv_1w > 0 and rv_1m is not None and rv_1m > 0:
         ratio = rv_1w / rv_1m
         if ratio <= 0.85:
             return (

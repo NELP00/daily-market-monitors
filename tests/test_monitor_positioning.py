@@ -514,6 +514,110 @@ class TestMonitorPositioning(unittest.TestCase):
         down15 = next(r for r in matrix if "-1.5%" in r["scenario"])
         self.assertIn("IWM breaks 50D", down15["flips"])
 
+    def test_vol_control_spec_variance_projection_fallbacks_and_monotonicity(self):
+        # Cap at 150% and non-positive / None safety
+        self.assertEqual(mp.compute_vol_control_allocation(2.0, 2.0), 150.0)
+        self.assertIsNone(mp.compute_vol_control_allocation(0.0, 0.0))
+        self.assertIsNone(mp.compute_vol_control_allocation(-5.0, None))
+        self.assertIsNone(mp.compute_vol_control_allocation(15.0, 14.0, target_vol=0.0))
+
+        # Variance-weighted 5D delta avoids 1/sigma linear convexity overstatement
+        vc = mp.compute_vol_control_details(14.82, 9.3, 13.8, target_vol=10.0)
+        self.assertEqual(vc["vol_source"], "blended_rv_vix")
+        naive_linear = round((vc["projected_alloc"] - vc["blended_alloc"]) * (5.0 / 21.0), 1)
+        self.assertGreater(vc["delta_5d_pp"], 0.0)
+        self.assertLess(vc["delta_5d_pp"], naive_linear)
+        self.assertAlmostEqual(vc["delta_5d_pp"], round(vc["alloc_5d"] - vc["blended_alloc"], 1))
+
+        # Explicit fallback provenance when rv_1m is missing
+        fb = mp.compute_vol_control_details(16.0, None, None)
+        self.assertEqual(fb["vol_source"], "vix_fallback")
+        self.assertIsNotNone(fb["blended_alloc"])
+        self.assertIsNone(fb["fast_alloc"])
+        self.assertIsNone(fb["alloc_5d"])
+        self.assertIsNone(fb["delta_5d_pp"])
+        self.assertIsNone(fb["breakeven_daily_pct"])
+
+        rv_only = mp.compute_vol_control_details(None, 10.0, 12.0)
+        self.assertEqual(rv_only["vol_source"], "rv_only")
+        unavail = mp.compute_vol_control_details(None, None, None)
+        self.assertEqual(unavail["vol_source"], "unavailable")
+        self.assertIsNone(unavail["blended_alloc"])
+
+        # Backwardation dominance overrides rv_1w / rv_1m <= 0.85 buying signal
+        flow_bw, _ = mp.compute_vol_control_flow(8.0, 14.0, 1.00)
+        self.assertEqual(flow_bw, "FORCED SELLING")
+        # Non-positive rv_1w degrades cleanly to NEUTRAL
+        flow_zero, _ = mp.compute_vol_control_flow(0.0, 14.0, 0.85)
+        self.assertEqual(flow_zero, "NEUTRAL")
+
+        # Monotonicity: higher rv_1m -> lower/equal blended_alloc; higher rv_1w -> lower/equal delta_5d_pp
+        allocs = [mp.compute_vol_control_allocation(15.0, rv) for rv in (8.0, 12.0, 18.0, 28.0)]
+        self.assertEqual(allocs, sorted(allocs, reverse=True))
+        deltas = [mp.compute_vol_control_details(15.0, rv1w, 16.0)["delta_5d_pp"] for rv1w in (8.0, 12.0, 16.0, 24.0)]
+        self.assertEqual(deltas, sorted(deltas, reverse=True))
+
+    def test_vol_options_spec_date_alignment_pinch_and_cboe_reads(self):
+        # Empty percentile must return None, never fabricated 50.0
+        self.assertIsNone(mp.compute_percentile(15.0, []))
+        self.assertEqual(mp.compute_percentile(15.0, [10.0, 20.0]), 50.0)
+
+        # Date-aligned spreads: VIX has newer T date while DSPX/COR1M lag at T-1
+        vix_newer = [("2026-12-23", 15.68), ("2026-12-24", 14.82), ("2026-12-28", 25.00)]
+        cor1m_lag = [("2026-12-23", 10.99), ("2026-12-24", 9.70)]
+        cor3m_lag = [("2026-12-24", 11.51)]
+        dspx_lag = [("2026-12-23", 34.31), ("2026-12-24", 33.99)]
+        d_aligned = mp.analyze_dispersion_correlation(vix_newer, cor1m_lag, cor3m_lag, dspx_lag)
+        self.assertTrue(d_aligned["stale_mismatch"])
+        self.assertEqual(d_aligned["aligned_dates"]["disp_spread"], "2026-12-24")
+        # Must use aligned 2026-12-24 pair (33.99 - 14.82 = 19.2), NOT 33.99 - 25.00 = 9.0
+        self.assertAlmostEqual(d_aligned["disp_spread"], 19.2, places=1)
+        self.assertTrue(d_aligned["pinch"])
+
+        # Disjoint dates -> spread is None; moderate COR1M (13%) without DSPX does NOT fire false pinch
+        d_disjoint = mp.analyze_dispersion_correlation(
+            [("2026-12-28", 15.0)],
+            [("2026-12-24", 13.0)],
+            [("2026-12-24", 15.0)],
+            [("2026-12-24", 35.0)],
+        )
+        self.assertIsNone(d_disjoint["disp_spread"])
+        self.assertFalse(d_disjoint["pinch"])
+        # Extreme single-digit COR1M (<= 10.0%) still fires pinch even if DSPX is missing
+        d_extreme_no_dspx = mp.analyze_dispersion_correlation(
+            [("2026-12-28", 15.0)],
+            [("2026-12-28", 9.5)],
+            [],
+            [],
+        )
+        self.assertTrue(d_extreme_no_dspx["pinch"])
+
+        # Zero-OI safety in CBOE options parser
+        zero_oi_snap = mp.parse_cboe_daily_options_payload(
+            "2026-12-24",
+            {
+                "ratios": [{"name": "EQUITY PUT/CALL RATIO", "value": "0.60"}],
+                "SPX + SPXW + SPXO": [{"name": "OPEN INTEREST", "call": 0, "put": 0, "total": 0}],
+            },
+        )
+        self.assertIsNone(zero_oi_snap["spx_book"]["oi_pc"])
+        self.assertIsNone(zero_oi_snap["spx_book"]["oi_cp"])
+
+        # All 4 summarize_cboe_options read states + empty safety + chronological sorting
+        self.assertEqual(mp.summarize_cboe_options([]), {})
+        s_froth = mp.summarize_cboe_options([{"date": "2026-12-24", "equity_pc": 0.45, "spx_pc": 0.80}])
+        self.assertIn("call froth", s_froth["read"])
+        s_cap = mp.summarize_cboe_options([{"date": "2026-12-24", "equity_pc": 0.85, "spx_pc": 0.70}])
+        self.assertIn("capitulation", s_cap["read"])
+        s_inst = mp.summarize_cboe_options([{"date": "2026-12-24", "equity_pc": 0.60, "spx_pc": 1.15}])
+        self.assertIn("Heavy institutional", s_inst["read"])
+        s_bal = mp.summarize_cboe_options([
+            {"date": "2026-12-24", "equity_pc": 0.60, "spx_pc": 0.90},
+            {"date": "2026-12-23", "equity_pc": 0.85, "spx_pc": 1.20},
+        ])
+        self.assertEqual(s_bal["date"], "2026-12-24")
+        self.assertIn("Balanced", s_bal["read"])
+
 
 if __name__ == "__main__":
     unittest.main()
