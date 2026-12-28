@@ -4,11 +4,12 @@
 Uses Python 3.12 standard library only (zero external pip dependencies).
 Free official public data sources:
   1. Kalshi CFTC-regulated FOMC markets (KXFEDDECISION) — meeting odds, implied path & book liquidity
-  2. U.S. Treasury Nominal Yield Curve CSV (home.treasury.gov) — 1M to 30Y nominal yields, 1W/1M moves & curve shape
-  3. U.S. Treasury Real Yield Curve (TIPS) CSV (home.treasury.gov) — 5Y/10Y/30Y real yields, breakevens & 5Y5Y fwd
-  4. Federal Reserve Bank of New York Markets API (markets.newyorkfed.org) — EFFR, Target Range, SOFR & ON RRP
-  5. Finviz Batch Screener — Portfolio rates-transmission tape (MBB, TLT, TIP, ITB, UUP, RKT, NBIS, BE)
-  6. Google News RSS — Filtered Federal Reserve / FOMC / Treasury rates headlines
+  2. Polymarket Gamma API (public-search, no key) — live cross-venue FOMC probability & volume check
+  3. U.S. Treasury Nominal Yield Curve CSV (home.treasury.gov) — 1M to 30Y nominal yields, 1W/1M moves & curve shape
+  4. U.S. Treasury Real Yield Curve (TIPS) CSV (home.treasury.gov) — 5Y/10Y/30Y real yields, breakevens & 5Y5Y fwd
+  5. Federal Reserve Bank of New York Markets API (markets.newyorkfed.org) — EFFR, Target Range, SOFR & ON RRP
+  6. Finviz Batch Screener — Portfolio rates-transmission tape (MBB, TLT, TIP, ITB, UUP, RKT, NBIS, BE)
+  7. Google News RSS — Filtered Federal Reserve / FOMC / Treasury rates headlines
 """
 
 from __future__ import annotations
@@ -22,8 +23,10 @@ import json
 import math
 import os
 import re
+import socket
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -50,6 +53,22 @@ MONTH_MAP = {
     "DEC": 12,
 }
 
+FULL_MONTH_MAP = {
+    "january": (1, "Jan"),
+    "february": (2, "Feb"),
+    "march": (3, "Mar"),
+    "april": (4, "Apr"),
+    "may": (5, "May"),
+    "june": (6, "Jun"),
+    "july": (7, "Jul"),
+    "august": (8, "Aug"),
+    "september": (9, "Sep"),
+    "october": (10, "Oct"),
+    "november": (11, "Nov"),
+    "december": (12, "Dec"),
+}
+MONTH_NUM_TO_ABBR = {num: abbr for num, abbr in FULL_MONTH_MAP.values()}
+
 OUTCOME_ORDER = ["C26", "C25", "H0", "H25", "H26"]
 OUTCOME_LABELS = {
     "C26": "Cut >25bp",
@@ -65,6 +84,9 @@ OUTCOME_BPS = {
     "H25": 25.0,
     "H26": 50.0,
 }
+
+POLYMARKET_SEARCH_URL = "https://gamma-api.polymarket.com/public-search"
+POLYMARKET_MAX_BYTES = 2_000_000
 
 NYFED_EFFR_URL = "https://markets.newyorkfed.org/api/rates/unsecured/effr/last/5.json"
 NYFED_SOFR_URL = "https://markets.newyorkfed.org/api/rates/secured/sofr/last/5.json"
@@ -114,8 +136,54 @@ NOISE_HEADLINE_SUBSTRINGS = (
     "meme coin",
 )
 
+FEED_PROVENANCE_ORDER = (
+    "kalshi_fomc",
+    "polymarket_fomc",
+    "treasury_curves",
+    "nyfed_plumbing",
+    "finviz_tape",
+    "fed_news",
+)
 
-def http_get(url: str, timeout: int = 16) -> bytes:
+
+def make_feed_state(
+    source: str,
+    status: str,
+    *,
+    as_of: str = "",
+    reason: str = "",
+    retryable: bool = False,
+    detail: str = "",
+) -> dict[str, Any]:
+    """Structured provenance record inspired by FieldStates ({status, reason, retryable})."""
+    return {
+        "source": source,
+        "status": status,
+        "as_of": as_of,
+        "reason": reason,
+        "retryable": bool(retryable),
+        "detail": detail,
+    }
+
+
+def _classify_fetch_error(exc: Exception) -> tuple[str, bool]:
+    """Classify an upstream fetch/parse exception into (reason, retryable)."""
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code == 429:
+            return ("rate_limited (HTTP 429)", True)
+        if exc.code >= 500:
+            return (f"upstream_5xx (HTTP {exc.code})", True)
+        return (f"http_error (HTTP {exc.code})", False)
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return ("timeout", True)
+    if isinstance(exc, urllib.error.URLError):
+        return (f"network_error ({exc.reason})", True)
+    if isinstance(exc, (json.JSONDecodeError, ET.ParseError, ValueError)):
+        return (f"malformed_payload ({type(exc).__name__})", True)
+    return (f"fetch_error ({type(exc).__name__})", True)
+
+
+def http_get(url: str, timeout: int = 16, max_bytes: int | None = None) -> bytes:
     req = urllib.request.Request(
         url,
         headers={
@@ -124,6 +192,11 @@ def http_get(url: str, timeout: int = 16) -> bytes:
         },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
+        if max_bytes is not None:
+            raw = resp.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                raise ValueError(f"response exceeded {max_bytes} bytes")
+            return raw
         return resp.read()
 
 
@@ -188,12 +261,18 @@ def _parse_event_sort_key(event_ticker: str) -> tuple[int, int, str]:
     return (year, month, label)
 
 
-def fetch_fomc_probabilities(max_meetings: int = 8) -> list[dict[str, Any]]:
+def fetch_fomc_probabilities(
+    max_meetings: int = 8,
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Fetch upcoming FOMC meeting rate decision probabilities & book liquidity from Kalshi."""
     url = "https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker=KXFEDDECISION&status=open&limit=200"
     meetings: list[dict[str, Any]] = []
     try:
         data = json.loads(http_get(url).decode("utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("markets"), list):
+            raise ValueError("Kalshi payload missing markets list")
         grouped: dict[str, dict[str, Any]] = {}
         for m in data.get("markets", []):
             ev = (m.get("event_ticker") or "").strip()
@@ -243,6 +322,7 @@ def fetch_fomc_probabilities(max_meetings: int = 8) -> list[dict[str, Any]]:
                     "label": label,
                     "event": ev,
                     "probs": norm_probs,
+                    "top_code": top_code,
                     "base_case": f"{OUTCOME_LABELS[top_code]} ({norm_probs[top_code]:.0f}%)",
                     "expected_bps": exp_bps,
                     "open_interest": oi_total,
@@ -251,13 +331,296 @@ def fetch_fomc_probabilities(max_meetings: int = 8) -> list[dict[str, Any]]:
                 }
             )
         meetings.sort(key=lambda x: x["sort_key"])
-        return meetings[:max_meetings]
+        result = meetings[:max_meetings]
+        if feed_states is not None:
+            if result:
+                feed_states["kalshi_fomc"] = make_feed_state(
+                    "Kalshi (`KXFEDDECISION`)",
+                    "ok",
+                    as_of="live",
+                    detail=f"{len(result)} open meetings",
+                )
+            else:
+                feed_states["kalshi_fomc"] = make_feed_state(
+                    "Kalshi (`KXFEDDECISION`)",
+                    "degraded",
+                    as_of="live",
+                    reason="no_open_meetings",
+                    retryable=False,
+                    detail="0 open KXFEDDECISION markets returned",
+                )
+        return result
     except Exception as exc:
         print(f"[warn] Kalshi FOMC probabilities unavailable: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            reason, retryable = _classify_fetch_error(exc)
+            feed_states["kalshi_fomc"] = make_feed_state(
+                "Kalshi (`KXFEDDECISION`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
         return []
 
 
-def _fetch_ust_csv_rows(curve_type: str, now_utc: dt.datetime) -> list[dict[str, str]]:
+def _parse_json_string_list(raw: Any) -> list[str] | None:
+    """Decode Polymarket's JSON-encoded string list (or accept a validated list of strings)."""
+    val = raw
+    if isinstance(raw, str):
+        try:
+            val = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+    if isinstance(val, list) and val and all(isinstance(x, str) and x.strip() for x in val):
+        return [x.strip() for x in val]
+    return None
+
+
+def _map_polymarket_outcome_code(label_text: str) -> str | None:
+    """Map Polymarket Fed decision bucket text to Kalshi OUTCOME_ORDER codes."""
+    low = label_text.lower()
+    if "no change" in low or "unchanged" in low:
+        return "H0"
+    if "decrease" in low or "cut" in low:
+        if re.search(r"\b50\+?\s*bp", low):
+            return "C26"
+        if re.search(r"\b25\s*bp", low):
+            return "C25"
+    if "increase" in low or "hike" in low:
+        if re.search(r"\b50\+?\s*bp", low):
+            return "H26"
+        if re.search(r"\b25\+?\s*bp", low):
+            return "H25"
+    return None
+
+
+def _extract_polymarket_meeting_key(question: str, end_date: str) -> tuple[int, int, str] | None:
+    """Extract (year, month, 'Jan 2027') from Polymarket question text or ISO endDate."""
+    m = re.search(
+        r"\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(20\d{2})\b",
+        question.lower(),
+    )
+    if m:
+        month, abbr = FULL_MONTH_MAP[m.group(1)]
+        year = int(m.group(2))
+        return (year, month, f"{abbr} {year}")
+    if end_date:
+        m_iso = re.match(r"^(20\d{2})-(\d{2})-", end_date.strip())
+        if m_iso:
+            year = int(m_iso.group(1))
+            month = int(m_iso.group(2))
+            abbr = MONTH_NUM_TO_ABBR.get(month)
+            if abbr:
+                return (year, month, f"{abbr} {year}")
+    return None
+
+
+def _format_usd_volume(vol: float) -> str:
+    if vol >= 1_000_000:
+        return f"${vol / 1_000_000:.1f}M vol"
+    if vol >= 1_000:
+        return f"${vol / 1_000:.0f}k vol"
+    return f"${vol:.0f} vol"
+
+
+def parse_polymarket_fomc_payload(
+    payload: Any,
+    *,
+    max_meetings: int = 8,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Validate and normalize Polymarket Gamma public-search FOMC events.
+
+    Treats a malformed top-level payload as an error (raises ValueError) and counts
+    incomplete/malformed individual markets rather than guessing missing probabilities.
+    """
+    if not isinstance(payload, dict) or not isinstance(payload.get("events"), list):
+        raise ValueError("Polymarket payload missing events list")
+
+    stats = {"events_matched": 0, "skipped_markets": 0}
+    best_by_meeting: dict[tuple[int, int], dict[str, Any]] = {}
+
+    for ev in payload["events"]:
+        if not isinstance(ev, dict):
+            stats["skipped_markets"] += 1
+            continue
+        if ev.get("closed") is True or ev.get("archived") is True or ev.get("active") is False:
+            continue
+        slug = str(ev.get("slug") or "").lower()
+        title = str(ev.get("title") or "").lower()
+        if "fed-decision" not in slug and "fed decision" not in title:
+            continue
+        markets = ev.get("markets")
+        if not isinstance(markets, list):
+            stats["skipped_markets"] += 1
+            continue
+
+        probs_raw: dict[str, float] = {}
+        vol_sum = 0.0
+        meeting_key: tuple[int, int, str] | None = None
+
+        for m in markets:
+            if not isinstance(m, dict):
+                stats["skipped_markets"] += 1
+                continue
+            if m.get("closed") is True or m.get("archived") is True or m.get("active") is False:
+                continue
+            outcomes = _parse_json_string_list(m.get("outcomes"))
+            prices = _parse_json_string_list(m.get("outcomePrices"))
+            if not outcomes or not prices or len(outcomes) != len(prices):
+                stats["skipped_markets"] += 1
+                continue
+            yes_idx = next((i for i, o in enumerate(outcomes) if o.lower() == "yes"), None)
+            if yes_idx is None:
+                stats["skipped_markets"] += 1
+                continue
+            yes_prob = _parse_float(prices[yes_idx])
+            if yes_prob is None or not (0.0 <= yes_prob <= 1.0):
+                stats["skipped_markets"] += 1
+                continue
+
+            question = str(m.get("question") or "")
+            bucket_text = str(m.get("groupItemTitle") or "") or question
+            code = _map_polymarket_outcome_code(bucket_text) or _map_polymarket_outcome_code(question)
+            if code is None:
+                stats["skipped_markets"] += 1
+                continue
+
+            if meeting_key is None:
+                meeting_key = _extract_polymarket_meeting_key(
+                    question, str(m.get("endDate") or ev.get("endDate") or "")
+                )
+
+            probs_raw[code] = yes_prob * 100.0
+            vol_num = _parse_float(m.get("volumeNum"))
+            if vol_num is not None and vol_num >= 0:
+                vol_sum += vol_num
+
+        if meeting_key is None or len(probs_raw) < 3:
+            continue
+        raw_sum = sum(probs_raw.values())
+        if raw_sum <= 0:
+            continue
+
+        year, month, label = meeting_key
+        norm_probs = {k: (probs_raw.get(k, 0.0) / raw_sum) * 100.0 for k in OUTCOME_ORDER}
+        top_code = max(OUTCOME_ORDER, key=lambda k: norm_probs[k])
+        exp_bps = sum((norm_probs[k] / 100.0) * OUTCOME_BPS[k] for k in OUTCOME_ORDER)
+        ev_vol = _parse_float(ev.get("volume"))
+        total_vol = max(vol_sum, ev_vol or 0.0)
+
+        rec = {
+            "sort_key": (year, month),
+            "label": label,
+            "slug": str(ev.get("slug") or ""),
+            "probs": norm_probs,
+            "top_code": top_code,
+            "base_case": f"{OUTCOME_LABELS[top_code]} ({norm_probs[top_code]:.0f}%)",
+            "expected_bps": exp_bps,
+            "volume_usd": total_vol,
+            "volume_tag": _format_usd_volume(total_vol),
+        }
+        stats["events_matched"] += 1
+        prev = best_by_meeting.get((year, month))
+        if prev is None or total_vol > prev["volume_usd"]:
+            best_by_meeting[(year, month)] = rec
+
+    ordered = sorted(best_by_meeting.values(), key=lambda x: x["sort_key"])
+    return ordered[:max_meetings], stats
+
+
+def fetch_polymarket_fomc_odds(
+    max_meetings: int = 8,
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch live open FOMC decision odds from Polymarket's public Gamma API (no key)."""
+    url = f"{POLYMARKET_SEARCH_URL}?{urllib.parse.urlencode({'q': 'Fed decision', 'limit_per_type': '25'})}"
+    try:
+        raw = http_get(url, timeout=16, max_bytes=POLYMARKET_MAX_BYTES)
+        payload = json.loads(raw.decode("utf-8"))
+        meetings, stats = parse_polymarket_fomc_payload(payload, max_meetings=max_meetings)
+        if feed_states is not None:
+            skipped = stats["skipped_markets"]
+            if meetings and skipped == 0:
+                feed_states["polymarket_fomc"] = make_feed_state(
+                    "Polymarket (`gamma-api`)",
+                    "ok",
+                    as_of="live",
+                    detail=f"{len(meetings)} open meetings (live-only)",
+                )
+            elif meetings:
+                feed_states["polymarket_fomc"] = make_feed_state(
+                    "Polymarket (`gamma-api`)",
+                    "degraded",
+                    as_of="live",
+                    reason=f"partial_schema ({skipped} incomplete market(s) skipped)",
+                    retryable=False,
+                    detail=f"{len(meetings)} open meetings",
+                )
+            else:
+                feed_states["polymarket_fomc"] = make_feed_state(
+                    "Polymarket (`gamma-api`)",
+                    "degraded",
+                    as_of="live",
+                    reason="no_open_fed_markets",
+                    retryable=False,
+                    detail="0 open Fed decision events matched",
+                )
+        return meetings
+    except Exception as exc:
+        print(f"[warn] Polymarket FOMC cross-check unavailable: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            reason, retryable = _classify_fetch_error(exc)
+            feed_states["polymarket_fomc"] = make_feed_state(
+                "Polymarket (`gamma-api`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return []
+
+
+def compare_venue_odds(
+    kalshi_meetings: list[dict[str, Any]],
+    poly_meetings: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Compare overlapping Kalshi and Polymarket FOMC meetings by label."""
+    poly_by_label = {m["label"]: m for m in poly_meetings}
+    comparisons: dict[str, dict[str, Any]] = {}
+    for km in kalshi_meetings:
+        pm = poly_by_label.get(km["label"])
+        if not pm:
+            continue
+        k_probs = km.get("probs") or {}
+        p_probs = pm.get("probs") or {}
+        k_top = km.get("top_code") or max(OUTCOME_ORDER, key=lambda c: k_probs.get(c, 0.0))
+        p_top = pm.get("top_code") or max(OUTCOME_ORDER, key=lambda c: p_probs.get(c, 0.0))
+        prob_delta_pp = round(p_probs.get(k_top, 0.0) - k_probs.get(k_top, 0.0), 1)
+        exp_bps_delta = round(pm.get("expected_bps", 0.0) - km.get("expected_bps", 0.0), 1)
+        divergent = (k_top != p_top) or abs(prob_delta_pp) >= 5.0 or abs(exp_bps_delta) >= 3.0
+        cell = f"{pm['base_case']} · {pm.get('volume_tag', '')} ({prob_delta_pp:+.1f}pp)"
+        if divergent:
+            cell = f"⚠️ {cell}"
+        comparisons[km["label"]] = {
+            "label": km["label"],
+            "kalshi_base": km.get("base_case", ""),
+            "poly_base": pm.get("base_case", ""),
+            "kalshi_top_code": k_top,
+            "poly_top_code": p_top,
+            "base_prob_delta_pp": prob_delta_pp,
+            "exp_bps_delta": exp_bps_delta,
+            "volume_tag": pm.get("volume_tag", ""),
+            "divergent": divergent,
+            "cell": cell,
+        }
+    return comparisons
+
+
+def _fetch_ust_csv_rows(
+    curve_type: str,
+    now_utc: dt.datetime,
+    errors: list[tuple[str, bool]] | None = None,
+) -> list[dict[str, str]]:
     """Fetch current & prior year official U.S. Treasury daily curve CSV rows (newest-first, deduplicated)."""
     rows_by_iso: dict[str, dict[str, str]] = {}
     for yr in (now_utc.year, now_utc.year - 1):
@@ -277,6 +640,8 @@ def _fetch_ust_csv_rows(curve_type: str, now_utc: dt.datetime) -> list[dict[str,
                 rows_by_iso[iso] = row
         except Exception as exc:
             print(f"[warn] US Treasury {curve_type} ({yr}) unavailable: {exc}", file=sys.stderr)
+            if errors is not None:
+                errors.append(_classify_fetch_error(exc))
     return [rows_by_iso[d] for d in sorted(rows_by_iso.keys(), reverse=True)]
 
 
@@ -302,12 +667,27 @@ def classify_curve_move(y2_chg_bp: float | None, y10_chg_bp: float | None) -> st
     return "Twist Steepener" if slope_chg > 0 else "Twist Flattener"
 
 
-def fetch_treasury_curves(now_utc: dt.datetime) -> dict[str, Any] | None:
+def fetch_treasury_curves(
+    now_utc: dt.datetime,
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
     """Fetch official U.S. Treasury Nominal + Real (TIPS) curves, breakevens, 1W/1M moves & 60D history."""
-    nom_rows = _fetch_ust_csv_rows("daily_treasury_yield_curve", now_utc)
+    nom_errors: list[tuple[str, bool]] = []
+    nom_rows = _fetch_ust_csv_rows("daily_treasury_yield_curve", now_utc, errors=nom_errors)
     if not nom_rows:
+        if feed_states is not None:
+            reason = nom_errors[0][0] if nom_errors else "empty_csv"
+            retryable = any(r for _, r in nom_errors) if nom_errors else True
+            feed_states["treasury_curves"] = make_feed_state(
+                "U.S. Treasury (`Nominal + TIPS`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
         return None
-    real_rows = _fetch_ust_csv_rows("daily_treasury_real_yield_curve", now_utc)
+    real_errors: list[tuple[str, bool]] = []
+    real_rows = _fetch_ust_csv_rows("daily_treasury_real_yield_curve", now_utc, errors=real_errors)
     real_by_iso = {r["_iso"]: r for r in real_rows}
 
     latest = nom_rows[0]
@@ -403,6 +783,26 @@ def fetch_treasury_curves(now_utc: dt.datetime) -> dict[str, Any] | None:
             }
         )
 
+    if feed_states is not None:
+        if real_rows:
+            feed_states["treasury_curves"] = make_feed_state(
+                "U.S. Treasury (`Nominal + TIPS`)",
+                "ok",
+                as_of=latest_iso,
+                detail=f"nominal + TIPS ({len(series_60d[-60:])}d series)",
+            )
+        else:
+            reason = real_errors[0][0] if real_errors else "tips_csv_empty"
+            retryable = any(r for _, r in real_errors) if real_errors else True
+            feed_states["treasury_curves"] = make_feed_state(
+                "U.S. Treasury (`Nominal + TIPS`)",
+                "degraded",
+                as_of=latest_iso,
+                reason=f"tips_missing ({reason})",
+                retryable=retryable,
+                detail="nominal ok; real yields & breakevens unavailable",
+            )
+
     return {
         "date": latest.get("Date", latest_iso),
         "iso_date": latest_iso,
@@ -419,9 +819,14 @@ def fetch_treasury_curves(now_utc: dt.datetime) -> dict[str, Any] | None:
     }
 
 
-def fetch_nyfed_plumbing() -> dict[str, Any]:
+def fetch_nyfed_plumbing(
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Fetch official NY Fed EFFR, Target Range, SOFR, and ON RRP balance."""
     out: dict[str, Any] = {}
+    missing: list[str] = []
+    retryables: list[bool] = []
     try:
         effr_data = json.loads(http_get(NYFED_EFFR_URL).decode("utf-8"))
         rates = effr_data.get("refRates") or []
@@ -432,8 +837,13 @@ def fetch_nyfed_plumbing() -> dict[str, Any]:
             out["target_low"] = _parse_float(lat.get("targetRateFrom"))
             out["target_high"] = _parse_float(lat.get("targetRateTo"))
             out["effr_vol_bn"] = _parse_float(lat.get("volumeInBillions"))
+        else:
+            missing.append("EFFR (empty)")
     except Exception as exc:
         print(f"[warn] NY Fed EFFR unavailable: {exc}", file=sys.stderr)
+        r, ret = _classify_fetch_error(exc)
+        missing.append(f"EFFR ({r})")
+        retryables.append(ret)
 
     try:
         sofr_data = json.loads(http_get(NYFED_SOFR_URL).decode("utf-8"))
@@ -444,8 +854,13 @@ def fetch_nyfed_plumbing() -> dict[str, Any]:
             out["sofr"] = _parse_float(lat.get("percentRate"))
             out["sofr_p99"] = _parse_float(lat.get("percentPercentile99"))
             out["sofr_vol_bn"] = _parse_float(lat.get("volumeInBillions"))
+        else:
+            missing.append("SOFR (empty)")
     except Exception as exc:
         print(f"[warn] NY Fed SOFR unavailable: {exc}", file=sys.stderr)
+        r, ret = _classify_fetch_error(exc)
+        missing.append(f"SOFR ({r})")
+        retryables.append(ret)
 
     try:
         rrp_data = json.loads(http_get(NYFED_RRP_URL).decode("utf-8"))
@@ -455,11 +870,42 @@ def fetch_nyfed_plumbing() -> dict[str, Any]:
             amt = _parse_float(lat.get("totalAmtAccepted"))
             out["rrp_date"] = lat.get("operationDate", "")
             out["rrp_bn"] = round(amt / 1e9, 2) if amt is not None else None
+        else:
+            missing.append("ON RRP (empty)")
     except Exception as exc:
         print(f"[warn] NY Fed ON RRP unavailable: {exc}", file=sys.stderr)
+        r, ret = _classify_fetch_error(exc)
+        missing.append(f"ON RRP ({r})")
+        retryables.append(ret)
 
     if out.get("sofr") is not None and out.get("effr") is not None:
         out["sofr_effr_spread_bp"] = round((out["sofr"] - out["effr"]) * 100.0, 1)
+
+    if feed_states is not None:
+        as_of = out.get("effr_date") or out.get("sofr_date") or out.get("rrp_date") or ""
+        if not missing:
+            feed_states["nyfed_plumbing"] = make_feed_state(
+                "NY Fed (`EFFR/SOFR/RRP`)",
+                "ok",
+                as_of=as_of,
+                detail="3/3 sub-feeds ok",
+            )
+        elif any(out.get(k) is not None for k in ("effr", "sofr", "rrp_bn")):
+            feed_states["nyfed_plumbing"] = make_feed_state(
+                "NY Fed (`EFFR/SOFR/RRP`)",
+                "degraded",
+                as_of=as_of,
+                reason="; ".join(missing),
+                retryable=any(retryables),
+                detail=f"{3 - len(missing)}/3 sub-feeds ok",
+            )
+        else:
+            feed_states["nyfed_plumbing"] = make_feed_state(
+                "NY Fed (`EFFR/SOFR/RRP`)",
+                "unavailable",
+                reason="; ".join(missing) or "all_subfeeds_failed",
+                retryable=any(retryables) if retryables else True,
+            )
     return out
 
 
@@ -488,9 +934,14 @@ def _fetch_finviz_batch(tickers: list[str]) -> dict[str, dict[str, str]]:
     return out
 
 
-def fetch_rates_transmission_tape() -> dict[str, dict[str, str]]:
+def fetch_rates_transmission_tape(
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, dict[str, str]]:
     """Fetch rates-sensitive ETFs & watchlist stocks via 2 separated Finviz batch calls."""
     merged: dict[str, dict[str, str]] = {}
+    errors: list[tuple[str, str, bool]] = []
+    expected_total = len(RATES_ETFS) + len(RATES_STOCKS)
     for grp, tks in (
         ("etfs", [t for t, _, _ in RATES_ETFS]),
         ("stocks", [t for t, _, _ in RATES_STOCKS]),
@@ -499,6 +950,34 @@ def fetch_rates_transmission_tape() -> dict[str, dict[str, str]]:
             merged.update(_fetch_finviz_batch(tks))
         except Exception as exc:
             print(f"[warn] Finviz {grp} rates tape unavailable: {exc}", file=sys.stderr)
+            r, ret = _classify_fetch_error(exc)
+            errors.append((grp, r, ret))
+    if feed_states is not None:
+        if len(merged) == expected_total and not errors:
+            feed_states["finviz_tape"] = make_feed_state(
+                "Finviz (`Rates ETF + Stock Batch`)",
+                "ok",
+                as_of="live",
+                detail=f"{len(merged)}/{expected_total} tickers",
+            )
+        elif merged:
+            err_s = "; ".join(f"{g}: {r}" for g, r, _ in errors) if errors else f"{expected_total - len(merged)} missing"
+            feed_states["finviz_tape"] = make_feed_state(
+                "Finviz (`Rates ETF + Stock Batch`)",
+                "degraded",
+                as_of="live",
+                reason=err_s,
+                retryable=any(ret for _, _, ret in errors),
+                detail=f"{len(merged)}/{expected_total} tickers",
+            )
+        else:
+            err_s = "; ".join(f"{g}: {r}" for g, r, _ in errors) if errors else "empty_response"
+            feed_states["finviz_tape"] = make_feed_state(
+                "Finviz (`Rates ETF + Stock Batch`)",
+                "unavailable",
+                reason=err_s,
+                retryable=any(ret for _, _, ret in errors) if errors else True,
+            )
     return merged
 
 
@@ -542,7 +1021,11 @@ def classify_rates_regime(
     )
 
 
-def fetch_fed_news(limit: int = 6) -> list[dict[str, Any]]:
+def fetch_fed_news(
+    limit: int = 6,
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Fetch filtered Federal Reserve / FOMC / Treasury rates headlines."""
     query = '("Federal Reserve" OR "FOMC" OR "Treasury yield" OR "Fed rate") when:7d'
     url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=en-US&gl=US&ceid=US:en"
@@ -570,11 +1053,37 @@ def fetch_fed_news(limit: int = 6) -> list[dict[str, Any]]:
             if title and link and norm not in seen:
                 seen.add(norm)
                 items.append({"title": title, "link": link, "source": source, "published": pub_dt})
+        items.sort(key=lambda x: x["published"] or dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc), reverse=True)
+        result = items[:limit]
+        if feed_states is not None:
+            if result:
+                feed_states["fed_news"] = make_feed_state(
+                    "Google News RSS (`Fed/FOMC`)",
+                    "ok",
+                    as_of="7d rolling",
+                    detail=f"{len(result)} filtered headlines",
+                )
+            else:
+                feed_states["fed_news"] = make_feed_state(
+                    "Google News RSS (`Fed/FOMC`)",
+                    "degraded",
+                    as_of="7d rolling",
+                    reason="no_matching_headlines",
+                    retryable=False,
+                    detail="0 filtered headlines in 7d window",
+                )
+        return result
     except Exception as exc:
         print(f"[warn] Fed news RSS unavailable: {exc}", file=sys.stderr)
-
-    items.sort(key=lambda x: x["published"] or dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc), reverse=True)
-    return items[:limit]
+        if feed_states is not None:
+            reason, retryable = _classify_fetch_error(exc)
+            feed_states["fed_news"] = make_feed_state(
+                "Google News RSS (`Fed/FOMC`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return []
 
 
 def update_history_csv(
@@ -701,6 +1210,85 @@ def render_rates_svg(series_60d: list[dict[str, Any]], out_path: Path) -> None:
     out_path.write_text(svg, encoding="utf-8")
 
 
+def _format_feed_status_badge(status: str) -> str:
+    if status == "ok":
+        return "`OK`"
+    if status == "degraded":
+        return "`DEGRADED`"
+    return "`UNAVAILABLE`"
+
+
+def _derive_default_feed_states(
+    meetings: list[dict[str, Any]],
+    polymarket: list[dict[str, Any]],
+    treasury: dict[str, Any] | None,
+    plumbing: dict[str, Any],
+    tape: dict[str, dict[str, str]],
+    news: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Build baseline provenance records when build_markdown is called without explicit feed_states."""
+    states: dict[str, dict[str, Any]] = {}
+    states["kalshi_fomc"] = make_feed_state(
+        "Kalshi (`KXFEDDECISION`)",
+        "ok" if meetings else "unavailable",
+        as_of="live" if meetings else "",
+        reason="" if meetings else "not_provided",
+        retryable=not bool(meetings),
+        detail=f"{len(meetings)} open meetings" if meetings else "",
+    )
+    states["polymarket_fomc"] = make_feed_state(
+        "Polymarket (`gamma-api`)",
+        "ok" if polymarket else "unavailable",
+        as_of="live" if polymarket else "",
+        reason="" if polymarket else "not_provided",
+        retryable=not bool(polymarket),
+        detail=f"{len(polymarket)} open meetings (live-only)" if polymarket else "",
+    )
+    if treasury:
+        has_real = treasury.get("yields", {}).get("10 Yr", {}).get("real_cur") is not None
+        states["treasury_curves"] = make_feed_state(
+            "U.S. Treasury (`Nominal + TIPS`)",
+            "ok" if has_real else "degraded",
+            as_of=treasury.get("iso_date", ""),
+            reason="" if has_real else "tips_missing",
+            retryable=not has_real,
+            detail="nominal + TIPS" if has_real else "nominal ok; TIPS missing",
+        )
+    else:
+        states["treasury_curves"] = make_feed_state(
+            "U.S. Treasury (`Nominal + TIPS`)",
+            "unavailable",
+            reason="not_provided",
+            retryable=True,
+        )
+    has_plumb = any(plumbing.get(k) is not None for k in ("effr", "sofr", "rrp_bn"))
+    states["nyfed_plumbing"] = make_feed_state(
+        "NY Fed (`EFFR/SOFR/RRP`)",
+        "ok" if has_plumb else "unavailable",
+        as_of=plumbing.get("effr_date") or plumbing.get("sofr_date") or "",
+        reason="" if has_plumb else "not_provided",
+        retryable=not has_plumb,
+        detail="plumbing loaded" if has_plumb else "",
+    )
+    states["finviz_tape"] = make_feed_state(
+        "Finviz (`Rates ETF + Stock Batch`)",
+        "ok" if tape else "unavailable",
+        as_of="live" if tape else "",
+        reason="" if tape else "not_provided",
+        retryable=not bool(tape),
+        detail=f"{len(tape)} tickers" if tape else "",
+    )
+    states["fed_news"] = make_feed_state(
+        "Google News RSS (`Fed/FOMC`)",
+        "ok" if news else "degraded",
+        as_of="7d rolling",
+        reason="" if news else "no_matching_headlines",
+        retryable=False,
+        detail=f"{len(news)} filtered headlines" if news else "0 headlines",
+    )
+    return states
+
+
 def build_markdown(
     meetings: list[dict[str, Any]],
     treasury: dict[str, Any] | None,
@@ -710,11 +1298,20 @@ def build_markdown(
     plumbing: dict[str, Any] | None = None,
     tape: dict[str, dict[str, str]] | None = None,
     chart_url: str = "",
+    polymarket: list[dict[str, Any]] | None = None,
+    feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     hkt = dt.timezone(dt.timedelta(hours=8))
     now_hkt = now_utc.astimezone(hkt)
     plumbing = plumbing or {}
     tape = tape or {}
+    polymarket = polymarket or []
+    resolved_states = (
+        feed_states
+        if feed_states is not None
+        else _derive_default_feed_states(meetings, polymarket, treasury, plumbing, tape, news)
+    )
+    venue_cmp = compare_venue_odds(meetings, polymarket)
 
     effr = plumbing.get("effr")
     t_low = plumbing.get("target_low")
@@ -825,18 +1422,52 @@ def build_markdown(
         lines.append("")
 
     # 1. FOMC Rate Decision Probabilities (preserve first 7 columns for dashboard regex compatibility)
-    lines.append("### 1. FOMC Meeting Rate Probabilities _(Kalshi CFTC-Regulated Exchange)_")
+    lines.append("### 1. FOMC Meeting Rate Probabilities _(Kalshi CFTC-Regulated Exchange + Polymarket Cross-Check)_")
     if meetings:
         cum_bps = 0.0
-        lines.append("| Meeting | Cut >25bp | Cut 25bp | Hold | Hike 25bp | Hike >25bp | Base Case | Cum. Move (Implied) | Book Liquidity |")
-        lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | :--- | ---: | :--- |")
+        has_poly_col = bool(venue_cmp)
+        if has_poly_col:
+            lines.append(
+                "| Meeting | Cut >25bp | Cut 25bp | Hold | Hike 25bp | Hike >25bp | Base Case | Cum. Move (Implied) | Book Liquidity | Polymarket Cross-Check |"
+            )
+            lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | :--- | ---: | :--- | :--- |")
+        else:
+            lines.append("| Meeting | Cut >25bp | Cut 25bp | Hold | Hike 25bp | Hike >25bp | Base Case | Cum. Move (Implied) | Book Liquidity |")
+            lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | :--- | ---: | :--- |")
         for m in meetings:
             p = m["probs"]
             cum_bps += m["expected_bps"]
             imp_s = f" ({effr + cum_bps / 100.0:.2f}%)" if effr is not None else ""
-            lines.append(
+            row = (
                 f"| **{m['label']}** | {p['C26']:.1f}% | {p['C25']:.1f}% | {p['H0']:.1f}% | "
                 f"{p['H25']:.1f}% | {p['H26']:.1f}% | **{m['base_case']}** | {cum_bps:+.0f} bps{imp_s} | {m.get('liquidity_tag', '—')} |"
+            )
+            if has_poly_col:
+                cmp = venue_cmp.get(m["label"])
+                row += f" {cmp['cell'] if cmp else '—'} |"
+            lines.append(row)
+        if venue_cmp:
+            div_items = [c for c in venue_cmp.values() if c["divergent"]]
+            if div_items:
+                div_desc = "; ".join(
+                    f"**{c['label']}**: Kalshi {c['kalshi_base']} vs. Polymarket {c['poly_base']} ({c['base_prob_delta_pp']:+.1f}pp, {c['exp_bps_delta']:+.1f} bps exp, {c['volume_tag']})"
+                    for c in div_items
+                )
+                lines.append(f"> ⚠️ **Cross-Venue Divergence (Kalshi vs. Polymarket):** {div_desc}")
+            else:
+                first_cmp = next(iter(venue_cmp.values()))
+                lines.append(
+                    f"> **Cross-Venue Check (Kalshi vs. Polymarket):** Aligned across {len(venue_cmp)} overlapping meeting(s) — next meeting **{first_cmp['label']}** delta {first_cmp['base_prob_delta_pp']:+.1f}pp ({first_cmp['exp_bps_delta']:+.1f} bps exp, Polymarket {first_cmp['volume_tag']})."
+                )
+    elif polymarket:
+        lines.append("_Kalshi FOMC probabilities temporarily unavailable — showing Polymarket live cross-check fallback:_")
+        lines.append("| Meeting | Cut >25bp | Cut 25bp | Hold | Hike 25bp | Hike >25bp | Base Case | Exp. Move | Polymarket Volume |")
+        lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | :--- | ---: | :--- |")
+        for pm in polymarket:
+            p = pm["probs"]
+            lines.append(
+                f"| **{pm['label']}** | {p['C26']:.1f}% | {p['C25']:.1f}% | {p['H0']:.1f}% | "
+                f"{p['H25']:.1f}% | {p['H26']:.1f}% | **{pm['base_case']}** | {pm['expected_bps']:+.0f} bps | {pm.get('volume_tag', '—')} |"
             )
     else:
         lines.append("_FOMC rate probabilities temporarily unavailable._")
@@ -928,14 +1559,32 @@ def build_markdown(
         lines.append("_No recent headlines found._")
 
     lines.append("")
-    lines.append("### 5. Coverage Boundary — What Free Public Data Cannot Observe")
-    lines.append("- **Institutional SOFR Futures / OIS Curve & Swap Spreads (Proxied):** Kalshi (`KXFEDDECISION`) is an event-contract venue whose far-dated meetings can have wide bid-ask spreads and thin open interest; institutional desks price exact cuts/hikes via CME Fed Funds / SOFR futures (`ZQ`, `SR3`) and OIS swaps.")
+    lines.append("### 5. Feed Provenance & Health")
+    lines.append("| Feed | Status | As Of | Detail / Reason | Retryable |")
+    lines.append("| :--- | :--- | :--- | :--- | :--- |")
+    ordered_keys = [k for k in FEED_PROVENANCE_ORDER if k in resolved_states] + [
+        k for k in resolved_states if k not in FEED_PROVENANCE_ORDER
+    ]
+    for key in ordered_keys:
+        st = resolved_states[key]
+        status = st.get("status", "unavailable")
+        as_of = st.get("as_of") or "—"
+        detail_parts = [p for p in (st.get("detail"), st.get("reason")) if p]
+        detail_s = " · ".join(detail_parts) if detail_parts else "—"
+        retry_s = "—" if status == "ok" else ("yes" if st.get("retryable") else "no")
+        lines.append(
+            f"| {st.get('source', key)} | {_format_feed_status_badge(status)} | {as_of} | {detail_s} | {retry_s} |"
+        )
+
+    lines.append("")
+    lines.append("### 6. Coverage Boundary — What Free Public Data Cannot Observe")
+    lines.append("- **Institutional SOFR Futures / OIS Curve & Swap Spreads (Proxied):** Kalshi (`KXFEDDECISION`) and Polymarket (`gamma-api`, live snapshot only with no historical odds archive) are retail/crypto event-contract venues whose far-dated meetings can exhibit wide spreads or venue basis; institutional desks price exact cuts/hikes via CME Fed Funds / SOFR futures (`ZQ`, `SR3`) and OIS swaps.")
     lines.append("- **Live MBS Primary-Secondary Spread & Mortgage Lock Volume (Invisible):** `MBB`/`RKT` market proxies do not show live UMBS 30Y current-coupon OAS, dealer MSR convexity hedging flows, or weekly MBA refi-application/lock volumes on release.")
     lines.append("- **Intraday Treasury Auction Tails, Dealer Inventory & Repo Fails (Invisible):** EOD U.S. Treasury par yields and NY Fed `EFFR`/`SOFR`/`ON RRP` miss intraday 2Y/10Y/30Y auction tails, primary-dealer net Treasury inventory (FR 2004), and specials repo / settlement-fail stress.")
     lines.append("- **Rates Volatility (`MOVE`) & Swaption Skew (Unavailable):** Free public feeds exclude ICE BofA `MOVE` index history and OTC 1m10y/3m10y swaption implied vol, which drive MBS spreads and risk-parity bond de-leveraging.")
     lines.append("")
     lines.append("---")
-    lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitor_fedwatch.py`). Sources: Kalshi (`KXFEDDECISION`), U.S. Treasury Nominal & Real (TIPS) curves, NY Fed Markets API (EFFR/SOFR/ON RRP), Finviz, Google News RSS._")
+    lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitor_fedwatch.py`). Sources: Kalshi (`KXFEDDECISION`), Polymarket (`gamma-api`), U.S. Treasury Nominal & Real (TIPS) curves, NY Fed Markets API (EFFR/SOFR/ON RRP), Finviz, Google News RSS._")
 
     overlay = {
         "date": treasury["iso_date"] if treasury else now_hkt.strftime("%Y-%m-%d"),
@@ -970,11 +1619,13 @@ def main() -> int:
     args = parser.parse_args()
 
     now_utc = dt.datetime.now(dt.timezone.utc)
-    meetings = fetch_fomc_probabilities(max_meetings=8)
-    treasury = fetch_treasury_curves(now_utc)
-    plumbing = fetch_nyfed_plumbing()
-    tape = fetch_rates_transmission_tape()
-    news = fetch_fed_news(limit=6)
+    feed_states: dict[str, dict[str, Any]] = {}
+    meetings = fetch_fomc_probabilities(max_meetings=8, feed_states=feed_states)
+    polymarket = fetch_polymarket_fomc_odds(max_meetings=8, feed_states=feed_states)
+    treasury = fetch_treasury_curves(now_utc, feed_states=feed_states)
+    plumbing = fetch_nyfed_plumbing(feed_states=feed_states)
+    tape = fetch_rates_transmission_tape(feed_states=feed_states)
+    news = fetch_fed_news(limit=6, feed_states=feed_states)
 
     if args.chart and treasury and treasury.get("series_60d"):
         render_rates_svg(treasury["series_60d"], Path(args.chart))
@@ -987,6 +1638,8 @@ def main() -> int:
         plumbing=plumbing,
         tape=tape,
         chart_url=args.chart_url,
+        polymarket=polymarket,
+        feed_states=feed_states,
     )
 
     if args.history and treasury:
