@@ -276,6 +276,102 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         self.assertIn("Tauric (`Security Digest`) | `OK` | 2026-12-28", md)
         self.assertIn("Coverage Boundary — What Free Public Data Cannot Observe", md)
 
+    def test_tauric_analyst_calendar_and_research_parsers_and_rendering(self):
+        analyst_raw = {
+            "recommendation": "buy",
+            "target_mean_price": 218.2727,
+            "target_median_price": 219.0,
+            "target_low_price": 84.0,
+            "target_high_price": 380.0,
+            "number_of_analysts": 22,
+            "ratings_total": 24,
+            "strong_buy": 4,
+            "buy": 12,
+            "hold": 7,
+            "sell": 1,
+            "strong_sell": 0,
+            "trailing_eps": -0.28,
+            "forward_eps": -2.9063,
+        }
+        parsed_analyst = ms.parse_tauric_analyst(analyst_raw)
+        self.assertEqual(parsed_analyst["recommendation"], "buy")
+        self.assertAlmostEqual(parsed_analyst["target_mean"], 218.2727, places=4)
+        self.assertEqual(parsed_analyst["strong_buy"], 4)
+        self.assertEqual(parsed_analyst["buy"], 12)
+        self.assertEqual(parsed_analyst["num_analysts"], 22)
+        self.assertAlmostEqual(parsed_analyst["forward_eps"], -2.9063, places=4)
+
+        cal_raw = {
+            "earnings": {
+                "earnings_date": "2027-02-11",
+                "currency": "USD",
+                "eps_estimate": -0.86,
+                "revenue_estimate": 1204957290,
+            }
+        }
+        parsed_cal = ms.parse_tauric_calendar(cal_raw)
+        self.assertEqual(parsed_cal["earnings_date"], "2027-02-11")
+        self.assertAlmostEqual(parsed_cal["eps_estimate"], -0.86)
+        self.assertAlmostEqual(parsed_cal["revenue_estimate"], 1204957290.0)
+
+        lbl_far, flag_far = ms.format_tauric_calendar_label(parsed_cal, dt.date(2026, 12, 28))
+        self.assertFalse(flag_far)
+        self.assertIn("**2027-02-11** _(in 45d)_", lbl_far)
+        self.assertIn("Est. EPS **-$0.86**", lbl_far)
+        self.assertIn("Est. Rev **$1.20B**", lbl_far)
+
+        lbl_near, flag_near = ms.format_tauric_calendar_label(parsed_cal, dt.date(2027, 2, 1))
+        self.assertTrue(flag_near)
+        self.assertIn("upcoming binary event in 10d", lbl_near)
+
+        res_raw = {
+            "stance": "neutral",
+            "prepared_for": "2026-12-28",
+            "generated_at": "2026-12-28T10:47:37.887589Z",
+        }
+        parsed_res = ms.parse_tauric_research(res_raw)
+        self.assertEqual(parsed_res["stance"], "neutral")
+        self.assertEqual(parsed_res["prepared_for"], "2026-12-28")
+
+        with self.assertRaises(ValueError):
+            ms.parse_tauric_analyst({})
+        with self.assertRaises(ValueError):
+            ms.parse_tauric_calendar({"earnings": {}})
+        with self.assertRaises(ValueError):
+            ms.parse_tauric_research({"stance": ""})
+
+        # Unset API key records explicit non-retryable provenance without crashing
+        states: dict = {}
+        self.assertIsNone(ms.fetch_tauric_analyst("NBIS", "", feed_states=states))
+        self.assertIsNone(ms.fetch_tauric_calendar("NBIS", "", feed_states=states))
+        self.assertIsNone(ms.fetch_tauric_research("NBIS", "", feed_states=states))
+        for k in ("tauric_analyst", "tauric_calendar", "tauric_research"):
+            self.assertEqual(states[k]["status"], "unavailable")
+            self.assertFalse(states[k]["retryable"])
+            self.assertIn("not_configured", states[k]["reason"])
+
+        # Markdown rendering preserves web/server.js Mean Target regex contract
+        md = ms.build_markdown(
+            quote={"price": 100.0, "change_pct": 1.5, "change": 1.48},
+            positioning={"Price": "100.00", "Earnings": "Nov 12 BMO", "Target Price": "150.00"},
+            options_flow={},
+            sentiment={},
+            filings=[],
+            news_items=[],
+            now_utc=dt.datetime(2026, 12, 28, 10, 0, tzinfo=dt.timezone.utc),
+            tauric_analyst=parsed_analyst,
+            tauric_calendar=parsed_cal,
+            tauric_research=parsed_res,
+        )
+        self.assertIn("**Earnings Calendar** | **2027-02-11** _(in 45d)_ · Est. EPS **-$0.86** · Est. Rev **$1.20B** _(Tauric)_", md)
+        self.assertIn("**16 Buy** (4 SB / 12 B) / 7 Hold / 1 Sell (22 analysts · `BUY`)", md)
+        self.assertIn("Mean Target **$218.27** (**+118.3%**) (Med $219.00 · Range $84.00–$380.00)", md)
+        self.assertIn("Fwd EPS **-$2.91** (TTM -$0.28)", md)
+        self.assertIn("> **Tauric Research Stance:** ⚪ `NEUTRAL` _(prepared 2026-12-28)_", md)
+        self.assertIn("Tauric (`Analyst Consensus`) | `OK`", md)
+        self.assertIn("Tauric (`Earnings Calendar`) | `OK`", md)
+        self.assertIn("Tauric (`Research Stance`) | `OK` | 2026-12-28", md)
+
 
 if __name__ == "__main__":
     unittest.main()

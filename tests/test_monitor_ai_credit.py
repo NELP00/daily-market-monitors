@@ -101,7 +101,90 @@ class TestMonitorAiCredit(unittest.TestCase):
         self.assertIn("CRWV` Convertible", md)
         self.assertIn("Credit-vs-Equity Divergence", md)
         self.assertIn("DIVERGENCE", md)
+        self.assertIn("### Feed Provenance & Health", md)
         self.assertIn("Coverage Boundary — What Free Public Data Cannot Observe", md)
+
+    def test_tauric_credit_oas_ladder_and_issuer_theses(self):
+        oas_payload = {
+            "data": [
+                {"label": "AAA", "latest": {"value": 0.47, "period": {"end": "2026-12-23"}}},
+                {"label": "AA", "latest": {"value": 0.68, "period": {"end": "2026-12-23"}}},
+                {"label": "A", "latest": {"value": 0.80, "period": {"end": "2026-12-23"}}},
+                {"label": "BBB", "latest": {"value": 1.21, "period": {"end": "2026-12-23"}}},
+                {"label": "BB", "latest": {"value": 2.08, "period": {"end": "2026-12-23"}}},
+                {"label": "B", "latest": {"value": 3.96, "period": {"end": "2026-12-23"}}},
+                {"label": "CCC", "latest": {"value": 13.32, "period": {"end": "2026-12-23"}}},
+            ]
+        }
+        parsed_oas = mac.parse_tauric_credit_spreads(oas_payload)
+        self.assertEqual(parsed_oas["date"], "2026-12-23")
+        self.assertAlmostEqual(parsed_oas["tiers_bp"]["BBB"], 121.0)
+        self.assertAlmostEqual(parsed_oas["tiers_bp"]["B"], 396.0)
+        self.assertAlmostEqual(parsed_oas["tiers_bp"]["CCC"], 1332.0)
+        self.assertAlmostEqual(parsed_oas["ccc_bb_bp"], 1124.0)
+
+        thesis_payload = {
+            "generated_at": "2026-12-28T06:00:00Z",
+            "content": {
+                "narrative": "CoreWeave remains levered to GPU-backed project debt and high-coupon HoldCo notes.",
+                "risks": ["Refinancing wall on high-coupon notes if AI GPU utilization softens."],
+                "catalysts": ["Next quarterly backlog & CapEx funding update."],
+                "drivers": ["Hyperscaler compute commitments."],
+            },
+        }
+        parsed_th = mac.parse_tauric_credit_thesis(thesis_payload)
+        self.assertIn("GPU-backed project debt", parsed_th["narrative"])
+        self.assertEqual(len(parsed_th["risks"]), 1)
+        self.assertEqual(len(parsed_th["catalysts"]), 1)
+
+        with self.assertRaises(ValueError):
+            mac.parse_tauric_credit_spreads({"data": []})
+        with self.assertRaises(ValueError):
+            mac.parse_tauric_credit_thesis({"content": {}})
+
+        # Unset key degrades cleanly with non-retryable provenance
+        states = {}
+        self.assertIsNone(mac.fetch_tauric_credit_spreads("", feed_states=states))
+        self.assertIsNone(mac.fetch_tauric_credit_thesis("CRWV", "", feed_states=states))
+        self.assertIsNone(mac.fetch_tauric_credit_thesis("ORCL", "", feed_states=states))
+        for k in ("tauric_credit_oas", "tauric_thesis_crwv", "tauric_thesis_orcl"):
+            self.assertEqual(states[k]["status"], "unavailable")
+            self.assertFalse(states[k]["retryable"])
+
+        def _mk_cds(spread: float):
+            return {
+                "daily": {"2026-12-23": {"date": "2026-12-23", "spread_bp": spread, "change_bp": 0.0, "trades": 1}},
+                "sorted_dates": ["2026-12-23"],
+                "latest": {"date": "2026-12-23", "spread_bp": spread, "change_bp": 0.0, "trades": 1},
+            }
+
+        series_map = {
+            "ORCL": _mk_cds(356.5),
+            "CRWV": _mk_cds(1154.4),
+            "META": _mk_cds(106.0),
+            "GOOG": _mk_cds(84.0),
+            "AMZN": _mk_cds(83.0),
+            "MSFT": _mk_cds(43.5),
+            "F": _mk_cds(173.8),
+        }
+        md = mac.build_markdown(
+            series_map,
+            [],
+            None,
+            [],
+            "",
+            tauric_credit=parsed_oas,
+            tauric_theses={"CRWV": parsed_th},
+        )
+        self.assertIn("### Broad Corporate OAS Ladder & AI Credit Premium (Tauric)", md)
+        self.assertIn("US Corp OAS (`2026-12-23`)", md)
+        self.assertIn("+235.5 bp", md)  # ORCL 356.5 - BBB 121.0
+        self.assertIn("+758.4 bp", md)  # CRWV 1154.4 - B 396.0
+        self.assertIn("-177.6 bp", md)  # CRWV 1154.4 - CCC 1332.0
+        self.assertIn("### Tauric Credit & Financing Risk Radar (`CRWV` & `ORCL`)", md)
+        self.assertIn("Refinancing wall on high-coupon notes", md)
+        self.assertIn("Tauric (`Corporate OAS Ladder`) | `OK` | 2026-12-23", md)
+        self.assertIn("Tauric (`CRWV Thesis`) | `OK` | 2026-12-28", md)
 
 
 if __name__ == "__main__":

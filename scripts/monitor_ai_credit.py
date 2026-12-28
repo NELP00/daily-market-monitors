@@ -23,7 +23,9 @@ import http.cookiejar
 import io
 import json
 import math
+import os
 import re
+import socket
 import statistics
 import sys
 import time
@@ -33,11 +35,28 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+)
+
+TAURIC_API_KEY = os.getenv("TAURIC_API_KEY", "").strip()
+TAURIC_BASE_URL = "https://api.tauric.ai"
+TAURIC_MAX_BYTES = 1_500_000
+TAURIC_CREDIT_THESIS_TICKERS = ("CRWV", "ORCL")
+CREDIT_OAS_RATINGS = ("AAA", "AA", "A", "BBB", "BB", "B", "CCC")
+
+FEED_PROVENANCE_ORDER = (
+    "gloom_cds",
+    "finra_trace",
+    "ust_curve",
+    "finviz_proxies",
+    "tauric_credit_oas",
+    "tauric_thesis_crwv",
+    "tauric_thesis_orcl",
+    "news_rss",
 )
 
 GLOOM_URLS = {
@@ -1192,6 +1211,417 @@ def evaluate_credit_equity_divergence(
     return "Watchlist / Funding Read-Through"
 
 
+def make_feed_state(
+    source: str,
+    status: str,
+    *,
+    as_of: str = "",
+    reason: str = "",
+    retryable: bool = False,
+    detail: str = "",
+) -> Dict[str, Any]:
+    """Build a structured feed provenance record (OK / DEGRADED / UNAVAILABLE)."""
+    return {
+        "source": source,
+        "status": status,
+        "as_of": as_of,
+        "reason": reason,
+        "retryable": retryable,
+        "detail": detail,
+    }
+
+
+def _clean_text(val: Any) -> str:
+    if val is None:
+        return ""
+    return re.sub(r"\s+", " ", str(val)).strip()
+
+
+def _classify_fetch_error(exc: Exception) -> Tuple[str, bool]:
+    """Return (reason, retryable) for an HTTP/network/parse exception."""
+    if isinstance(exc, urllib.error.HTTPError):
+        code = exc.code
+        retryable = code in (408, 429) or 500 <= code < 600
+        return f"http_{code}", retryable
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return "timeout", True
+    if isinstance(exc, urllib.error.URLError):
+        if isinstance(exc.reason, (TimeoutError, socket.timeout)):
+            return "timeout", True
+        return "network_error", True
+    if isinstance(exc, (json.JSONDecodeError, ValueError, KeyError)):
+        return f"parse_error ({exc.__class__.__name__})", False
+    return f"error ({exc.__class__.__name__})", True
+
+
+def _parse_tauric_http_error(exc: urllib.error.HTTPError) -> Tuple[str, bool]:
+    """Extract Tauric error code + retryability from an HTTP error response."""
+    code = exc.code
+    retryable = code in (408, 429) or 500 <= code < 600
+    err_code = ""
+    try:
+        raw = exc.read(4096).decode("utf-8", errors="replace")
+        body = json.loads(raw)
+        err = body.get("error") if isinstance(body, dict) else None
+        if isinstance(err, dict):
+            err_code = _clean_text(err.get("code"))
+            retry_hint = _clean_text(err.get("retry")).lower()
+            if retry_hint == "never":
+                retryable = False
+            elif retry_hint in ("immediate", "backoff", "later"):
+                retryable = True
+    except Exception:
+        pass
+    reason = f"http_{code} ({err_code})" if err_code else f"http_{code}"
+    return reason, retryable
+
+
+def tauric_http_get(
+    path: str,
+    api_key: str,
+    *,
+    timeout: int = 12,
+    max_bytes: int = TAURIC_MAX_BYTES,
+) -> bytes:
+    """Perform an authenticated GET against the Tauric API with bounded payload size."""
+    url = f"{TAURIC_BASE_URL}{path}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+            "User-Agent": USER_AGENT,
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"Tauric response exceeded {max_bytes} bytes")
+    return data
+
+
+def parse_tauric_credit_spreads(payload: Any) -> Dict[str, Any]:
+    """Validate and normalize Tauric /v1/markets/credit/spreads (AAA-CCC OAS in bps)."""
+    if not isinstance(payload, dict):
+        raise ValueError("Tauric credit spreads payload not a dict")
+    rows = payload.get("data")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Tauric credit spreads payload missing data list")
+    tiers_bp: Dict[str, float] = {}
+    latest_date = ""
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        label = _clean_text(item.get("label")).upper()
+        if label not in CREDIT_OAS_RATINGS:
+            continue
+        latest = item.get("latest")
+        if not isinstance(latest, dict):
+            continue
+        val = latest.get("value")
+        if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val):
+            continue
+        # Tauric ICE BofA OAS values are reported in percentage points -> convert to bps
+        tiers_bp[label] = round(float(val) * 100.0, 1)
+        period = latest.get("period")
+        if isinstance(period, dict):
+            end_s = _clean_text(period.get("end"))
+            if end_s and end_s > latest_date:
+                latest_date = end_s
+    if not tiers_bp:
+        raise ValueError("Tauric credit spreads contained no recognized rating tiers")
+    ccc_bb_bp = (
+        round(tiers_bp["CCC"] - tiers_bp["BB"], 1)
+        if ("CCC" in tiers_bp and "BB" in tiers_bp)
+        else None
+    )
+    hy_ig_bp = (
+        round(tiers_bp["BB"] - tiers_bp["BBB"], 1)
+        if ("BB" in tiers_bp and "BBB" in tiers_bp)
+        else None
+    )
+    return {
+        "tiers_bp": tiers_bp,
+        "date": latest_date,
+        "ccc_bb_bp": ccc_bb_bp,
+        "hy_ig_bp": hy_ig_bp,
+    }
+
+
+def fetch_tauric_credit_spreads(
+    api_key: str,
+    *,
+    feed_states: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Fetch broad US corporate OAS rating ladder (AAA-CCC) from Tauric API (optional)."""
+    if not api_key:
+        if feed_states is not None:
+            feed_states["tauric_credit_oas"] = make_feed_state(
+                "Tauric (`Corporate OAS Ladder`)",
+                "unavailable",
+                reason="not_configured (TAURIC_API_KEY unset)",
+                retryable=False,
+            )
+        return None
+    try:
+        payload = json.loads(tauric_http_get("/v1/markets/credit/spreads", api_key).decode("utf-8"))
+        parsed = parse_tauric_credit_spreads(payload)
+        if feed_states is not None:
+            tiers = parsed["tiers_bp"]
+            bbb = tiers.get("BBB")
+            b_oas = tiers.get("B")
+            ccc = tiers.get("CCC")
+            bits = []
+            if bbb is not None:
+                bits.append(f"BBB {bbb:.0f}bp")
+            if b_oas is not None:
+                bits.append(f"B {b_oas:.0f}bp")
+            if ccc is not None:
+                bits.append(f"CCC {ccc:.0f}bp")
+            feed_states["tauric_credit_oas"] = make_feed_state(
+                "Tauric (`Corporate OAS Ladder`)",
+                "ok",
+                as_of=parsed.get("date") or "live",
+                detail=" / ".join(bits) if bits else f"{len(tiers)} tiers",
+            )
+        return parsed
+    except urllib.error.HTTPError as exc:
+        reason, retryable = _parse_tauric_http_error(exc)
+        print(f"[warn] Tauric credit spreads unavailable: {reason}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_credit_oas"] = make_feed_state(
+                "Tauric (`Corporate OAS Ladder`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+    except Exception as exc:
+        reason, retryable = _classify_fetch_error(exc)
+        print(f"[warn] Tauric credit spreads unavailable: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_credit_oas"] = make_feed_state(
+                "Tauric (`Corporate OAS Ladder`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+
+
+def parse_tauric_credit_thesis(payload: Any) -> Dict[str, Any]:
+    """Validate and normalize Tauric /v1/securities/{symbol}/thesis for credit-risk context."""
+    if not isinstance(payload, dict):
+        raise ValueError("Tauric thesis payload not a dict")
+    content = payload.get("content")
+    if not isinstance(content, dict):
+        raise ValueError("Tauric thesis payload missing content object")
+    narrative = _clean_text(content.get("narrative"))
+
+    def _extract_list(key: str) -> List[str]:
+        raw = content.get(key)
+        if not isinstance(raw, list):
+            return []
+        out: List[str] = []
+        for item in raw:
+            if isinstance(item, dict):
+                txt = _clean_text(item.get("text") or item.get("summary") or item.get("title"))
+            else:
+                txt = _clean_text(item)
+            if txt:
+                out.append(txt)
+        return out
+
+    risks = _extract_list("risks")
+    catalysts = _extract_list("catalysts")
+    drivers = _extract_list("drivers")
+    if not narrative and not risks and not catalysts and not drivers:
+        raise ValueError("Tauric thesis content empty")
+    return {
+        "narrative": narrative,
+        "risks": risks,
+        "catalysts": catalysts,
+        "drivers": drivers,
+        "generated_at": _clean_text(payload.get("generated_at")),
+    }
+
+
+def fetch_tauric_credit_thesis(
+    ticker: str,
+    api_key: str,
+    *,
+    feed_states: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Fetch issuer thesis & key financing risks for CRWV or ORCL from Tauric API (optional)."""
+    sym_upper = ticker.strip().upper()
+    state_key = f"tauric_thesis_{sym_upper.lower()}"
+    source_label = f"Tauric (`{sym_upper} Thesis`)"
+    if not api_key:
+        if feed_states is not None:
+            feed_states[state_key] = make_feed_state(
+                source_label,
+                "unavailable",
+                reason="not_configured (TAURIC_API_KEY unset)",
+                retryable=False,
+            )
+        return None
+    sym = urllib.parse.quote(sym_upper)
+    try:
+        payload = json.loads(tauric_http_get(f"/v1/securities/{sym}/thesis", api_key).decode("utf-8"))
+        parsed = parse_tauric_credit_thesis(payload)
+        if feed_states is not None:
+            as_of = parsed.get("generated_at", "")[:10] or "live"
+            feed_states[state_key] = make_feed_state(
+                source_label,
+                "ok",
+                as_of=as_of,
+                detail=f"{len(parsed['risks'])} risks / {len(parsed['catalysts'])} catalysts",
+            )
+        return parsed
+    except urllib.error.HTTPError as exc:
+        reason, retryable = _parse_tauric_http_error(exc)
+        print(f"[warn] Tauric thesis unavailable for {sym_upper}: {reason}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states[state_key] = make_feed_state(
+                source_label,
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+    except Exception as exc:
+        reason, retryable = _classify_fetch_error(exc)
+        print(f"[warn] Tauric thesis unavailable for {sym_upper}: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states[state_key] = make_feed_state(
+                source_label,
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+
+
+def _format_feed_status_badge(status: str) -> str:
+    if status == "ok":
+        return "`OK`"
+    if status == "degraded":
+        return "`DEGRADED`"
+    return "`UNAVAILABLE`"
+
+
+def _build_ai_credit_feed_states(
+    series_map: Dict[str, Dict],
+    bond_data: Optional[Dict],
+    market_proxies: Dict[str, Dict[str, str]],
+    news: List[Dict[str, str]],
+    tauric_credit: Optional[Dict[str, Any]],
+    tauric_theses: Dict[str, Dict[str, Any]],
+    explicit: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """Merge explicit feed provenance records with baseline derived states for AI Credit feeds."""
+    states: Dict[str, Dict[str, Any]] = {}
+    live_cds = [t for t, ds in series_map.items() if ds and ds.get("latest") and ds["latest"].get("spread_bp") is not None]
+    cds_as_of = max((series_map[t]["latest"].get("date", "") for t in live_cds), default="")
+    if len(live_cds) >= 2 and "ORCL" in live_cds and "CRWV" in live_cds:
+        states["gloom_cds"] = make_feed_state(
+            "Gloom Data (`5Y CDS`)",
+            "ok",
+            as_of=cds_as_of or "live",
+            detail=f"{len(live_cds)}/{len(CDS_ISSUERS)} issuers",
+        )
+    elif live_cds:
+        states["gloom_cds"] = make_feed_state(
+            "Gloom Data (`5Y CDS`)",
+            "degraded",
+            as_of=cds_as_of or "live",
+            reason="partial_issuer_coverage",
+            retryable=True,
+            detail=f"{len(live_cds)}/{len(CDS_ISSUERS)} issuers",
+        )
+    else:
+        states["gloom_cds"] = make_feed_state(
+            "Gloom Data (`5Y CDS`)",
+            "unavailable",
+            reason="no_cds_prints",
+            retryable=True,
+        )
+
+    b5_live = (
+        [t for t, b in bond_data.get("bonds_5y", {}).items() if b and b.get("latest")]
+        if bond_data
+        else []
+    )
+    states["finra_trace"] = make_feed_state(
+        "FINRA TRACE (`Cash Bonds`)",
+        "ok" if b5_live else "unavailable",
+        as_of=(bond_data.get("latest_date") or "live") if (bond_data and b5_live) else "",
+        reason="" if b5_live else "no_trace_bond_prints",
+        retryable=not bool(b5_live),
+        detail=f"{len(b5_live)}/6 5Y benchmarks" if b5_live else "",
+    )
+    ust_dt = (bond_data.get("ust_latest_date") or "") if bond_data else ""
+    states["ust_curve"] = make_feed_state(
+        "U.S. Treasury (`Par Curve`)",
+        "ok" if ust_dt else "unavailable",
+        as_of=ust_dt,
+        reason="" if ust_dt else "no_treasury_curve",
+        retryable=not bool(ust_dt),
+        detail="interpolated G-spreads" if ust_dt else "",
+    )
+    states["finviz_proxies"] = make_feed_state(
+        "Finviz (`Credit-Equity Tape`)",
+        "ok" if market_proxies else "unavailable",
+        as_of="live" if market_proxies else "",
+        reason="" if market_proxies else "unavailable",
+        retryable=not bool(market_proxies),
+        detail=f"{len(market_proxies)} tickers" if market_proxies else "",
+    )
+    if tauric_credit:
+        tiers = tauric_credit.get("tiers_bp") or {}
+        states["tauric_credit_oas"] = make_feed_state(
+            "Tauric (`Corporate OAS Ladder`)",
+            "ok",
+            as_of=tauric_credit.get("date") or "live",
+            detail=f"{len(tiers)} rating tiers (AAA-CCC)",
+        )
+    else:
+        states["tauric_credit_oas"] = make_feed_state(
+            "Tauric (`Corporate OAS Ladder`)",
+            "unavailable",
+            reason="not_configured (TAURIC_API_KEY unset)" if not TAURIC_API_KEY else "unavailable",
+            retryable=bool(TAURIC_API_KEY),
+        )
+    for tkr in TAURIC_CREDIT_THESIS_TICKERS:
+        key = f"tauric_thesis_{tkr.lower()}"
+        th = tauric_theses.get(tkr)
+        if th:
+            states[key] = make_feed_state(
+                f"Tauric (`{tkr} Thesis`)",
+                "ok",
+                as_of=th.get("generated_at", "")[:10] or "live",
+                detail=f"{len(th.get('risks') or [])} risks / {len(th.get('catalysts') or [])} catalysts",
+            )
+        else:
+            states[key] = make_feed_state(
+                f"Tauric (`{tkr} Thesis`)",
+                "unavailable",
+                reason="not_configured (TAURIC_API_KEY unset)" if not TAURIC_API_KEY else "unavailable",
+                retryable=bool(TAURIC_API_KEY),
+            )
+    states["news_rss"] = make_feed_state(
+        "Google News (`Credit RSS`)",
+        "ok" if news else "degraded",
+        as_of="7d window",
+        reason="" if news else "no_matching_headlines",
+        retryable=False,
+        detail=f"{len(news)} headlines" if news else "0 headlines",
+    )
+    if explicit:
+        states.update(explicit)
+    return states
+
+
 def build_markdown(
     series_map: Dict[str, Dict],
     peers: List[Dict],
@@ -1199,10 +1629,15 @@ def build_markdown(
     news: List[Dict[str, str]],
     chart_url: str,
     market_proxies: Optional[Dict[str, Dict[str, str]]] = None,
+    *,
+    tauric_credit: Optional[Dict[str, Any]] = None,
+    tauric_theses: Optional[Dict[str, Dict[str, Any]]] = None,
+    feed_states: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> str:
     now_utc = dt.datetime.now(dt.timezone.utc)
     now_hkt = now_utc + dt.timedelta(hours=8)
     market_proxies = market_proxies or {}
+    tauric_theses = tauric_theses or {}
 
     orcl_data = series_map["ORCL"]
     crwv_data = series_map["CRWV"]
@@ -1387,6 +1822,77 @@ def build_markdown(
     else:
         lines += ["_Cash corporate bond spread feed temporarily unavailable._", ""]
 
+    # Broad Corporate OAS Ladder & AI Credit Premium (optional via TAURIC_API_KEY)
+    if tauric_credit and tauric_credit.get("tiers_bp"):
+        tiers = tauric_credit["tiers_bp"]
+        oas_dt = tauric_credit.get("date") or "latest"
+        ccc_bb = tauric_credit.get("ccc_bb_bp")
+        crwv_5y_sp = (
+            bond_data["bonds_5y"]["CRWV"]["latest"]["g_spread_bp"]
+            if (bond_data and bond_data.get("bonds_5y", {}).get("CRWV", {}).get("latest"))
+            else None
+        )
+        lines += [
+            "### Broad Corporate OAS Ladder & AI Credit Premium (Tauric)",
+            "",
+            "| Index | AAA | AA | A | BBB | BB | B | CCC | CCC − BB Decomp |",
+            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            (
+                f"| **US Corp OAS (`{oas_dt}`)** | "
+                f"{fmt_bp(tiers.get('AAA'))} | {fmt_bp(tiers.get('AA'))} | {fmt_bp(tiers.get('A'))} | "
+                f"**{fmt_bp(tiers.get('BBB'))}** | {fmt_bp(tiers.get('BB'))} | "
+                f"**{fmt_bp(tiers.get('B'))}** | **{fmt_bp(tiers.get('CCC'))}** | "
+                f"**{fmt_chg(ccc_bb)}** |"
+            ),
+            "",
+        ]
+        bbb_bp = tiers.get("BBB")
+        b_bp = tiers.get("B")
+        ccc_bp = tiers.get("CCC")
+        aa_bp = tiers.get("AA")
+        if bbb_bp is not None and (o_bp is not None or orcl_5y_sp is not None):
+            orcl_bits: List[str] = []
+            if o_bp is not None:
+                orcl_cds_prem = o_bp - bbb_bp
+                tag = (
+                    "pure idiosyncratic AI CapEx / downgrade premium"
+                    if orcl_cds_prem >= 120.0
+                    else "modest AI spread premium over IG beta"
+                )
+                orcl_bits.append(
+                    f"5Y CDS **{fmt_bp(o_bp)}** vs. broad `BBB` OAS **{fmt_bp(bbb_bp)}** (**{fmt_chg(orcl_cds_prem)}** — {tag})"
+                )
+            if orcl_5y_sp is not None:
+                orcl_bond_prem = orcl_5y_sp - bbb_bp
+                orcl_bits.append(
+                    f"5Y Cash Bond **{fmt_bp(orcl_5y_sp)}** (**{fmt_chg(orcl_bond_prem)}** vs. `BBB`)"
+                )
+            lines.append(f"- **Oracle (`ORCL`) AI Credit Premium vs. Broad `BBB`:** " + " · ".join(orcl_bits))
+
+        if (b_bp is not None or ccc_bp is not None) and (c_bp is not None or crwv_5y_sp is not None):
+            crwv_bits: List[str] = []
+            if c_bp is not None:
+                cmp_parts: List[str] = []
+                if b_bp is not None:
+                    cmp_parts.append(f"**{fmt_chg(c_bp - b_bp)}** vs. `B` ({fmt_bp(b_bp)})")
+                if ccc_bp is not None:
+                    cmp_parts.append(f"**{fmt_chg(c_bp - ccc_bp)}** vs. `CCC` ({fmt_bp(ccc_bp)})")
+                tier_read = (
+                    "**distressed (> CCC index)**"
+                    if (ccc_bp is not None and c_bp >= ccc_bp)
+                    else ("**deep sub-IG (between B & CCC)**" if (b_bp is not None and c_bp > b_bp) else "tracking Single-B beta")
+                )
+                crwv_bits.append(f"5Y CDS **{fmt_bp(c_bp)}** ({' / '.join(cmp_parts)} — {tier_read})")
+            if crwv_5y_sp is not None and b_bp is not None:
+                crwv_bits.append(f"5Y HoldCo Bond **{fmt_bp(crwv_5y_sp)}** (**{fmt_chg(crwv_5y_sp - b_bp)}** vs. `B`)")
+            lines.append(f"- **CoreWeave (`CRWV`) Rating-Equivalent Check vs. Broad `B` / `CCC`:** " + " · ".join(crwv_bits))
+
+        if hyp5_bp is not None and aa_bp is not None:
+            lines.append(
+                f"- **Hyperscaler Cash Bond vs. Broad `AA`:** Hyperscaler 5Y Avg **{fmt_bp(hyp5_bp)}** vs. `AA` OAS **{fmt_bp(aa_bp)}** (**{fmt_chg(hyp5_bp - aa_bp)}**) — confirms whether Big Tech funding tracks broad AA corporate beta."
+            )
+        lines.append("")
+
     if chart_url:
         lines += [
             "### Credit Spread Trends — 5Y CDS & 5Y Cash Bond G-Spreads",
@@ -1543,6 +2049,35 @@ def build_markdown(
         "",
     ]
 
+    # Tauric Credit & Financing Risk Radar for CRWV & ORCL (optional via TAURIC_API_KEY)
+    issuer_labels = {"CRWV": "CoreWeave", "ORCL": "Oracle"}
+    active_theses = [(t, tauric_theses[t]) for t in TAURIC_CREDIT_THESIS_TICKERS if tauric_theses.get(t)]
+    if active_theses:
+        lines += [
+            "### Tauric Credit & Financing Risk Radar (`CRWV` & `ORCL`)",
+            "",
+        ]
+        for tkr, th in active_theses:
+            t_dt = th.get("generated_at", "")[:10] or "latest"
+            name = issuer_labels.get(tkr, tkr)
+            if th.get("narrative"):
+                lines.append(f"**{name} (`{tkr}`) Live Thesis ({t_dt}):** {th['narrative']}")
+            else:
+                lines.append(f"**{name} (`{tkr}`) Risk Radar ({t_dt}):**")
+            risks = th.get("risks") or []
+            if risks:
+                lines.append("")
+                lines.append(f"**{tkr} Key Credit & Execution Risks:**")
+                for r in risks[:3]:
+                    lines.append(f"- {r}")
+            catalysts = th.get("catalysts") or []
+            if catalysts:
+                lines.append("")
+                lines.append(f"**{tkr} Upcoming Catalysts:**")
+                for c in catalysts[:2]:
+                    lines.append(f"- {c}")
+            lines.append("")
+
     # Credit News & Catalysts
     lines += ["### Recent AI Credit & Debt Headlines (7d)", ""]
     if news:
@@ -1553,6 +2088,35 @@ def build_markdown(
     else:
         lines.append("- _No new AI credit headlines fetched in the last 7 days._")
 
+    resolved_states = _build_ai_credit_feed_states(
+        series_map,
+        bond_data,
+        market_proxies,
+        news,
+        tauric_credit,
+        tauric_theses,
+        explicit=feed_states,
+    )
+    lines += [
+        "",
+        "### Feed Provenance & Health",
+        "| Feed | Status | As Of | Detail / Reason | Retryable |",
+        "| :--- | :--- | :--- | :--- | :--- |",
+    ]
+    ordered_keys = [k for k in FEED_PROVENANCE_ORDER if k in resolved_states] + [
+        k for k in resolved_states if k not in FEED_PROVENANCE_ORDER
+    ]
+    for key in ordered_keys:
+        st = resolved_states[key]
+        status = st.get("status", "unavailable")
+        as_of = st.get("as_of") or "—"
+        detail_parts = [p for p in (st.get("detail"), st.get("reason")) if p]
+        detail_s = " · ".join(detail_parts) if detail_parts else "—"
+        retry_s = "—" if status == "ok" else ("yes" if st.get("retryable") else "no")
+        lines.append(
+            f"| {st.get('source', key)} | {_format_feed_status_badge(status)} | {as_of} | {detail_s} | {retry_s} |"
+        )
+
     lines += [
         "",
         "### Coverage Boundary — What Free Public Data Cannot Observe",
@@ -1562,7 +2126,7 @@ def build_markdown(
         "- **Revolver Utilization, Off-Balance-Sheet Leases & Rating Triggers (Quarterly Lag):** Liquidity runways, vendor financing, and S&P/Moody's downgrade thresholds only surface in quarterly 10-Q/10-K footnotes and private rating-agency notes.",
         "",
         "---",
-        f"_Generated at {now_utc.strftime('%Y-%m-%d %H:%M UTC')} · Sources: [Gloom Data]({GLOOM_URLS['ORCL']}) (5Y CDS: ORCL, CRWV, F, META, GOOG, AMZN, MSFT), [FINRA TRACE](https://www.finra.org/finra-data/fixed-income/corp-and-agency) (2Y/3.5Y/5Y/10Y & Conv cash bonds), [U.S. Treasury](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve) (par yield curve), Finviz (Credit-Equity & Private Credit tape), Google News RSS._",
+        f"_Generated at {now_utc.strftime('%Y-%m-%d %H:%M UTC')} · Sources: [Gloom Data]({GLOOM_URLS['ORCL']}) (5Y CDS: ORCL, CRWV, F, META, GOOG, AMZN, MSFT), [FINRA TRACE](https://www.finra.org/finra-data/fixed-income/corp-and-agency) (2Y/3.5Y/5Y/10Y & Conv cash bonds), [U.S. Treasury](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve) (par yield curve), Finviz (Credit-Equity & Private Credit tape), Tauric API (optional corporate OAS ladder & issuer theses), Google News RSS._",
     ]
     return "\n".join(lines) + "\n"
 
@@ -1576,6 +2140,7 @@ def main() -> int:
     args = ap.parse_args()
 
     now_utc = dt.datetime.now(dt.timezone.utc)
+    feed_states: Dict[str, Dict[str, Any]] = {}
     series_map = {tkr: fetch_gloom_cds(tkr) for tkr in CDS_ISSUERS}
 
     peers = series_map["CRWV"]["peers"] or series_map["ORCL"]["peers"]
@@ -1588,6 +2153,12 @@ def main() -> int:
         print(f"[warn] FINRA TRACE / Treasury bond spread fetch failed: {exc}", file=sys.stderr)
 
     market_proxies = fetch_credit_equity_proxies()
+    tauric_credit = fetch_tauric_credit_spreads(TAURIC_API_KEY, feed_states=feed_states)
+    tauric_theses: Dict[str, Dict[str, Any]] = {}
+    for tkr in TAURIC_CREDIT_THESIS_TICKERS:
+        th = fetch_tauric_credit_thesis(tkr, TAURIC_API_KEY, feed_states=feed_states)
+        if th:
+            tauric_theses[tkr] = th
 
     # Merge daily CDS histories + cash bond G-spreads into CSV
     history_path = Path(args.history)
@@ -1662,7 +2233,17 @@ def main() -> int:
     generate_svg_chart(ordered_history, Path(args.chart))
 
     news = fetch_credit_news(limit=6)
-    md = build_markdown(series_map, peers, bond_data, news, args.chart_url, market_proxies=market_proxies)
+    md = build_markdown(
+        series_map,
+        peers,
+        bond_data,
+        news,
+        args.chart_url,
+        market_proxies=market_proxies,
+        tauric_credit=tauric_credit,
+        tauric_theses=tauric_theses,
+        feed_states=feed_states,
+    )
     Path(args.output).write_text(md, encoding="utf-8")
 
     cds_summary = " | ".join(
