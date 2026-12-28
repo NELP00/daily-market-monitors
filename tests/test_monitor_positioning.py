@@ -197,6 +197,22 @@ class TestMonitorPositioning(unittest.TestCase):
             "spx_oi_m": 22.3, "vix_oi_m": 9.4,
             "read": "**Retail single-stock call froth vs. institutional SPX/VIX hedging**",
         }
+        tauric_move = {
+            "date": "2026-12-24", "spot": 82.73, "chg_1w": -4.86, "chg_1m": -15.40,
+            "pct_60d": 15.0, "bars": 60, "read": "Contained rates volatility (`MOVE < 85`) — supportive for risk-parity carry",
+        }
+        tauric_credit = {
+            "date": "2026-12-23",
+            "ladder_bp": {"AAA": 47.0, "AA": 68.0, "A": 80.0, "BBB": 121.0, "BB": 208.0, "B": 396.0, "CCC": 1332.0},
+            "bbb_bp": 121.0, "bb_bp": 208.0, "b_bp": 396.0, "ccc_bp": 1332.0,
+            "ccc_bb_bp": 1124.0, "hy_ig_bp": 87.0, "distress": True,
+            "read": "**HY TAIL DECOMPRESSION (`CCC ≥ 1,000 bp`)** — distressed lower-tier credit diverging beneath calm equity vol",
+        }
+        tauric_vts = {
+            "vix_live": 17.14, "vix_live_chg": 2.32, "vix_live_date": "2026-12-28",
+            "vix_live_time": "2026-12-28T11:28:01Z", "vix_1y": 22.61, "vix_1y_date": "2026-12-24",
+            "structure": "contango", "slope": 3.89,
+        }
         md, hist = mp.build_markdown(
             vix, vix3m, cta_rows, cot_rows,
             dt.datetime(2026, 12, 26, 11, 0, tzinfo=dt.timezone.utc),
@@ -205,6 +221,7 @@ class TestMonitorPositioning(unittest.TestCase):
             cor1m_series=cor1m, cor3m_series=cor3m, dspx_series=dspx,
             options_stats=options_stats, factor_rows=factor_rows,
             cross_context={"us10y": 5.04, "real_10y": 2.87, "orcl_cds": 356.5, "crwv_cds": 1154.4, "ford_cds": 173.8},
+            tauric_move=tauric_move, tauric_credit=tauric_credit, tauric_vts=tauric_vts,
         )
         # web/server.js extractSummaryMetrics regex contract
         self.assertRegex(md, r"\*\*Positioning Regime:\s*`([^`]+)`\*\*")
@@ -214,7 +231,13 @@ class TestMonitorPositioning(unittest.TestCase):
         self.assertRegex(md, r"Composite Score\s+\*\*([+-]?\d+)\s*/\s*100\*\*")
         self.assertIn("PM Gross / Net Exposure Scorecard", md)
         self.assertIn("EXTREME CORRELATION PINCH", md)
-        self.assertIn("Coverage Boundary — What Free Public Data Cannot Observe", md)
+        self.assertIn("VIX1Y **22.61**", md)
+        self.assertIn("Rates Vol (`MOVE`) & Credit OAS", md)
+        self.assertIn("MOVE **82.73**", md)
+        self.assertIn("`CCC` **1,332 bp**", md)
+        self.assertIn("Corporate Credit OAS Ladder", md)
+        self.assertIn("### 6. Feed Provenance & Health", md)
+        self.assertIn("### 7. Coverage Boundary — What Free Public Data Cannot Observe", md)
         self.assertEqual(hist["regime"], "FRAGILE / TRIGGER CLIFF")
         self.assertEqual(hist["vol_ctrl_flow"], "MECHANICAL BUYING")
         self.assertEqual(hist["cor1m"], "9.70")
@@ -227,6 +250,54 @@ class TestMonitorPositioning(unittest.TestCase):
             self.assertIn("<svg", svg_txt)
             self.assertIn("VIX9D (11.71)", svg_txt)
             self.assertIn("COR1M (9.7%)", svg_txt)
+
+    def test_tauric_move_credit_vts_parsers_and_provenance(self):
+        move = mp.parse_tauric_move_history(
+            {
+                "data": [
+                    {"date": f"2026-11-{d:02d}", "close": 100.0 + d * 0.5}
+                    for d in range(1, 25)
+                ]
+                + [{"date": "2026-12-24", "close": 122.5}]
+            }
+        )
+        self.assertEqual(move["date"], "2026-12-24")
+        self.assertAlmostEqual(move["spot"], 122.5)
+        self.assertIn("ACUTE BOND-VOL STRESS", move["read"])
+
+        cs = mp.parse_tauric_credit_spreads(
+            {
+                "data": [
+                    {"label": "BBB", "latest": {"value": 1.21, "period": {"end": "2026-12-23"}}},
+                    {"label": "BB", "latest": {"value": 2.08, "period": {"end": "2026-12-23"}}},
+                    {"label": "CCC", "latest": {"value": 13.32, "period": {"end": "2026-12-23"}}},
+                ]
+            }
+        )
+        self.assertEqual(cs["bbb_bp"], 121.0)
+        self.assertEqual(cs["ccc_bp"], 1332.0)
+        self.assertEqual(cs["ccc_bb_bp"], 1124.0)
+        self.assertTrue(cs["distress"])
+
+        vts = mp.parse_tauric_vts(
+            {
+                "spot": {"price": 17.14, "session_date": "2026-12-28", "change": {"absolute": 2.32}},
+                "vix_1y": {"price": 22.61, "session_date": "2026-12-24"},
+                "structure": "contango",
+                "slope": 3.89,
+            }
+        )
+        self.assertEqual(vts["vix_live"], 17.14)
+        self.assertEqual(vts["vix_1y"], 22.61)
+
+        # Unset key degrades cleanly with retryable=False
+        st: dict = {}
+        self.assertIsNone(mp.fetch_tauric_move("", feed_states=st))
+        self.assertIsNone(mp.fetch_tauric_credit_spreads("", feed_states=st))
+        self.assertIsNone(mp.fetch_tauric_vts("", feed_states=st))
+        self.assertFalse(st["tauric_move"]["retryable"])
+        self.assertFalse(st["tauric_credit_oas"]["retryable"])
+        self.assertFalse(st["tauric_vts"]["retryable"])
 
 
 if __name__ == "__main__":

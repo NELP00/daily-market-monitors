@@ -2,7 +2,7 @@
 """Daily Systematic Flows & Institutional Positioning Monitor (v3).
 
 Uses Python 3.12 standard library only (zero external pip dependencies).
-Free official / public data sources:
+Free official / public data sources (plus optional TAURIC_API_KEY enrichment):
   1. CBOE Official Daily Index CSVs (cdn.cboe.com) ->
        - 5-point Vol Term Structure: VIX1D (0DTE/1DTE proxy), VIX9D, VIX, VIX3M, VIX6M
        - Dealer / Tail Stress: VVIX, SKEW
@@ -18,9 +18,12 @@ Free official / public data sources:
   4. CFTC Public Reporting API (TFF Financial Futures, gpe5-46if) ->
        - 6 contracts (ES, NQ, RTY, ZN, VIX Futures 1170E1, JPY Carry 097741): Leveraged Funds, Asset Managers
          & Dealer net positioning, 1W/4W deltas, 52W percentiles, basis-trade & roll-week flags
-  5. Local Cross-Monitor Macro & Credit Veto (data/fedwatch-history.csv & data/ai-credit-history.csv) ->
+  5. Optional Tauric API (api.tauric.ai via TAURIC_API_KEY) ->
+       - ICE BofA MOVE Treasury Volatility Index (spot + 60D history), full AAA-CCC Corporate Credit OAS
+         rating ladder (CCC-BB distress decompression), and VIX1Y / live VIX gap check
+  6. Local Cross-Monitor Macro & Credit Veto (data/fedwatch-history.csv & data/ai-credit-history.csv) ->
        - 10Y Real Yield / FedWatch regime + ORCL / CRWV / Ford 5Y CDS contagion read-across to NBIS, BE, EROC, RKT
-  6. Deterministic Mechanical Flow Calendar, 9-Signal PM Gross/Net Sizing Scorecard & 7-Point Free-Data Boundary
+  7. Deterministic Mechanical Flow Calendar, 9-Signal PM Gross/Net Sizing Scorecard, Feed Provenance & Boundary
 """
 
 from __future__ import annotations
@@ -30,10 +33,13 @@ import csv
 import datetime as dt
 import json
 import math
+import os
 import re
+import socket
 import statistics
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -42,6 +48,19 @@ from typing import Any
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+TAURIC_API_KEY = os.getenv("TAURIC_API_KEY", "").strip()
+TAURIC_BASE_URL = "https://api.tauric.ai"
+TAURIC_MAX_BYTES = 1_500_000
+
+FEED_PROVENANCE_ORDER = (
+    "cboe_indices",
+    "cboe_options",
+    "finviz_etfs",
+    "cftc_cot",
+    "tauric_move",
+    "tauric_credit_oas",
+    "tauric_vts",
 )
 
 CBOE_URLS = {
@@ -899,6 +918,305 @@ def read_cross_monitor_context(fedwatch_csv: Path | None, ai_credit_csv: Path | 
     return out
 
 
+def make_feed_state(
+    source: str,
+    status: str,
+    *,
+    as_of: str = "",
+    reason: str = "",
+    retryable: bool = False,
+    detail: str = "",
+) -> dict[str, Any]:
+    """Structured provenance record inspired by FieldStates ({status, reason, retryable})."""
+    return {
+        "source": source,
+        "status": status,
+        "as_of": as_of,
+        "reason": reason,
+        "retryable": bool(retryable),
+        "detail": detail,
+    }
+
+
+def _classify_fetch_error(exc: Exception) -> tuple[str, bool]:
+    """Classify an upstream fetch/parse exception into (reason, retryable)."""
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code == 429:
+            return ("rate_limited (HTTP 429)", True)
+        if exc.code >= 500:
+            return (f"upstream_5xx (HTTP {exc.code})", True)
+        if exc.code in (401, 403):
+            return (f"auth_error (HTTP {exc.code})", False)
+        return (f"http_error (HTTP {exc.code})", False)
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return ("timeout", True)
+    if isinstance(exc, urllib.error.URLError):
+        return (f"network_error ({exc.reason})", True)
+    if isinstance(exc, (json.JSONDecodeError, ValueError)):
+        return (f"malformed_payload ({type(exc).__name__})", True)
+    return (f"fetch_error ({type(exc).__name__})", True)
+
+
+def tauric_http_get(path: str, api_key: str, timeout: int = 18) -> bytes:
+    """Fetch JSON bytes from api.tauric.ai using Bearer auth with a strict byte bound."""
+    url = f"{TAURIC_BASE_URL}{path}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "DailyMarketMonitors/1.0",
+            "Accept": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read(TAURIC_MAX_BYTES + 1)
+        if len(raw) > TAURIC_MAX_BYTES:
+            raise ValueError(f"Tauric response exceeded {TAURIC_MAX_BYTES} bytes")
+        return raw
+
+
+def parse_tauric_move_history(payload: Any) -> dict[str, Any]:
+    """Parse Tauric /v1/series/us.volatility_index.move/history daily bars into MOVE risk metrics."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        raise ValueError("Tauric MOVE payload missing data list")
+    pts: list[tuple[str, float]] = []
+    for bar in payload["data"]:
+        if not isinstance(bar, dict):
+            continue
+        d = str(bar.get("date") or "").strip()
+        c = _parse_float(bar.get("close"))
+        if d and c is not None and c > 0:
+            pts.append((d, c))
+    if not pts:
+        raise ValueError("Tauric MOVE payload contained 0 valid bars")
+    pts.sort(key=lambda x: x[0])
+    vals = [v for _, v in pts]
+    last_date, spot = pts[-1]
+    prev_1w = vals[-6] if len(vals) >= 6 else (vals[0] if len(vals) > 1 else None)
+    prev_1m = vals[-22] if len(vals) >= 22 else (vals[0] if len(vals) > 1 else None)
+    chg_1w = round(spot - prev_1w, 2) if prev_1w is not None else None
+    chg_1m = round(spot - prev_1m, 2) if prev_1m is not None else None
+    pct_60d = compute_percentile(spot, vals) if len(vals) >= 5 else None
+    if spot >= 120.0:
+        regime_read = "**ACUTE BOND-VOL STRESS (`MOVE ≥ 120`)** — risk-parity de-leveraging & MBS widening active"
+    elif spot >= 100.0:
+        regime_read = "**ELEVATED BOND VOL (`MOVE 100–120`)** — risk-parity / duration headwind"
+    elif spot >= 85.0:
+        regime_read = "Moderate rates volatility (`MOVE 85–100`)"
+    else:
+        regime_read = "Contained rates volatility (`MOVE < 85`) — supportive for risk-parity carry"
+    return {
+        "date": last_date,
+        "spot": round(spot, 2),
+        "chg_1w": chg_1w,
+        "chg_1m": chg_1m,
+        "pct_60d": round(pct_60d, 1) if pct_60d is not None else None,
+        "bars": len(pts),
+        "read": regime_read,
+    }
+
+
+def fetch_tauric_move(
+    api_key: str,
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Fetch ICE BofA MOVE Treasury Volatility Index + 60D history from Tauric API (optional)."""
+    if not api_key:
+        if feed_states is not None:
+            feed_states["tauric_move"] = make_feed_state(
+                "Tauric (`ICE BofA MOVE`)",
+                "unavailable",
+                reason="not_configured (TAURIC_API_KEY unset)",
+                retryable=False,
+            )
+        return None
+    try:
+        payload = json.loads(
+            tauric_http_get("/v1/series/us.volatility_index.move/history?interval=1d&limit=60", api_key).decode("utf-8")
+        )
+        move = parse_tauric_move_history(payload)
+        if feed_states is not None:
+            feed_states["tauric_move"] = make_feed_state(
+                "Tauric (`ICE BofA MOVE`)",
+                "ok",
+                as_of=move["date"],
+                detail=f"MOVE {move['spot']:.2f} ({move['bars']}d bars)",
+            )
+        return move
+    except Exception as exc:
+        reason, retryable = _classify_fetch_error(exc)
+        print(f"[warn] Tauric MOVE index unavailable: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_move"] = make_feed_state(
+                "Tauric (`ICE BofA MOVE`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+
+
+def parse_tauric_credit_spreads(payload: Any) -> dict[str, Any]:
+    """Parse Tauric /v1/markets/credit/spreads OAS rating ladder (percentage points -> bps)."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        raise ValueError("Tauric credit spreads payload missing data list")
+    ladder_bp: dict[str, float] = {}
+    latest_date = ""
+    for item in payload["data"]:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or "").strip().upper()
+        latest = item.get("latest") if isinstance(item.get("latest"), dict) else {}
+        val = _parse_float(latest.get("value"))
+        if not label or val is None:
+            continue
+        ladder_bp[label] = round(val * 100.0, 0)
+        period = latest.get("period") if isinstance(latest.get("period"), dict) else {}
+        p_end = str(period.get("end") or period.get("label") or "").strip()
+        if p_end and p_end > latest_date:
+            latest_date = p_end
+    if not ladder_bp:
+        raise ValueError("Tauric credit spreads payload contained 0 valid spreads")
+    bbb = ladder_bp.get("BBB")
+    bb = ladder_bp.get("BB")
+    b_oas = ladder_bp.get("B")
+    ccc = ladder_bp.get("CCC")
+    ccc_bb = round(ccc - bb, 0) if (ccc is not None and bb is not None) else None
+    hy_ig = round(bb - bbb, 0) if (bb is not None and bbb is not None) else None
+    distress = bool((ccc is not None and ccc >= 1000.0) or (ccc_bb is not None and ccc_bb >= 700.0))
+    if distress:
+        read = "**HY TAIL DECOMPRESSION (`CCC ≥ 1,000 bp`)** — distressed lower-tier credit diverging beneath calm equity vol"
+    elif bb is not None and bb >= 350.0:
+        read = "**BROAD HY WIDENING (`BB ≥ 350 bp`)** — systemic credit tightening"
+    else:
+        read = "Broad IG/BB credit spreads orderly"
+    return {
+        "date": latest_date,
+        "ladder_bp": ladder_bp,
+        "bbb_bp": bbb,
+        "bb_bp": bb,
+        "b_bp": b_oas,
+        "ccc_bp": ccc,
+        "ccc_bb_bp": ccc_bb,
+        "hy_ig_bp": hy_ig,
+        "distress": distress,
+        "read": read,
+    }
+
+
+def fetch_tauric_credit_spreads(
+    api_key: str,
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Fetch corporate bond OAS rating ladder (AAA-CCC) from Tauric API (optional)."""
+    if not api_key:
+        if feed_states is not None:
+            feed_states["tauric_credit_oas"] = make_feed_state(
+                "Tauric (`Corporate OAS Ladder`)",
+                "unavailable",
+                reason="not_configured (TAURIC_API_KEY unset)",
+                retryable=False,
+            )
+        return None
+    try:
+        payload = json.loads(tauric_http_get("/v1/markets/credit/spreads", api_key).decode("utf-8"))
+        cs = parse_tauric_credit_spreads(payload)
+        if feed_states is not None:
+            feed_states["tauric_credit_oas"] = make_feed_state(
+                "Tauric (`Corporate OAS Ladder`)",
+                "ok",
+                as_of=cs["date"] or "live",
+                detail=f"{len(cs['ladder_bp'])} tiers (BBB {_f(cs['bbb_bp'], '.0f')} / CCC {_f(cs['ccc_bp'], '.0f')} bp)",
+            )
+        return cs
+    except Exception as exc:
+        reason, retryable = _classify_fetch_error(exc)
+        print(f"[warn] Tauric credit spreads unavailable: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_credit_oas"] = make_feed_state(
+                "Tauric (`Corporate OAS Ladder`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+
+
+def parse_tauric_vts(payload: Any) -> dict[str, Any]:
+    """Parse Tauric /v1/markets/equity/volatility-term-structure for VIX1Y and live spot VIX check."""
+    if not isinstance(payload, dict):
+        raise ValueError("Tauric VTS payload not a dict")
+    spot_obj = payload.get("spot") if isinstance(payload.get("spot"), dict) else {}
+    v1y_obj = payload.get("vix_1y") if isinstance(payload.get("vix_1y"), dict) else {}
+    vix_live = _parse_float(spot_obj.get("price"))
+    vix_1y = _parse_float(v1y_obj.get("price"))
+    if vix_live is None and vix_1y is None:
+        raise ValueError("Tauric VTS payload missing spot and vix_1y")
+    chg_obj = spot_obj.get("change") if isinstance(spot_obj.get("change"), dict) else {}
+    return {
+        "vix_live": round(vix_live, 2) if vix_live is not None else None,
+        "vix_live_chg": _parse_float(chg_obj.get("absolute")),
+        "vix_live_date": str(spot_obj.get("session_date") or "").strip(),
+        "vix_live_time": str(spot_obj.get("price_time") or "").strip(),
+        "vix_1y": round(vix_1y, 2) if vix_1y is not None else None,
+        "vix_1y_date": str(v1y_obj.get("session_date") or "").strip(),
+        "structure": str(payload.get("structure") or "").strip(),
+        "slope": _parse_float(payload.get("slope")),
+    }
+
+
+def fetch_tauric_vts(
+    api_key: str,
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Fetch Tauric VIX1Y and live spot VIX snapshot (optional via TAURIC_API_KEY)."""
+    if not api_key:
+        if feed_states is not None:
+            feed_states["tauric_vts"] = make_feed_state(
+                "Tauric (`VIX1Y & Live VIX`)",
+                "unavailable",
+                reason="not_configured (TAURIC_API_KEY unset)",
+                retryable=False,
+            )
+        return None
+    try:
+        payload = json.loads(
+            tauric_http_get("/v1/markets/equity/volatility-term-structure", api_key).decode("utf-8")
+        )
+        vts = parse_tauric_vts(payload)
+        if feed_states is not None:
+            as_of = vts.get("vix_live_date") or vts.get("vix_1y_date") or "live"
+            feed_states["tauric_vts"] = make_feed_state(
+                "Tauric (`VIX1Y & Live VIX`)",
+                "ok",
+                as_of=as_of,
+                detail=f"Live VIX {_f(vts['vix_live'], '.2f')} · VIX1Y {_f(vts['vix_1y'], '.2f')}",
+            )
+        return vts
+    except Exception as exc:
+        reason, retryable = _classify_fetch_error(exc)
+        print(f"[warn] Tauric VTS unavailable: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_vts"] = make_feed_state(
+                "Tauric (`VIX1Y & Live VIX`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+
+
+def _format_feed_status_badge(status: str) -> str:
+    if status == "ok":
+        return "`OK`"
+    if status == "degraded":
+        return "`DEGRADED`"
+    return "`UNAVAILABLE`"
+
+
 def classify_positioning_regime(
     vix: float | None,
     vix_ratio: float | None,
@@ -1065,16 +1383,26 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         sc += 1
     add("CFTC Fast-Money & Carry COT", f"ES {_f(ctx.get('es_cot_pct'), '.0f')}th · RTY {_f(rty_pct, '.0f')}th · VIX {_f(vix_pct, '.0f')}th · JPY Net {ctx.get('jpy_lev_net', 0):+,}", sc, "Crowded short VIX (<20th) or unhedged RTY (>85th) / JPY carry risk")
 
-    # 9. Liquidity, Real-Rate & AI-Credit Veto
+    # 9. Liquidity, Real-Rate, Bond-Vol & Credit Veto
     relv, r10, orcl, crwv = ctx.get("spy_rel_vol"), ctx.get("real_10y"), ctx.get("orcl_cds"), ctx.get("crwv_cds")
+    move_spot, ccc_oas = ctx.get("move_spot"), ctx.get("ccc_oas_bp")
     sc = 0
-    if r10 is not None and r10 >= 2.50:
+    if (r10 is not None and r10 >= 2.50) or (move_spot is not None and move_spot >= 105.0):
         sc -= 1
-    if (orcl is not None and orcl >= 250) or (crwv is not None and crwv >= 800):
+    if (orcl is not None and orcl >= 250) or (crwv is not None and crwv >= 800) or (ccc_oas is not None and ccc_oas >= 1000.0):
         sc -= 1
     if relv is not None and relv < 0.50 and sc == 0:
         sc = -1
-    add("Liquidity, Real-Rate & Credit Veto", f"SPY RelVol {_f(relv, '.2f', 'x')} · 10Y Real {_f(r10, '.2f', '%')} · ORCL/CRWV CDS {_f(orcl, '.0f')}/{_f(crwv, '.0f')} bp", sc, "Thin tape + 2.8%+ real rates + wide AI CDS cap high-beta gross")
+    veto_parts = [
+        f"SPY RelVol {_f(relv, '.2f', 'x')}",
+        f"10Y Real {_f(r10, '.2f', '%')}",
+        f"ORCL/CRWV CDS {_f(orcl, '.0f')}/{_f(crwv, '.0f')} bp",
+    ]
+    if move_spot is not None:
+        veto_parts.append(f"MOVE {move_spot:.1f}")
+    if ccc_oas is not None:
+        veto_parts.append(f"CCC OAS {ccc_oas:,.0f} bp")
+    add("Liquidity, Real-Rate & Credit Veto", " · ".join(veto_parts), sc, "Thin tape + 2.5%+ real rates / MOVE >=105 + wide AI CDS / CCC OAS cap high-beta gross")
 
     total = sum(r[2] for r in rows)
     forced_unwind = bool((vr is not None and vr >= 1.0) or vcf == "FORCED SELLING")
@@ -1221,6 +1549,82 @@ def render_vix_term_svg(
     out_path.write_text(svg, encoding="utf-8")
 
 
+def _build_positioning_feed_states(
+    vix_series: list[tuple[str, float]],
+    options_stats: dict[str, Any],
+    cta_rows: list[dict[str, Any]],
+    factor_rows: list[dict[str, Any]],
+    cot_rows: list[dict[str, Any]],
+    tauric_move: dict[str, Any] | None,
+    tauric_credit: dict[str, Any] | None,
+    tauric_vts: dict[str, Any] | None,
+    explicit: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Build structured FieldStates provenance records for all positioning feeds."""
+    states: dict[str, dict[str, Any]] = {}
+    states["cboe_indices"] = make_feed_state(
+        "CBOE (`VIX1D–6M / VVIX / SKEW / COR / DSPX`)",
+        "ok" if vix_series else "unavailable",
+        as_of=vix_series[-1][0] if vix_series else "",
+        reason="" if vix_series else "empty_cboe_csv",
+        retryable=not bool(vix_series),
+        detail=f"{len(vix_series)}d VIX history" if vix_series else "",
+    )
+    states["cboe_options"] = make_feed_state(
+        "CBOE (`Daily Options Put/Call & OI`)",
+        "ok" if options_stats.get("equity_pc") is not None else "unavailable",
+        as_of=str(options_stats.get("date") or ""),
+        reason="" if options_stats.get("equity_pc") is not None else "no_options_stats",
+        retryable=options_stats.get("equity_pc") is None,
+        detail="Equity/SPX/VIX P/C & OI" if options_stats.get("equity_pc") is not None else "",
+    )
+    etf_count = len(cta_rows) + len(factor_rows)
+    expected_etfs = len(CTA_BENCHMARKS) + len(FACTOR_BENCHMARKS)
+    states["finviz_etfs"] = make_feed_state(
+        "Finviz (`CTA & Factor ETF Batch`)",
+        "ok" if etf_count == expected_etfs else ("degraded" if etf_count > 0 else "unavailable"),
+        as_of="live" if etf_count > 0 else "",
+        reason="" if etf_count == expected_etfs else f"{expected_etfs - etf_count} ETFs missing",
+        retryable=etf_count < expected_etfs,
+        detail=f"{etf_count}/{expected_etfs} ETFs",
+    )
+    states["cftc_cot"] = make_feed_state(
+        "CFTC (`TFF Financial Futures COT`)",
+        "ok" if cot_rows else "unavailable",
+        as_of=cot_rows[0]["date"] if cot_rows else "",
+        reason="" if cot_rows else "empty_cot_response",
+        retryable=not bool(cot_rows),
+        detail=f"{len(cot_rows)}/{len(COT_CONTRACTS)} contracts" if cot_rows else "",
+    )
+    states["tauric_move"] = make_feed_state(
+        "Tauric (`ICE BofA MOVE`)",
+        "ok" if tauric_move else "unavailable",
+        as_of=tauric_move["date"] if tauric_move else "",
+        reason="" if tauric_move else ("not_configured (TAURIC_API_KEY unset)" if not TAURIC_API_KEY else "unavailable"),
+        retryable=bool(TAURIC_API_KEY) and not bool(tauric_move),
+        detail=f"MOVE {tauric_move['spot']:.2f}" if tauric_move else "",
+    )
+    states["tauric_credit_oas"] = make_feed_state(
+        "Tauric (`Corporate OAS Ladder`)",
+        "ok" if tauric_credit else "unavailable",
+        as_of=tauric_credit["date"] if tauric_credit else "",
+        reason="" if tauric_credit else ("not_configured (TAURIC_API_KEY unset)" if not TAURIC_API_KEY else "unavailable"),
+        retryable=bool(TAURIC_API_KEY) and not bool(tauric_credit),
+        detail=f"{len(tauric_credit['ladder_bp'])} tiers" if tauric_credit else "",
+    )
+    states["tauric_vts"] = make_feed_state(
+        "Tauric (`VIX1Y & Live VIX`)",
+        "ok" if tauric_vts else "unavailable",
+        as_of=(tauric_vts.get("vix_live_date") or tauric_vts.get("vix_1y_date") or "") if tauric_vts else "",
+        reason="" if tauric_vts else ("not_configured (TAURIC_API_KEY unset)" if not TAURIC_API_KEY else "unavailable"),
+        retryable=bool(TAURIC_API_KEY) and not bool(tauric_vts),
+        detail=f"VIX1Y {_f(tauric_vts['vix_1y'], '.2f')}" if tauric_vts else "",
+    )
+    if explicit:
+        states.update(explicit)
+    return states
+
+
 def build_markdown(
     vix_series: list[tuple[str, float]],
     vix3m_series: list[tuple[str, float]],
@@ -1242,6 +1646,10 @@ def build_markdown(
     options_stats: dict[str, Any] | None = None,
     factor_rows: list[dict[str, Any]] | None = None,
     cross_context: dict[str, Any] | None = None,
+    tauric_move: dict[str, Any] | None = None,
+    tauric_credit: dict[str, Any] | None = None,
+    tauric_vts: dict[str, Any] | None = None,
+    feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     hkt = dt.timezone(dt.timedelta(hours=8))
     now_hkt = now_utc.astimezone(hkt)
@@ -1385,6 +1793,8 @@ def build_markdown(
             "real_10y": cross_context.get("real_10y"),
             "orcl_cds": cross_context.get("orcl_cds"),
             "crwv_cds": cross_context.get("crwv_cds"),
+            "move_spot": tauric_move["spot"] if tauric_move else None,
+            "ccc_oas_bp": tauric_credit["ccc_bp"] if tauric_credit else None,
         }
     )
 
@@ -1406,8 +1816,13 @@ def build_markdown(
         v1_part = f" · VIX1D **{vix1d:.2f}**" if vix1d is not None else ""
         v9_part = f" · VIX9D **{vix9d:.2f}** ({vix9d_ratio:.2f}x)" if (vix9d is not None and vix9d_ratio is not None) else ""
         v6_part = f" · VIX6M **{vix6m:.2f}** (3M/6M {v3_v6_ratio:.3f})" if (vix6m is not None and v3_v6_ratio is not None) else ""
+        v1y_part = f" · VIX1Y **{tauric_vts['vix_1y']:.2f}**" if (tauric_vts and tauric_vts.get("vix_1y") is not None) else ""
+        live_gap_note = ""
+        if tauric_vts and tauric_vts.get("vix_live") is not None and tauric_vts.get("vix_live_date") and tauric_vts["vix_live_date"] > vix_date:
+            gap = tauric_vts["vix_live"] - vix
+            live_gap_note = f" · Live VIX **{tauric_vts['vix_live']:.2f}** ({gap:+.2f} vs EOD)"
         lines.append(
-            f"| **Vol Term Structure** | VIX **{vix:.2f}**{vix_delta_str} · VIX3M **{vix3m:.2f}** · Ratio **{vix_ratio:.3f}**{v9_part}{v1_part}{v6_part} | **{term_label}** (1Y VIX: {vix_pct_1y:.0f}th pct) |"
+            f"| **Vol Term Structure** | VIX **{vix:.2f}**{vix_delta_str} · VIX3M **{vix3m:.2f}** · Ratio **{vix_ratio:.3f}**{v9_part}{v1_part}{v6_part}{v1y_part} | **{term_label}** (1Y VIX: {vix_pct_1y:.0f}th pct){live_gap_note} |"
         )
     if disp["cor1m"] is not None or disp["dspx"] is not None:
         c_parts: list[str] = []
@@ -1485,6 +1900,26 @@ def build_markdown(
         veto = (cross_context.get("real_10y") or 0) >= 2.50 or (cross_context.get("crwv_cds") or 0) >= 800
         cx_read = "**Macro real-rate & AI-credit veto active — cap high-beta gross (`NBIS`/`BE`/`EROC`)**" if veto else "Macro rates & AI credit supportive"
         lines.append(f"| **Cross-Asset Macro & Credit** | {' · '.join(cx_parts)} | {cx_read} |")
+    if tauric_move or tauric_credit:
+        tm_parts: list[str] = []
+        tm_reads: list[str] = []
+        if tauric_move:
+            m_chg = f" ({tauric_move['chg_1w']:+.1f} 1W, {tauric_move['chg_1m']:+.1f} 1M)" if (tauric_move.get("chg_1w") is not None and tauric_move.get("chg_1m") is not None) else ""
+            tm_parts.append(f"MOVE **{tauric_move['spot']:.2f}**{m_chg}")
+            tm_reads.append(tauric_move["read"])
+        if tauric_credit:
+            oas_bits = []
+            for tier in ("BBB", "BB", "B", "CCC"):
+                v = tauric_credit["ladder_bp"].get(tier)
+                if v is not None:
+                    oas_bits.append(f"`{tier}` **{v:,.0f} bp**")
+            if tauric_credit.get("ccc_bb_bp") is not None:
+                oas_bits.append(f"(`CCC−BB` **{tauric_credit['ccc_bb_bp']:+,.0f} bp**)")
+            tm_parts.append("OAS: " + " · ".join(oas_bits))
+            tm_reads.append(tauric_credit["read"])
+        lines.append(
+            f"| **Rates Vol (`MOVE`) & Credit OAS** | {' · '.join(tm_parts)} | {' · '.join(tm_reads)} |"
+        )
     lines.append("")
 
     if chart_url:
@@ -1564,6 +1999,21 @@ def build_markdown(
         lines.append(
             f"| **VIX Options Put/Call & Upside Tail OI** | **{_f(options_stats.get('vix_pc'), '.2f')}** | 5D Avg **{_f(options_stats.get('vix_pc_5d'), '.2f')}** | Call/Put OI **{_f(options_stats.get('vix_oi_cp'), '.2f', 'x')}** ({options_stats.get('vix_oi_m', 0):.1f}M OI) | {'Heavy institutional VIX call inventory (>2.0x Call/Put OI)' if (options_stats.get('vix_oi_cp') or 0) >= 2.0 else 'Normal VIX options positioning'} |"
         )
+    if tauric_move:
+        m_pct_s = f"P{tauric_move['pct_60d']:.0f} (60D)" if tauric_move.get("pct_60d") is not None else "—"
+        lines.append(
+            f"| **Rates Volatility (`ICE BofA MOVE`)** | **{tauric_move['spot']:.2f}** | 1W {_f(tauric_move.get('chg_1w'), '+.2f')} · 1M {_f(tauric_move.get('chg_1m'), '+.2f')} | {m_pct_s} | {tauric_move['read']} |"
+        )
+    if tauric_vts and (tauric_vts.get("vix_1y") is not None or tauric_vts.get("vix_live") is not None):
+        v1y_gap = (tauric_vts["vix_1y"] - vix) if (tauric_vts.get("vix_1y") is not None and vix is not None) else None
+        live_s = (
+            f"Live VIX **{_f(tauric_vts.get('vix_live'), '.2f')}** ({tauric_vts.get('vix_live_date', '')})"
+            if tauric_vts.get("vix_live") is not None
+            else "—"
+        )
+        lines.append(
+            f"| **Long-Dated Vol & Live Check (`VIX1Y`)** | **{_f(tauric_vts.get('vix_1y'), '.2f')}** | vs VIX: **{_f(v1y_gap, '+.2f')}** pts | {live_s} | Structure: `{tauric_vts.get('structure') or 'n/a'}` (slope {_f(tauric_vts.get('slope'), '+.2f')}) |"
+        )
     lines.append("")
 
     # Section 3: Factor Crowding, Breadth & Macro Liquidity Tape
@@ -1618,6 +2068,16 @@ def build_markdown(
             )
     else:
         lines.append("_Factor & breadth tape temporarily unavailable._")
+    if tauric_credit:
+        tiers_s = " · ".join(
+            f"`{t}` **{tauric_credit['ladder_bp'][t]:,.0f} bp**"
+            for t in ("AAA", "AA", "A", "BBB", "BB", "B", "CCC")
+            if t in tauric_credit["ladder_bp"]
+        )
+        ccc_bb_s = f" · `CCC−BB` **{tauric_credit['ccc_bb_bp']:+,.0f} bp**" if tauric_credit.get("ccc_bb_bp") is not None else ""
+        lines.append(
+            f"> **Corporate Credit OAS Ladder ({tauric_credit.get('date') or 'latest'}, Tauric):** {tiers_s}{ccc_bb_s} — {tauric_credit['read']}"
+        )
     lines.append("")
 
     # Section 4: CFTC COT
@@ -1649,13 +2109,43 @@ def build_markdown(
     )
     lines.append("")
 
-    # Section 6: Explicit Free-vs-Paid Coverage Boundary
-    lines.append("### 6. Coverage Boundary — What Free Public Data Cannot Observe")
+    # Section 6: Feed Provenance & Health
+    resolved_states = _build_positioning_feed_states(
+        vix_series,
+        options_stats,
+        cta_rows,
+        factor_rows,
+        cot_rows,
+        tauric_move,
+        tauric_credit,
+        tauric_vts,
+        explicit=feed_states,
+    )
+    lines.append("### 6. Feed Provenance & Health")
+    lines.append("| Feed | Status | As Of | Detail / Reason | Retryable |")
+    lines.append("| :--- | :--- | :--- | :--- | :--- |")
+    ordered_keys = [k for k in FEED_PROVENANCE_ORDER if k in resolved_states] + [
+        k for k in resolved_states if k not in FEED_PROVENANCE_ORDER
+    ]
+    for key in ordered_keys:
+        st = resolved_states[key]
+        status = st.get("status", "unavailable")
+        as_of = st.get("as_of") or "—"
+        detail_parts = [p for p in (st.get("detail"), st.get("reason")) if p]
+        detail_s = " · ".join(detail_parts) if detail_parts else "—"
+        retry_s = "—" if status == "ok" else ("yes" if st.get("retryable") else "no")
+        lines.append(
+            f"| {st.get('source', key)} | {_format_feed_status_badge(status)} | {as_of} | {detail_s} | {retry_s} |"
+        )
+    lines.append("")
+
+    # Section 7: Explicit Free-vs-Paid Coverage Boundary
+    lines.append("### 7. Coverage Boundary — What Free Public Data Cannot Observe")
     for item in COVERAGE_BOUNDARY:
         lines.append(f"- {item}")
     lines.append("")
     lines.append("---")
-    lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitor_positioning.py`). Sources: CBOE Official Index CSVs (`VIX1D`/`VIX9D`/`VIX`/`VIX3M`/`VIX6M`/`VVIX`/`SKEW`/`COR1M`/`COR3M`/`DSPX`/`VXN`/`RVX`), CBOE Daily Options Market Statistics, Finviz ETF Screener, CFTC TFF (`gpe5-46if`), and local FedWatch / AI-Credit CSV cross-links. Not investment advice._")
+    lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitor_positioning.py`). Sources: CBOE Official Index CSVs (`VIX1D`/`VIX9D`/`VIX`/`VIX3M`/`VIX6M`/`VVIX`/`SKEW`/`COR1M`/`COR3M`/`DSPX`/`VXN`/`RVX`), CBOE Daily Options Market Statistics, Finviz ETF Screener, CFTC TFF (`gpe5-46if`), optional Tauric API (`MOVE`/`OAS`/`VIX1Y`), and local FedWatch / AI-Credit CSV cross-links. Not investment advice._")
 
     hist_row = {
         "date": vix_date,
@@ -1711,6 +2201,7 @@ def main() -> int:
     args = parser.parse_args()
 
     now_utc = dt.datetime.now(dt.timezone.utc)
+    feed_states: dict[str, dict[str, Any]] = {}
     cboe: dict[str, list[tuple[str, float]]] = {
         key: fetch_cboe_series(url, col, tail=260) for key, (url, col) in CBOE_URLS.items()
     }
@@ -1737,6 +2228,9 @@ def main() -> int:
         Path(args.fedwatch_csv) if args.fedwatch_csv else None,
         Path(args.ai_credit_csv) if args.ai_credit_csv else None,
     )
+    tauric_move = fetch_tauric_move(TAURIC_API_KEY, feed_states=feed_states)
+    tauric_credit = fetch_tauric_credit_spreads(TAURIC_API_KEY, feed_states=feed_states)
+    tauric_vts = fetch_tauric_vts(TAURIC_API_KEY, feed_states=feed_states)
 
     if args.chart:
         render_vix_term_svg(
@@ -1768,6 +2262,10 @@ def main() -> int:
         cross_context=cross_context,
         now_utc=now_utc,
         chart_url=args.chart_url,
+        tauric_move=tauric_move,
+        tauric_credit=tauric_credit,
+        tauric_vts=tauric_vts,
+        feed_states=feed_states,
     )
 
     if args.history:

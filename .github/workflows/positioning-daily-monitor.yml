@@ -23,6 +23,8 @@ jobs:
           python-version: '3.12'
 
       - name: Generate Systematic Flows & Positioning briefing & trend chart
+        env:
+          TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
         run: |
           CHART_URL="https://raw.githubusercontent.com/${{ github.repository }}/main/data/positioning-trend.svg"
           python3 scripts/monitor_positioning.py \
