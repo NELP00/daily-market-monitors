@@ -31,6 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
           ONLY_TICKER: ${{ github.event.inputs.ticker }}
           GITHUB_REPOSITORY: ${{ github.repository }}
