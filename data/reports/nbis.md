@@ -1,70 +1,137 @@
-## NBIS Daily Briefing — 2026-12-28 06:23 HKT
+## NBIS Daily Briefing — 2026-12-29 07:24 HKT
 
 **Setup Trend: `DOWNTREND (<50D & <200D)`**
-> **Desk Alerts:** **HEAVY SHORT INTEREST (23.6% SI)** — elevated battleground tape · **REAL-RATE HEADWIND (`10Y Real 2.87%`)** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF`**
+**PM Sizing Directive: `QUARTER WEIGHT / DEFENSIVE (0.25x)`** (Score **-6**, range -12..+5)
+> **Desk Alerts:** **HEAVY SHORT INTEREST (23.6% SI)** — elevated battleground tape · **THIN TAPE (`Rel Vol 0.51x`) — avoid chasing illiquid moves** · **REAL-RATE HEADWIND (`10Y Real 2.87%`)** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF` · PM -10**
 
 ### Price, Valuation, Positioning & Sentiment
 | Metric | Snapshot |
 | :--- | :--- |
-| **Last Price** | **$95.17** (**-0.15%** / $-0.14) · Day $94.52 – $97.60 |
-| **Valuation & EV** | Mkt Cap **$27.88B** · EV **$36.41B** · TTM Sales $2.19B · EV/Sales **16.6x** · P/S 12.73x · P/B 2.27x |
-| **Growth & Margins** | Sales Q/Q **571.32%** · EPS Next Y **-2.50** · GM **30.01%** / OM **-22.29%** / PM **6.56%** · Curr Ratio **5.31** (Quick 5.31) |
-| **Balance Sheet & Dilution** | Est. Cash **~$6.58B** ($25.35/sh) · Implied Net Debt **~$8.53B** · Debt/Eq **1.30** · Out 259.60M (Float 243.83M) |
-| **Technicals & Perf** | 52W High **$299.86 -68.26%** · 52W Low $73.52 29.45% · vs SMA20 -1.01% / SMA50 -21.58% / SMA200 -47.01% · Perf 1W **-7.01%** · 1M **9.00%** · YTD **13.70%** |
-| **Execution & Risk Sizing** | Triggers: 20D **$96.14** / 50D **$121.36** / 200D **$179.60** · 1σ 1W Move **±$11.23** (±11.8%) · ATR(14) $10.04 · Est. 1M RV **81.3%** · VRP **+3.8%** (Fairly priced vs RV) |
-| **Earnings Calendar** | Nov 12 BMO _(past — awaiting next date)_ |
-| **Short Interest** | **23.60%** of float · 57.55M shares · 2.28 days to cover |
+| **Last Price** | **$93.86** (**-1.38%** / $-1.31) · Day $90.30 – $94.08 |
+| **Valuation & EV** | Mkt Cap **$27.49B** · EV **$36.03B** · TTM Sales $2.19B · EV/Sales **16.5x** · P/S 12.55x · P/B 2.24x |
+| **Growth & Margins** | Sales Q/Q **571.32%** · EPS Next Y **-$2.50** (YoY -154.64%) · GM **30.01%** / OM **-22.29%** / PM **6.56%** · Curr Ratio **5.31** (Quick 5.31) |
+| **Balance Sheet & Dilution** | Cash/sh **$25.35** _(multi-class/Up-C: Out 259.60M implies $24.37B vs Mkt Cap $27.49B — cash/sh not scaled)_ · Implied Net Debt **~$8.54B** · Debt/Eq **1.30** · Out 259.60M (Float 243.83M) |
+| **Technicals & Perf** | 52W High **$299.86** (-68.70%) · 52W Low $73.52 (+27.67%) · 52W Pos **9%** · vs SMA20 -2.60% / SMA50 -21.43% / SMA200 -47.72% · Perf 1W **-11.59%** · 1M **10.44%** · YTD **12.13%** |
+| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$96.36** / 50D **$119.46** / 200D **$179.54** · 1σ 1W Move **±$11.82** (±12.6%, IV) · ATR(14) $9.67 (-2.6 ATR vs 50D) · C2C 21D RV **108.2%** (Gap share 0.52x) · VRP **-17.4%** (Options cheap vs RV) |
+| **Earnings Calendar** | **2027-02-11** _(in 45d)_ · Est. EPS **-$0.86** · Est. Rev **$1.20B** _(Tauric)_ |
+| **Short Interest** | **23.60%** of float · 57.55M shares · 2.31 days to cover |
 | **Ownership** | Institutional **57.83%** · Insider **16.75%** |
-| **Options Flow** | **84.52K** contracts (Dec 24, 2026) · Put/Call Vol **0.71** |
-| **Options OI & IV** | OI **1.79M** (30d avg 1.92M) · P/C OI **0.97** · 30d IV **85.1%** (IV Rank **14**) |
-| **Tape / Momentum** | RSI(14) **44.80** · Rel Vol **0.21x** (Avg 25.22M) · Beta 5.02 |
-| **Analyst Consensus** | **21 Buy** / 9 Hold / 0 Sell (2026-12-01) · Mean Target **$204.96** (**+115.4%**) |
+| **Options Flow** | **103.98K** contracts (2026-12-28) · Put/Call Vol **0.69** |
+| **Options OI & IV** | OI **1.81M** (30d avg 1.92M, 0.94x) · P/C OI **0.98** · 30d IV **90.8%** (IV Rank **20**) |
+| **Tape / Momentum** | RSI(14) **44.11** · Rel Vol **0.51x** (Avg 24.95M) ⚠️ _(thin tape <0.65x)_ · Beta 5.01 |
+| **Analyst Consensus** | **16 Buy** (4 SB / 12 B) / 7 Hold / 1 Sell (22 analysts · `BUY`) · Mean Target **$218.27** (**+132.6%**) (Med $219.00 · Range $84.00–$380.00) · Fwd EPS **-$2.91** (TTM -$0.28) _(Tauric)_ |
 | **Insider Sentiment** | MSPR **-100.0** · Net -8,710 shares (2026-12) |
-| **Headline Sentiment** | **Mixed / Neutral** (0 bullish / 9 neutral / 0 bearish) |
+| **Headline Sentiment** | **Bearish** (3 bullish / 11 neutral / 7 bearish) · Tauric Digest: 3+ / 4− |
 
 ### Institutional Relative Value & Macro Read-Across
-| Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | Sales Q/Q | GM | Debt/Eq | Short Flt |
-| :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **NBIS** | $95.17 | -7.01% / 9.00% / 13.70% | $27.88B | 16.6x | — | 571.32% | 30.01% | 1.30 | 23.60% |
-| CRWV | $57.05 | 10.54% / 33.90% / -20.33% | $32.13B | 9.4x | — | 168.27% | 17.80% | 16.45 | 26.67% |
-| IREN | $13.74 | 4.17% / 6.10% / -63.62% | $5.83B | 14.9x | — | -6.78% | 3.64% | 2.00 | 33.12% |
-| APLD | $11.76 | 1.55% / -3.76% / -52.04% | $3.56B | 10.5x | — | 432.38% | 20.22% | 3.63 | 26.14% |
+| Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | P/B | Sales Q/Q | GM | Debt/Eq | Short Flt |
+| :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **NBIS** | $93.86 | -11.59% / 10.44% / 12.13% | $27.49B | 16.5x | — | 2.24x | 571.32% | 30.01% | 1.30 | 23.60% |
+| CRWV | $57.79 | 4.11% / 35.75% / -19.30% | $32.54B | 9.4x | — | 7.95x | 168.27% | 17.80% | 16.45 | 26.67% |
+| IREN | $13.97 | -1.48% / 8.72% / -63.01% | $5.93B | 15.1x | — | 1.11x | -6.78% | 3.64% | 2.00 | 33.12% |
+| APLD | $11.91 | -2.93% / -3.09% / -51.43% | $3.60B | 10.6x | — | 2.21x | 432.38% | 20.22% | 3.63 | 26.14% |
+| **Peer Median** | — | -1.5% / +8.7% / -51.4% | — | 10.6x | — | 2.2x | +168.3% | 17.8% | 3.63 | 26.7% |
 
-- **GPU Pricing Power (2026-12-26):** **B300** Nebius **$9.50** vs Settle $8.08 (+18%) / CRWV $18.80 · **B200** Nebius **$8.50** vs Settle $6.58 (+29%) / CRWV $14.38 · **H200** Nebius **$5.40** vs Settle $4.24 (+27%) / CRWV $8.14 · **H100** Nebius **$4.50** vs Settle $3.20 (+41%) / CRWV $8.07
-- **Neocloud Financing / Credit Overhang (2026-12-24):** CRWV 5Y CDS **1,154.4 bp** [ELEVATED (1,000–1,300 bp)] / 5Y Bond G-Spread 1,065.1 bp · ORCL 5Y CDS **356.5 bp** · Hyperscaler 5Y Bond Avg **54.4 bp**
-- **Rates & Discount-Rate Backdrop (2026-12-24):** 10Y UST **5.04%** (Real **2.87%** / BE 2.17%) · Regime `REAL-RATE SHOCK (5%+ UST)`
-- **Systematic Positioning Gate (2026-12-24):** Regime **`FRAGILE / TRIGGER CLIFF`** · VIX **14.82** · SKEW **152.37** · CTA **-4/100**
+- **Relative Valuation vs Peers:** EV/Sales **+55.7%** vs peer median · P/B **+1.4%** vs peer median
+- **GPU Pricing Power (2026-12-29):** **B300** Nebius **$9.50** vs Settle $8.06 (+18%) / CRWV $18.80 · **B200** Nebius **$8.50** vs Settle $6.54 (+30%) / CRWV $14.38 · **H200** Nebius **$5.40** vs Settle $4.23 (+28%) / CRWV $8.14 · **H100** Nebius **$4.50** vs Settle $3.20 (+41%) / CRWV $8.07
+- **Neocloud Financing / Credit Overhang (2026-12-28):** Hyperscaler 5Y Bond Avg **54.5 bp**
+- **Rates & Discount-Rate Backdrop (2026-12-28):** 10Y UST **5.04%** (Real **2.87%** / BE 2.17%) · Regime `REAL-RATE SHOCK (5%+ UST)`
+- **Systematic Positioning Gate (2026-12-24):** Regime **`FRAGILE / TRIGGER CLIFF`** · VIX **14.82** · SKEW **152.37** · CTA **2/100** · PM **-10** (`MAX DEFENSIVE / DE-GROSS — FORCED LIQUIDATION GUARD`) · MOVE **82.73**
+
+### Tauric AI Daily Digest & Thesis
+> **Tauric Research Stance:** ⚪ `NEUTRAL` _(prepared 2026-12-28)_
+
+> **Daily Digest (2026-12-28):** Cantor Fitzgerald cuts Nebius to Neutral on 2027 execution and funding risk as shares sit 59% below their October highs
+- 🔴 `[analyst rating]` Cantor Fitzgerald analyst Brett Knoblauch downgraded Nebius Group from Overweight to Neutral, citing mounting execution and funding risks heading into 2027. Knoblauch said, “With 2027 shaping up to be the year of execution, we see multiple risks to NBIS’s capacity ramp, which influence its revenue ramp, profitability ramp, and access to funding.”
+- 🔴 `[guidance]` As part of the same review, Cantor trimmed its Nebius fourth-quarter revenue estimate by approximately 15%, saying site-level delays at Nebius’s Vineland facility and a Pennsylvania project may push fourth-quarter 2026 revenue below its guidance range, with a one-time $325 million fee masking underlying revenue weakness in the third quarter.
+- 🔴 `[price move]` Nebius shares have fallen 59% from their October highs to roughly $95, leaving a market cap of $27.88 billion, while the Wall Street median 12-month price target stands at $206.50, implying a 117% rally from current levels according to estimates compiled by CNN. The reports attribute the decline to turbulence surrounding Nvidia, which invested $2 billion in Nebius in early 2026, and to CEO Jensen Huang’s initial resignation amid alleged code of conduct violations.
+- 🔴 Bloomberg Intelligence lowered its neocloud spending forecast to $755 billion for 2027-2030, a 40% reduction from its previous $1.3 trillion projection.
+- 🟢 `[partnership]` Israel announced a six-year agreement worth approximately $780 million to purchase AI computing services from Nebius, giving Israeli companies access to advanced Nvidia chips.
+
+**Key Watch Items:**
+- Whether Nebius’s fourth-quarter 2026 revenue lands within its guidance range, given Cantor Fitzgerald’s view that Vineland and Pennsylvania delays could push it below that range and its roughly 15% cut to its estimate.
+- Q4 contract announcements from Nebius’s AI cloud business, which CEO Arkady Volozh said the company is already signing at multibillion-dollar sizes.
+- How Nebius finances its planned $40 billion to $45 billion of 2027 capital expenditures, including any share issuance.
+
+**Live Thesis Narrative (2026-12-28):** Nebius Group is a high-growth AI infrastructure provider whose shares have fallen 59% from their October highs to roughly $95, leaving a $27.88 billion market value, with reports attributing the decline to turbulence around Nvidia and to CEO Jensen Huang's initial resignation amid alleged code of conduct violations. The company reports rapid revenue expansion — revenue for the first nine months of 2026 reached $1.96 billion, up 549% year-over-year — and a substantial contracted backlog, and management describes its $12 billion to $13 billion 2027 revenue guide as conservative. Against that, Cantor Fitzgerald downgraded the stock from Overweight to Neutral citing 2027 execution and funding risk and cut its Q4 estimate by about 15% on site-level delays, while Bloomberg Intelligence lowered its neocloud spending forecast by 40%.
+
+**Key Drivers:**
+- Nebius reported Q3 2026 revenue of $980.8 million, a 571% year-over-year increase, and anticipates 2027 revenue of $12 billion to $13 billion with pre-tax break-even by the end of 2027.
+- The company holds more than $40 billion in contracted backlog with investment-grade customers, including a $17.4 billion agreement with Microsoft and a five-year Meta agreement worth up to $27 billion.
+- Nebius has increased long-term deal annualized values from $20 million to more than $25 million per megawatt in a single quarter, with over 90% of new contract value including a prepayment component.
+
+**Key Risks:**
+- Nebius raised its 2026 capital expenditure plan to approximately $27 billion and expects to spend $40 billion to $45 billion in 2027, drawing scrutiny regarding the sustainability of its debt-funded expansion.
+- The company faces delivery delays for its Microsoft capacity in Vineland, New Jersey, with remaining tranches pushed to Q2 2027 and a deadline of the end of June 2027 to avoid financial penalties.
+- Cantor Fitzgerald analyst Brett Knoblauch downgraded Nebius from Overweight to Neutral citing mounting execution and funding risks heading into 2027, and trimmed its fourth-quarter revenue estimate by approximately 15% on site-level delays at the Vineland facility and a Pennsylvania project, saying a one-time $325 million fee masked underlying revenue weakness in the third quarter.
+
+**Upcoming Catalysts:**
+- Nebius's Q4 2026 earnings report, including whether revenue lands within its guidance range despite site-level delays.
+- Multibillion-dollar AI cloud contract announcements CEO Arkady Volozh said the company is already signing.
+- Delivery of remaining Microsoft capacity from the Vineland, New Jersey site to avoid financial penalties.
+
+**Open Questions:**
+- Whether Nebius's fourth-quarter 2026 revenue lands within its guidance range, given Cantor Fitzgerald's roughly 15% estimate cut and its view that Vineland and Pennsylvania delays could push it below that range.
+- How Nebius finances its planned $40 billion to $45 billion of 2027 capital expenditures, including any share issuance.
+- The outcome of the pending investigation into the accuracy of Nebius's SEC filings by SueWallSt.
 
 ### SEC EDGAR Filings (CIK 0001513845)
 - **`4`** (2026-12-03) — [Alonso Sanchez Maria del Dado (CFO) sold 404 shares @ $103.61 (~$41,858) (holds 11,798 shares after)](https://www.sec.gov/Archives/edgar/data/1513845/000151384526000160/0001513845-26-000160-index.html)
-- **`4`** (2026-12-03) — [Boynton John Wilson IV (Director) sold 8,306 shares @ $100.00 (~$830,600) (holds 390,381 shares after)](https://www.sec.gov/Archives/edgar/data/1513845/000151384526000158/0001513845-26-000158-index.html)
+- **`4`** (2026-12-03) — [Boynton John Wilson IV (Director) sold 8,306 shares @ $100.00 (~$830,600) (holds 390,381 shares after) [10b5-1]](https://www.sec.gov/Archives/edgar/data/1513845/000151384526000158/0001513845-26-000158-index.html)
 - **`SCHEDULE 13G`** (2026-12-02) — [JANE STREET GROUP, LLC disclosed passive stake (14,947,676 shares, 5.8% stake) as of 11/25/2026](https://www.sec.gov/Archives/edgar/data/1513845/000159588826000174/0001595888-26-000174-index.html)
 - **`144`** (2026-12-01) — [THE JOHN W BOYNTON IV TR OF 2006 (Director) filed notice to sell (8,306 shares, ~$791,811) around 12/01/2026 [10b5-1 plan]](https://www.sec.gov/Archives/edgar/data/1513845/000195004726011688/0001950047-26-011688-index.html)
 - **`144`** (2026-11-30) — [Alonso Sanchez Maria del Dado (Officer) filed notice to sell (442 shares, ~$39,541) around 12/01/2026](https://www.sec.gov/Archives/edgar/data/1513845/000197337926000384/0001973379-26-000384-index.html)
 - **`SCHEDULE 13G/A`** (2026-11-16) — [Situational Awareness LP disclosed passive stake (8,010,000 shares, 3.4% stake) as of 09/30/2026](https://www.sec.gov/Archives/edgar/data/1513845/000093583626000604/0000935836-26-000604-index.html)
-- **`6-K`** (2026-11-12) — [Current Report / Material Event (6-K): 1076 ER Amsterdam, the Netherlands.](https://www.sec.gov/Archives/edgar/data/1513845/000110465926126238/nbis-20261112x6k.htm)
-- **`6-K`** (2026-11-12) — [Current Report / Material Event (6-K): 1076 ER Amsterdam, the Netherlands.](https://www.sec.gov/Archives/edgar/data/1513845/000110465926126008/tm2629571d1_6k.htm)
+- **`6-K`** (2026-11-12) — [Current Report / Material Event (6-K): Filed as Exhibit 99.1 to this Report on Form 6-K is the Operating and Financial Review and Prospects of Nebius Group N.V. (the “](https://www.sec.gov/Archives/edgar/data/1513845/000110465926126238/nbis-20261112x6k.htm)
+- **`6-K`** (2026-11-12) — [Current Report / Material Event (6-K): Filed as Exhibit 99.1 to this Report on Form 6-K](https://www.sec.gov/Archives/edgar/data/1513845/000110465926126008/tm2629571d1_6k.htm)
 
-### News & Catalysts (Last 36h — 9 items)
+### News & Catalysts (Last 36h — 24 items)
 
 **Flagged Catalyst Headlines:**
-- `[EARNINGS]` `[CONTRACTS]` [CoreWeave Has a $132 Billion Revenue Backlog. How Much Could That Be Worth to Investors?](https://finnhub.io/api/news?id=23d0e99af46616244588689944aafdcdc485ec15e93c968decab4264232105d8) — _Yahoo_ (Dec 26 23:03 HKT)
+- `[EARNINGS]` `[CAPACITY / DC]` `[CONTRACTS]` [“They Need the Money”: OpenAI’s Reported Q4 Miss Tests AMD’s Up-to-6-Gigawatt Deal](https://finnhub.io/api/news?id=25b4fa440ea34e15b8f6b93b88761e26ab7d1e2f8ad99105b43ff00f359cc8fb) — _Yahoo_ (Dec 29 04:50 HKT)
+- `[EARNINGS]` [Bad News for Oracle: OpenAI “Must Go Public Next Year,” and It Reportedly Just Missed Its Q4 Target](https://finnhub.io/api/news?id=63ddaabbe242463c8bf160ece175c1718e4c1c273b8a48b7323f9fd442c46658) — _Yahoo_ (Dec 29 01:06 HKT)
+- `[EARNINGS]` [Nebius, CoreWeave, Oracle Slump as OpenAI's Q4 Miss and $13.5B Cash Burn Spark AI Spending Fears - BigGo Finance](https://news.google.com/rss/articles/CBMidkFVX3lxTE80ZmxjU0FvTTM0dF9YaUpzbTN5UTlGX3ZhcnR3VFEtTTdtWEVTSTl5cms2ZkdmSDJ6SkpsYTEwZmRsX0Nvb2pKWHBfdkRlbUd3UjFTVFVzejJYdUt6WlV6c0YxMGY5a3IxQVNaR0lxbmdPeTl1LXc?oc=5) — _BigGo Finance_ (Dec 28 22:55 HKT)
+- `[EARNINGS]` [Nebius and CoreWeave Fall 4% as OpenAI Reportedly Misses Its Internal Fourth-Quarter Target and Burns Billions in Cash](https://finnhub.io/api/news?id=7f81c68cf9b2d73cd98efa0a544f911f48369b70ef3785b89780e9152d202a42) — _Yahoo_ (Dec 28 22:12 HKT)
+- `[CONTRACTS]` [NBIS Stock: $778 Million AI Deal Raises Delivery Stakes - JournalArta](https://news.google.com/rss/articles/CBMiqwFBVV95cUxQQXV1dTBnNnBsZ2w0dURfZDBzRk9xQk01cmFubVhBNUxsbnhpc093VkZxS254eFRLOUE4RmpMVUhKSTdvNElGd1hfbGh3dmhJYnZxYnl5TmxDZTVReUtOQ1VBLVRIaFpHRzhCUUtDR3R2ak9YVEFMOEVlbHhHalU4SHRISU9TeWV5R3VUZ3BmdUFMTW0zNVRiTUZKMXp5SC1feFEzYnVNRlAwRkU?oc=5) — _JournalArta_ (Dec 28 20:49 HKT)
+- `[CAPACITY / DC]` `[ANALYST]` [Why is Nebius Group stock Falling today: Cantor downgrade and AI data center delays weigh on NBIS - Business Upturn](https://news.google.com/rss/articles/CBMi3gFBVV95cUxNUXJ0cGh6MW9STVRkQ2c1a2V4X251aE1POFFWTmt2Q2xYanhnaENSSHdNbjJRSjd6ekNzZUpoLVA1YUFiX0RXcEdvMU5SQ3dYWW9BOW40QUFwSFp3aFZKRW8zaDZmaEJXOFQzQm9jencxWTRjMEY2RThzcnQ5b3g1TlNxS3FlMlRmU1VKTXRnVGIxcGFiQkl1eC13SFdNYjF3RlVPLTlUbWRFOFlnWHdWMzhNWl9LaWxpdWdBUEF0OFlsY1ZTTmNjNkdtbUtUaHZCZjl3VGV5aFFUcEhZeXc?oc=5) — _Business Upturn_ (Dec 28 19:17 HKT)
+- `[EARNINGS]` `[CONTRACTS]` [Weekly Recap: Nebius signs approximately $780 million Israel deal and Q3 results beat consensus - TradingView](https://news.google.com/rss/articles/CBMi6wFBVV95cUxNcUNBbnlENnNZR0FGQk9JeWpaOE9VUXRKMG5DbnBEVFk1WFdfcmlhczF0UE9MdzBvWlYwNlJ0OS11aE53Qk5uVFdhaUxBYllQdkdTWmxaRXNyRGwyN3ExRnowTjZYQ2JYSDhfNk1EUmVYR1hLX1JvRkdtT0FCbkF6bVhydncxLTRET3l2UWlnMGpaSDg2NG5leS1SOXZEd3U3emg3ekNUcW5GTEhZZ0pwQVRlQlBTMENIbUtZMHVrQVktVFlacU10dXI4OGdsVVgyMXVNdkFuXzFOLThVTTE5dm4xcm8zd2hBVldB?oc=5) — _TradingView_ (Dec 28 19:00 HKT)
+- `[EARNINGS]` [CRWV, NBIS, ORCL: OpenAI Suppliers Plunge Premarket As AI Lab Reportedly Misses Internal Q4 Target](https://finnhub.io/api/news?id=53e40bcd26aa7026e9655305cacf74e6e821602a81a4ce1ed5471cbfc3403633) — _Yahoo_ (Dec 28 17:04 HKT)
 
 **Other Recent Headlines:**
-- [“At Least Four Neocloud Acquisitions” Are Coming in 2027, per SemiAnalysis. So Where Does That Leave Nebius and IREN?](https://finnhub.io/api/news?id=38ed6c79b490b6b0a4c7640e3c74165f6c46b27df19ebbedf8fc0f74b4cb97a0) — _Yahoo_ (Dec 28 02:06 HKT)
-- [NBIS Breaks Below $117.82 Support - Stock Traders Daily](https://news.google.com/rss/articles/CBMiwwFBVV95cUxPb3hPb1E1MG80VEh4ZU93a2l4U1RMc2dsLVRHMG5JRGNFUm81d0xjQ3N4eXZON3pSWXIwSVlKYWRrLThGcHduNlFOc1ZHb1U1NFlQNHB6QXhib1EyZmcyakdlRC1LMnN5cUJwTE13czVxcGtuWE5qN0hNRl81TEYzc2JMR1NlSmlDRTB5NE9ISlZmeERqQzJ4ZDlUS0dTUWtaTmJkNWFzVEVSQUV6dXE0OGNfeGpBeTh1N1VxRXNFaXB4eE0?oc=5) — _Stock Traders Daily_ (Dec 28 01:54 HKT)
-- [Anthropic Pays SpaceX Up to 3.6x Cloud Rates, per Citi. Can SpaceX Keep Selling Compute “at a Premium”?](https://finnhub.io/api/news?id=6e88c893eae10b9159babc9831e5a8928189e05729800a073463f8acc53b3ed0) — _Yahoo_ (Dec 27 22:06 HKT)
-- [Why Nebius Stock Is Likely to Struggle in 2027](https://finnhub.io/api/news?id=e1d3904debd5e35e6f166492508697183b674435ffb6bb2c8132d39597ae8db3) — _Yahoo_ (Dec 27 17:35 HKT)
-- [Why Nebius Stock Is Likely to Struggle in 2027 - The Motley Fool](https://news.google.com/rss/articles/CBMikwFBVV95cUxNOGQ1XzBoWmlCYzBISkczbWQxZS1nd0hpdmk2bUctc2ktaWs1T1pDRWlZVUF5Q2ZONzBobTd0Z2U5S3JoMHZ1bkxyN3k2UmxRZUF6YkxaTTI5Z09pTUJXMm8xTDd4X1dGTkdrOGRUY1J1SjFGX282LVZLWVlJNHJRdjlQZWxobmFXWWhpUDlHNTI2WjA?oc=5) — _The Motley Fool_ (Dec 27 17:15 HKT)
-- [Nebius Group (NBIS), What Is Driving Fresh Attention Now? - Simply Wall St](https://news.google.com/rss/articles/CBMiwgFBVV95cUxNSnB3TmRjcTZFSTBpRG1SdmFKVUs5TkR5aHBFWTU1RVMyN05sQVFsR2lZVWV4bnRSVWNQQjNvakV0ZFFoVmF5dzJoYmprUjhjYzdlUXVXZmtWUWV4M1BhWXk5ZzhGWjhMc19PblBNam1iYUZHaXlVUjVoVVlGVFJmVmxGc0dmM2tYZDB1NzV5V1hiVXZ0ZzJjYTFpMHRwNVJXN3ZKb2R0S1lmbEF0LVJMbVdVT1VBb2JicnlHcnNFZTExZ9IBxwFBVV95cUxQSXhpQUx3R1dhNDB2TkdzN0c5TmpzNXdDbWg0dnNmaHlYV2JMdU8zQ3FlV2VKd1NUMHYxWHNxWUFNbDlwWDNrODlOdjMxRkFWSDRjYjNTSDJFWlhYMDY2NjFRakhpUEFjLUFsQ3FwN0RsaE1TT2hHOEprVWdJNjB4clI3d1RGczdFV29vQXhRYThvMkNjaHJ3WURFMXpJZ3ZFSnA1cXJJRy1oXzJDUTIzOEw2TC05dFhyOTNnSTVFT0NkTUxHMlZ3?oc=5) — _Simply Wall St_ (Dec 27 17:12 HKT)
-- [Michael Burry Swaps MU, NBIS, NVDA, PLTR Shorts For Puts — Says AI Bubble May Burst ‘Sooner Than Later’ - Stocktwits](https://news.google.com/rss/articles/CBMi8gFBVV95cUxQS1E5NUVzX1RaZUNrSFpnTm82UkdUWHR6LXIxQVN1YVJYcVBodmx6eVpsLVE0RkhvM053NjdwcTV2S1VsZTFwQl85amNIY2hYd3l5M3VCLXRfNFlpRWg3TnFyRmxDXzBjWUxjRThxS0dmRjUydTdzQzB2RlNUWUloeklMbE1sQndrRTFSM21DT1B4djFvb1c3Ynd1WHJySVgwRDY4Y0pxT3ZsM2hld0dnbHpRcTB2RnZaSDlibHZKQUdJRUQwc2RibHEzdTBrV0RhSGRWcGVEdlprNWRVdTF4cW9STllLRjJyVTRBYWFjVHZuQQ?oc=5) — _Stocktwits_ (Dec 26 23:42 HKT)
-- [A Quiet Close To The Year On Wall Street](https://finnhub.io/api/news?id=8e0fef611a0bc85a2c96e6cee7675180dae2f048bf480dc7b4d0aa5b0f9526d5) — _SeekingAlpha_ (Dec 26 19:00 HKT)
+- [Nebius Group (NASDAQ:NBIS) Stock Falls 1.4% - Should You Sell? - MarketBeat](https://news.google.com/rss/articles/CBMitgFBVV95cUxQWGp0QWxIZTFvYmNSWEsycXBDczU3dGZjQU8tUDJtQy1RdUpQeGdVaUJwNGlkR0todDROQ09KbkhPOFZTMW1jUmpoaGNfOFZfZEJDbFhETHlZc3JrWnpFbmxYRlEwQWprNkwxaVppS1p2cXpJZ3p5b2VzOFlfcGlianpJcjZ6U1VQSUhKWTZKRmljcklQRm53ZHVCX2NqT2ppdHNyM0hpMlo4V1JYVndRbkU4bTVpdw?oc=5) — _MarketBeat_ (Dec 29 07:22 HKT)
+- [“Money Is the New Bottleneck”: SemiAnalysis Sees an AI Cloud Shakeout in 2027](https://finnhub.io/api/news?id=620947c21c1e465b0d4e583e884166ec6776b8ae72e1aef40d57a43f305880ac) — _Yahoo_ (Dec 29 02:32 HKT)
+- [Nebius Group shares drop almost 4% amid negative trend signals and limited upside momentum - Traders Union](https://news.google.com/rss/articles/CBMikgFBVV95cUxNWTNMeS1sdE44aTVYTFoyS2h0RGRoemRqSGd5TWxDZlB2S0EzeWUyNEJGS05iblE4X2RZZDhuend2Q0JaTEVkVW1vSExvUnVTTVJ2aUl5UGludW5WcE5YcS1Xbk9lYUJ5YzgzQlotODFMNG9GM2NFVHhxTmxqaU1aSjdvRThpU3pKMEFWM3BXZk5pUQ?oc=5) — _Traders Union_ (Dec 29 02:28 HKT)
+- [Innodata vs. Nebius: Choosing Which Artificial Intelligence Stock to Buy for 2027](https://finnhub.io/api/news?id=13e00739d3119b8d74cdf250e1fc3e7ec9361d2b5d8ca3467889f677997d3aca) — _Yahoo_ (Dec 29 00:59 HKT)
+- [Nebius Group Shares Fall 2.98% to $92.34 in Morning Trading - 재경일보](https://news.google.com/rss/articles/CBMiYkFVX3lxTE5hRkNMQ1RzaERfbmNTeWZoVGJJZjFxWkJZZTVxQldVdU9Jc0EwT0ZYVEd5UkZ0VXJQZFlXb255ZldxZXA2U3lURmI4ZmtzUHZxOUZYcFliMUVWRmh5NnFoc0pB?oc=5) — _재경일보_ (Dec 28 23:22 HKT)
+- [Nebius Group slips as AI infrastructure names stay under pressure - Quiver Quantitative](https://news.google.com/rss/articles/CBMinwFBVV95cUxPU1FIQ190WUo2d0FfZGg3eG5PeWI5bUNFV2M0LWpfR2lDSlNUTkthM1Yyd2ZuUVBrRmdfM19pRWZLOThGSWhDYklTbUp1X3czbGpKNmZiT1Y1RGtZOW9abTVsZmF1V1BRUDY1NjM5QWEzTThJMUIySzBrNjJHQThtZmgwazNWUTNhbVhua1BhQndyRjB1bTNGZl9qVGVlczg?oc=5) — _Quiver Quantitative_ (Dec 28 22:46 HKT)
+- `[PEER READ-THROUGH]` [IREN Builds on Managed AI Services: Can It Scale Further?](https://finnhub.io/api/news?id=e5d9387f4457d48bfc3f0156e332324a11137e156f12df310e5373fcab7eca70) — _Yahoo_ (Dec 28 21:00 HKT)
+- [Citi Says Anthropic Pays SpaceX Nearly 3 Times the Going Rate for Compute](https://finnhub.io/api/news?id=a17cc4b10e736c004476eff39dd2b73468f9fed6692c6d1d09bc6ffb0e8f14e5) — _Yahoo_ (Dec 28 20:43 HKT)
+
+### Feed Provenance & Health
+| Feed | Status | As Of | Detail / Reason | Retryable |
+| :--- | :--- | :--- | :--- | :--- |
+| Finnhub (`Quote`) | `OK` | 2026-12-28 | last $93.86 | — |
+| Finviz (`Valuation & Positioning`) | `OK` | session | 40 fields | — |
+| Tauric (`Daily OHLCV 260D`) | `OK` | 2026-12-28 | 260 bars · C2C 21D RV 108.2% | — |
+| OptionCharts (`IV & OI Flow`) | `OK` | 2026-12-28 | 11 metrics | — |
+| Tauric (`Options Breakdown & Walls`) | `UNAVAILABLE` | — | not_supported | no |
+| SEC EDGAR / Finnhub (`Filings`) | `OK` | 2026-12-03 | 8 filings via Finnhub | — |
+| Finnhub (`Analyst & Insider MSPR`) | `OK` | 2026-12 | MSPR 2026-12 | — |
+| Finviz Batch (`Peers & Benchmarks`) | `OK` | session | 3/3 peers | — |
+| Local Repo CSVs (`Macro Read-Across`) | `OK` | 2026-12-29 | 4/4 fresh (gpu, credit, fedwatch, positioning) | — |
+| Tauric (`Analyst Consensus`) | `OK` | live | 22 analysts · mean $218.27 | — |
+| Tauric (`Earnings Calendar`) | `OK` | live | next earnings 2027-02-11 | — |
+| Tauric (`Security Digest`) | `OK` | 2026-12-28 | 7 bullets · 4 watch items | — |
+| Tauric (`Live Thesis`) | `OK` | 2026-12-28 | 6 drivers · 6 risks · 4 catalysts | — |
+| Tauric (`Research Stance`) | `OK` | 2026-12-28 | stance: NEUTRAL | — |
+| News (`Finnhub / Google RSS`) | `OK` | 36h window | 33 headlines (2/2 feeds) | — |
 
 ### Coverage Boundary — What Free Public Data Cannot Observe
 - **Real-Time Short Borrow Utilization & Cost-to-Borrow (`CTB`) (Lagged):** Public Short Interest updates twice monthly with a ~10–14d settlement lag; live shares-on-loan, borrow-fee spikes, and prime-broker recall squeeze risk require IBKR SLB, ORTEX, or S3 Partners.
-- **Signed Options Flow & Strike-Level Dealer Gamma (`GEX`) (Unsigned):** OptionCharts volume, IV, and OI do not separate customer buy-to-open from sell-to-open direction or map exact dealer gamma flip strikes (requires paid OPRA / CBOE Open-Close data).
-- **Consensus Estimate Revision Velocity & Buy-Side Whispers (Snapshot Only):** Finviz/Finnhub report static consensus targets and trailing multiples rather than daily FactSet/Visible Alpha NTM revenue/EBITDA revision trends or buy-side whisper expectations.
-- **Dark-Pool Institutional Blocks, Pod Crowding & Channel Checks (Invisible):** Off-exchange institutional block direction, prime-brokerage hedge-fund crowding, and customer/supply-chain checks are not observable in free public feeds.
+- **Signed Options Flow & Strike-Level Dealer Gamma (`GEX`) (Unsigned):** OptionCharts volume, IV, and OI do not separate customer buy-to-open from sell-to-open direction or map exact strike-level OI walls / dealer gamma-flip strikes (requires optional Tauric OI breakdown for unsigned walls, or paid OPRA / CBOE Open-Close data for signed GEX).
+- **Intraday Microstructure & Order-Book Liquidity (EOD Bars Only):** Tauric 260D split-adjusted OHLCV resolves true close-to-close `21D RV` and overnight gap share, but intraday order-book depth, dark-pool institutional block direction, and 15:50 ET MOC auction imbalances remain invisible.
+- **Daily Estimate Revision Velocity & Buy-Side Whispers (Snapshot Only):** Tauric supplies consensus target dispersion and next-quarter EPS/revenue estimates, but daily FactSet/Visible Alpha NTM revision trajectories, segment KPI consensus, and buy-side whisper expectations are not observable.
+- **Neocloud Cluster Delivery & Private Credit Covenants (Private):** Hyperscaler GPU cluster delivery milestones, committed MW utilization rates, and private neocloud ABS/warehouse debt covenants remain unobservable between quarterly `6-K`/`10-Q` filings.
 
 ---
 _Automated daily monitor via GitHub Actions (`scripts/monitor_stock.py`)._

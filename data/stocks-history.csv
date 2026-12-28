@@ -1,0 +1,5 @@
+date,ticker,price,change_pct,mkt_cap_bn,ev_bn,ev_sales,fwd_pe,pb,sales_qoq_pct,gross_margin_pct,short_float_pct,short_ratio,rel_vol,iv_30d_pct,iv_rank,rv_1m_pct,vrp_pct,pc_vol,pc_oi,target_mean,target_upside_pct,fwd_eps,setup_trend,sizing_directive,alert_count
+2026-12-28,BE,214.14,0.81,63.31,63.64,16.62,39.87,32.74,138.1,32.31,8.57,1.52,0.37,75,4,108.7,-33.7,0.88,1.03,274.68,28.3,5.3848,"COUNTER-TREND BOUNCE (>50D, <200D)",QUARTER WEIGHT / DEFENSIVE (0.25x),4
+2026-12-28,EROC,8.41,-4.1,1.85,1.55,,,7.95,123.15,,56.69,5.03,0.58,130.1,31,121,9.1,0.46,0.23,17.12,103.6,1.0603,"COUNTER-TREND BOUNCE (>50D, <200D)",NO NEW ADDS / MACRO & EVENT VETO,5
+2026-12-28,NBIS,93.86,-1.38,27.49,36.03,16.45,,2.24,571.32,30.01,23.6,2.31,0.51,90.8,20,108.2,-17.4,0.69,0.98,218.27,132.6,-2.9063,DOWNTREND (<50D & <200D),QUARTER WEIGHT / DEFENSIVE (0.25x),4
+2026-12-28,RKT,15.63,-0.06,44.36,71.8,6.98,24.22,1.82,34.19,94.21,16.7,4.7,0.47,44.5,6,38,6.5,0.08,0.2,16.56,6,0.6492,UPTREND (>50D & >200D),HALF WEIGHT / TACTICAL ONLY (0.5x),3
