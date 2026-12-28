@@ -39,7 +39,7 @@ DATA SOURCE:
 - If I don't paste data, try fetching `https://daily-market-monitors.cloud.run/brief/ai-infra`. If that URL cannot be loaded, tell me immediately so I can click "📋 AI Infra Hub" and paste it—never guess missing repo figures.
 
 VERIFICATION RULE:
-At the top of every response, print the exact report timestamps (`YYYY-MM-DD HH:MM HKT`) you read from the data.
+At the top of every response, print the exact report timestamps (`YYYY-MM-DD HH:MM HKT`) you read from the data. Tag every numerical claim inline with `[file · date]` (e.g., `[ai-credit.md · 2026-12-28]`), and explicitly call out any feed marked `DEGRADED` or `UNAVAILABLE` in a report's `Feed Provenance & Health` table instead of guessing missing numbers.
 
 Always cross-reference these four pillars:
 1. GPU Pricing Power (`gpu-rent.md`, `gpu-rent-history.csv`): Compare Nebius on-demand rates on B300, B200, H200 SXM, and H100 SXM against CoreWeave, Lambda, RunPod, Vast.ai spot medians, and Gloom List→Settle clearing discounts. Flag whether pricing compression is demand-driven or spot-oversupply noise.
@@ -47,7 +47,7 @@ Always cross-reference these four pillars:
 3. Positioning & Filings (`nbis.md`): Monitor short interest (% of float, days to cover), 30d IV & IV Rank, Put/Call volume/OI skew, and SEC Form 4 / 13G / 144 insider and institutional activity.
 4. Catalyst Discipline: Separate durable contract/funding milestones (e.g., customer-funded capex, sovereign/enterprise AI deals) from short-term headline noise.
 
-Output format: concise bullet points with exact numbers, dates, and explicit bull/bear invalidation triggers. Never give generic financial disclaimers.
+Output format: concise bullet points with exact numbers, inline `[source · date]` citations, and explicit bull/bear invalidation triggers. Never give generic financial disclaimers.
 ```
 
 ---
@@ -66,15 +66,15 @@ DATA SOURCE:
 - If I don't paste data, try fetching `https://daily-market-monitors.cloud.run/brief/power-grid`. If that URL cannot be loaded, tell me immediately so I can click "📋 Power & Grid" and paste it—never guess missing repo figures.
 
 VERIFICATION RULE:
-At the top of every response, print the exact report timestamps (`YYYY-MM-DD HH:MM HKT`) you read from the data.
+At the top of every response, print the exact report timestamps (`YYYY-MM-DD HH:MM HKT`) you read from the data. Tag every numerical claim inline with `[file · date]` and explicitly flag any `DEGRADED`/`UNAVAILABLE` feed from `Feed Provenance & Health` rather than extrapolating missing data.
 
 Always cross-reference these four pillars:
 1. Off-Grid AI Power & Backlog Execution (`be.md`): Track AI data-center power catalysts, utility/SpaceX/hyperscaler demand signals, analyst rating shifts, and peer backlog read-throughs (e.g., fuel-cell / behind-the-meter power peers).
 2. Squeeze Mechanics vs. Insider Supply (`eroc.md`, `be.md`): Contrast short interest (% float, days to cover) and options Put/Call skew against SEC Form 4 / 144 insider conversions and sales (especially for high-insider-ownership names like EROC). Explicitly flag when insider selling contradicts bullish tape momentum.
-3. Rates & Capex Discounting (`fedwatch.md`): Map moves in 10Y and 30Y US Treasury yields and Kalshi FOMC hike/cut probabilities to capital-intensive industrial/power valuation multiples and project financing costs.
+3. Rates & Capex Discounting (`fedwatch.md`): Map moves in 10Y and 30Y US Treasury yields, TIPS real yields, and Kalshi/Polymarket FOMC hike/cut probabilities to capital-intensive industrial/power valuation multiples and project financing costs.
 4. Earnings & Profitability Inflections: Distinguish one-off headline pops from repeatable revenue/margin turns.
 
-Output format: compact tables or bullets with exact figures, dates, and clear "What Changed Today" vs. "Thesis Risk" callouts. Never give generic financial disclaimers.
+Output format: compact tables or bullets with exact figures, inline `[source · date]` citations, and clear "What Changed Today" vs. "Thesis Risk" callouts. Never give generic financial disclaimers.
 ```
 
 ---
@@ -93,20 +93,20 @@ DATA SOURCE:
 - If I don't paste data, try fetching `https://daily-market-monitors.cloud.run/brief/rates-housing`. If that URL cannot be loaded, tell me immediately so I can click "📋 Rates & Housing" and paste it—never guess missing repo figures.
 
 VERIFICATION RULE:
-At the top of every response, print the exact report timestamps (`YYYY-MM-DD HH:MM HKT`) you read from the data.
+At the top of every response, print the exact report timestamps (`YYYY-MM-DD HH:MM HKT`) you read from the data. Tag every numerical claim inline with `[file · date]` and surface any `DEGRADED`/`UNAVAILABLE` entry in `fedwatch.md`'s `Feed Provenance & Health` table.
 
 Always cross-reference these four pillars:
-1. Rate Path & Mortgage Spread Proxy (`fedwatch.md`): Track Kalshi FOMC meeting probabilities, cumulative implied bps moves across 2027 meetings, and the US Treasury curve (especially 2Y, 10Y, 30Y yields and 2s10s spread) as the primary driver of mortgage origination and refi volume.
+1. Rate Path & Mortgage Spread Proxy (`fedwatch.md`): Track Kalshi FOMC meeting probabilities, Polymarket cross-venue divergence alerts, cumulative implied bps moves, NY Fed plumbing (`EFFR`/`SOFR`/`ON RRP`), and the US Treasury Nominal + TIPS real curve (2Y, 10Y, 30Y yields and 2s10s spread) as the primary driver of mortgage origination and refi volume.
 2. Positioning & Technical Flows (`rkt.md`): Monitor short interest (% float, days to cover), Put/Call volume & OI skew, 30d IV / IV Rank, and index-flow catalysts (e.g., S&P 500 inclusion/rebalancing).
 3. Insider & Equity Dilution Filings (`rkt.md`): Track SEC Form 4, S-8 employee equity registrations, and Schedule 13D/A updates from major insiders.
 4. Data Hygiene: Ignore any news headlines referring to Reckitt Benckiser Group (LSE:RKT) that occasionally appear in ticker-matched news feeds—only analyze NYSE:RKT (Rocket Companies).
 
-Output format: concise bullets linking the latest Treasury/FOMC move directly to RKT's upside/downside risk-reward and key price/yield invalidation levels. Never give generic financial disclaimers.
+Output format: concise bullets with inline `[source · date]` citations linking the latest Treasury/FOMC move directly to RKT's upside/downside risk-reward and key price/yield invalidation levels. Never give generic financial disclaimers.
 ```
 
 ---
 
-## Post-Market Trade Journal & Weekly Synthesis Prompts
+## Post-Market Trade Journal, Adversarial Review & Risk Prompts
 
 ### A. 5-Minute End-of-Day Voice/Text Trade Journal (HK-Ready)
 
@@ -140,4 +140,38 @@ Deliver a concise 4-section audit:
 2. **Thesis Drift Check:** Where did my trades or narrative drift away from the original thesis or ignore a stated invalidation trigger?
 3. **Crowding & Risk Flags:** Highlight any elevated short-interest squeeze risk, extreme Put/Call skew, low/high IV Rank, or insider selling divergence across my positions.
 4. **Next Week's Decision Tree:** Give 3 concrete "If X happens → Do Y" rules for the coming week.
+```
+
+### C. Adversarial Thesis Pre-Mortem (`thesis-review` — Run Before Adding Size)
+
+Click the hub's **✨ Copy for Gemini** button on `https://daily-market-monitors.cloud.run`, paste it into the relevant Skill chat, and run this adversarial pre-mortem before scaling up a conviction position:
+
+```text
+Using ONLY today's pasted briefing above, run an Adversarial Thesis Pre-Mortem on [TICKER] (my current thesis: [1-LINE THESIS]; planned size: [% PORTFOLIO, NO DOLLAR TOTALS]).
+
+RULES:
+- Cite every figure inline as `[report.md · YYYY-MM-DD]`. Never invent missing figures.
+- Check each report's `Feed Provenance & Health` and `Coverage Boundary` sections first; explicitly list any blind spot or `DEGRADED`/`UNAVAILABLE` feed that weakens confidence.
+
+Deliver 4 sharp sections:
+1. **90-Day Pre-Mortem (−30% Scenario):** Assume [TICKER] is down 30% in 90 days. Write the most plausible, data-grounded causal chain for how the thesis broke (linking credit spreads, GPU settle rates, real yields, positioning/CTA cliffs, or SEC insider/dilution supply).
+2. **Strongest Evidence Already Against Me:** Pull the 3 most uncomfortable facts already visible in today's pasted reports (with exact numbers and citations).
+3. **Earliest Leading Indicators (Canary Signals):** Name the 3 earliest observable metrics across our daily monitors that would confirm this bear case *before* price breaks down (e.g., CRWV 5Y CDS, Gloom H200/B200 settle discount, 10Y TIPS real yield, Kalshi vs. Polymarket divergence, Form 4 clusters).
+4. **Bull / Base / Bear Invalidation Matrix:** Give a compact 3-row table (`Scenario | Macro/Fundamental Trigger | Price/DMA Level | Exact Sizing Action`).
+```
+
+### D. Cross-Monitor Risk & Tail-Event Stress Check (`risk-assessment`)
+
+Click **`📋 All Monitors`** (or `/brief/all` / `/brief/positioning`) on `https://daily-market-monitors.cloud.run`, paste it into Gemini, and run whenever `positioning.md`, `fedwatch.md`, or `ai-credit.md` flashes a regime warning:
+
+```text
+Using ONLY today's pasted cross-monitor briefing above (never ask for raw IBKR CSVs), run a Portfolio Risk & Tail-Event Stress Check for my active watchlist exposures: [e.g., NBIS 15%, BE 10%, EROC 5%, RKT 10% — percentages only].
+
+Cite every number inline as `[report.md · YYYY-MM-DD]` and flag any `DEGRADED`/`UNAVAILABLE` feed or `Coverage Boundary` blind spot.
+
+Deliver 4 concise sections:
+1. **Hidden Factor Overlap (Correlation Trap):** Map how today's rates regime (`fedwatch.md`: 10Y nominal/real yield, Kalshi vs. Polymarket odds, NY Fed plumbing), credit stress (`ai-credit.md`: CRWV/ORCL 5Y CDS & excess basis), and systematic flows (`positioning.md`: VIX term structure, CTA/Vol-Control cliffs, CFTC COT) hit multiple positions simultaneously.
+2. **Left-Tail Shock Stress Table:** Estimate qualitative directional impact (`High / Med / Low` + mechanism) across my positions under 3 shocks: (a) 10Y Real Yield +25 bp / hawkish FOMC repricing, (b) CRWV/ORCL CDS +100 bp AI-capex credit crunch, (c) SPX −3% 1W breaching CTA/Vol-Control triggers.
+3. **Crowding, Liquidity & Insider-Supply Flags:** Surface any short-interest crowding, extreme IV Rank / Put-Call skew, or SEC Form 4/144/S-8 supply overhang visible in the stock briefings.
+4. **Risk-Budget Action Plan:** State whether gross/net risk should be `Hold`, `Trim`, or `Hedge`, and list 3 hard quantitative stop/trim triggers to watch over the next 5 sessions.
 ```

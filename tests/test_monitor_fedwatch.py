@@ -1,7 +1,10 @@
 import datetime as dt
+import json
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest import mock
 
 from scripts import monitor_fedwatch as mf
 
@@ -24,11 +27,232 @@ class TestMonitorFedwatch(unittest.TestCase):
         r4, _ = mf.classify_rates_regime(4.10, 1.80, 2.30, 2.28, -10.0, 2.0)
         self.assertEqual(r4, "GOLDILOCKS / CONSTRUCTIVE")
 
-    def test_build_markdown_v2_and_svg(self):
+    def test_parse_polymarket_fomc_payload_and_divergence(self):
+        sample_payload = {
+            "events": [
+                {
+                    "slug": "fed-decision-in-january-20260729233815502",
+                    "title": "Fed Decision in January?",
+                    "closed": False,
+                    "active": True,
+                    "volume": 27261046.0,
+                    "endDate": "2027-01-28T04:59:00Z",
+                    "markets": [
+                        {
+                            "question": "Will the Fed decrease interest rates by 50+ bps after the January 2027 meeting?",
+                            "groupItemTitle": "50+ bps decrease",
+                            "outcomes": '["Yes", "No"]',
+                            "outcomePrices": '["0.0055", "0.9945"]',
+                            "volumeNum": 4450380.0,
+                            "closed": False,
+                        },
+                        {
+                            "question": "Will the Fed decrease interest rates by 25 bps after the January 2027 meeting?",
+                            "groupItemTitle": "25 bps decrease",
+                            "outcomes": '["Yes", "No"]',
+                            "outcomePrices": '["0.0035", "0.9965"]',
+                            "volumeNum": 4982819.0,
+                            "closed": False,
+                        },
+                        {
+                            "question": "Will there be no change in Fed interest rates after the January 2027 meeting?",
+                            "groupItemTitle": "No change",
+                            "outcomes": '["Yes", "No"]',
+                            "outcomePrices": '["0.105", "0.895"]',
+                            "volumeNum": 6093309.0,
+                            "closed": False,
+                        },
+                        {
+                            "question": "Will the Fed increase interest rates by 25 bps after the January 2027 meeting?",
+                            "groupItemTitle": "25 bps increase",
+                            "outcomes": '["Yes", "No"]',
+                            "outcomePrices": '["0.885", "0.115"]',
+                            "volumeNum": 7649798.0,
+                            "closed": False,
+                        },
+                        {
+                            "question": "Will the Fed increase interest rates by 50+ bps after the January 2027 meeting?",
+                            "groupItemTitle": "50+ bps increase",
+                            "outcomes": '["Yes", "No"]',
+                            "outcomePrices": '["0.0065", "0.9935"]',
+                            "volumeNum": 4084738.0,
+                            "closed": False,
+                        },
+                    ],
+                },
+                {
+                    # Closed historical event should be ignored cleanly
+                    "slug": "fed-decision-in-january",
+                    "title": "Fed decision in January?",
+                    "closed": True,
+                    "active": True,
+                    "markets": [],
+                },
+                {
+                    # Open event with one malformed market should count skipped_markets, not guess
+                    "slug": "fed-decision-in-march-2027",
+                    "title": "Fed Decision in March?",
+                    "closed": False,
+                    "active": True,
+                    "endDate": "2027-03-18T03:59:00Z",
+                    "markets": [
+                        {
+                            "question": "Will the Fed decrease interest rates by 25 bps after the March 2027 meeting?",
+                            "groupItemTitle": "25 bps decrease",
+                            "outcomes": '["Yes", "No"]',
+                            "outcomePrices": '["0.10", "0.90"]',
+                            "volumeNum": 100000.0,
+                            "closed": False,
+                        },
+                        {
+                            "question": "Will there be no change in Fed interest rates after the March 2027 meeting?",
+                            "groupItemTitle": "No change",
+                            "outcomes": '["Yes", "No"]',
+                            "outcomePrices": '["0.45", "0.55"]',
+                            "volumeNum": 200000.0,
+                            "closed": False,
+                        },
+                        {
+                            "question": "Will the Fed increase interest rates by 25 bps after the March 2027 meeting?",
+                            "groupItemTitle": "25 bps increase",
+                            "outcomes": '["Yes", "No"]',
+                            "outcomePrices": '["0.45", "0.55"]',
+                            "volumeNum": 250000.0,
+                            "closed": False,
+                        },
+                        {
+                            "question": "Malformed row",
+                            "groupItemTitle": "50+ bps increase",
+                            "outcomes": "not-json",
+                            "outcomePrices": '["0.01", "0.99"]',
+                            "closed": False,
+                        },
+                    ],
+                },
+            ]
+        }
+
+        poly_meetings, stats = mf.parse_polymarket_fomc_payload(sample_payload)
+        self.assertEqual(len(poly_meetings), 2)
+        self.assertEqual(stats["skipped_markets"], 1)
+        self.assertEqual(poly_meetings[0]["label"], "Jan 2027")
+        self.assertEqual(poly_meetings[0]["top_code"], "H25")
+        self.assertIn("$27.3M vol", poly_meetings[0]["volume_tag"])
+        self.assertEqual(poly_meetings[1]["label"], "Mar 2027")
+
+        kalshi_meetings = [
+            {
+                "label": "Jan 2027",
+                "probs": {"C26": 0.5, "C25": 0.5, "H0": 11.2, "H25": 86.3, "H26": 1.5},
+                "top_code": "H25",
+                "base_case": "Hike 25bp (86%)",
+                "expected_bps": 22.0,
+                "liquidity_tag": "Liquid (168k OI)",
+            },
+            {
+                "label": "Mar 2027",
+                "probs": {"C26": 1.5, "C25": 3.0, "H0": 34.2, "H25": 60.9, "H26": 0.4},
+                "top_code": "H25",
+                "base_case": "Hike 25bp (61%)",
+                "expected_bps": 14.0,
+                "liquidity_tag": "Mod (45k OI)",
+            },
+        ]
+        cmp = mf.compare_venue_odds(kalshi_meetings, poly_meetings)
+        self.assertFalse(cmp["Jan 2027"]["divergent"])
+        self.assertTrue(cmp["Mar 2027"]["divergent"])
+        self.assertIn("⚠️", cmp["Mar 2027"]["cell"])
+
+    def test_polymarket_malformed_and_http_error_provenance(self):
+        with self.assertRaises(ValueError):
+            mf.parse_polymarket_fomc_payload({"not_events": []})
+
+        # HTTP 429 -> unavailable, retryable=True
+        states: dict[str, dict] = {}
+        err_429 = urllib.error.HTTPError("https://gamma-api.polymarket.com", 429, "Too Many Requests", {}, None)
+        with mock.patch.object(mf, "http_get", side_effect=err_429):
+            res = mf.fetch_polymarket_fomc_odds(feed_states=states)
+        self.assertEqual(res, [])
+        self.assertEqual(states["polymarket_fomc"]["status"], "unavailable")
+        self.assertIn("rate_limited", states["polymarket_fomc"]["reason"])
+        self.assertTrue(states["polymarket_fomc"]["retryable"])
+
+        # Timeout -> unavailable, retryable=True
+        states_to: dict[str, dict] = {}
+        with mock.patch.object(mf, "http_get", side_effect=TimeoutError("timed out")):
+            res_to = mf.fetch_polymarket_fomc_odds(feed_states=states_to)
+        self.assertEqual(res_to, [])
+        self.assertEqual(states_to["polymarket_fomc"]["reason"], "timeout")
+        self.assertTrue(states_to["polymarket_fomc"]["retryable"])
+
+        # Malformed JSON -> unavailable, retryable=True
+        states_bad: dict[str, dict] = {}
+        with mock.patch.object(mf, "http_get", return_value=b"{bad json"):
+            res_bad = mf.fetch_polymarket_fomc_odds(feed_states=states_bad)
+        self.assertEqual(res_bad, [])
+        self.assertEqual(states_bad["polymarket_fomc"]["status"], "unavailable")
+        self.assertIn("malformed_payload", states_bad["polymarket_fomc"]["reason"])
+        self.assertTrue(states_bad["polymarket_fomc"]["retryable"])
+
+        # HTTP 404 -> unavailable, retryable=False
+        states_404: dict[str, dict] = {}
+        err_404 = urllib.error.HTTPError("https://gamma-api.polymarket.com", 404, "Not Found", {}, None)
+        with mock.patch.object(mf, "http_get", side_effect=err_404):
+            mf.fetch_polymarket_fomc_odds(feed_states=states_404)
+        self.assertFalse(states_404["polymarket_fomc"]["retryable"])
+
+        # Valid JSON via mock http_get -> ok
+        states_ok: dict[str, dict] = {}
+        ok_body = json.dumps(
+            {
+                "events": [
+                    {
+                        "slug": "fed-decision-in-january-2027",
+                        "title": "Fed Decision in January?",
+                        "closed": False,
+                        "active": True,
+                        "volume": 1200000.0,
+                        "markets": [
+                            {
+                                "question": "Will the Fed decrease interest rates by 25 bps after the January 2027 meeting?",
+                                "groupItemTitle": "25 bps decrease",
+                                "outcomes": '["Yes", "No"]',
+                                "outcomePrices": '["0.10", "0.90"]',
+                                "volumeNum": 400000.0,
+                                "closed": False,
+                            },
+                            {
+                                "question": "Will there be no change in Fed interest rates after the January 2027 meeting?",
+                                "groupItemTitle": "No change",
+                                "outcomes": '["Yes", "No"]',
+                                "outcomePrices": '["0.20", "0.80"]',
+                                "volumeNum": 400000.0,
+                                "closed": False,
+                            },
+                            {
+                                "question": "Will the Fed increase interest rates by 25 bps after the January 2027 meeting?",
+                                "groupItemTitle": "25 bps increase",
+                                "outcomes": '["Yes", "No"]',
+                                "outcomePrices": '["0.70", "0.30"]',
+                                "volumeNum": 400000.0,
+                                "closed": False,
+                            },
+                        ],
+                    }
+                ]
+            }
+        ).encode("utf-8")
+        with mock.patch.object(mf, "http_get", return_value=ok_body):
+            res_ok = mf.fetch_polymarket_fomc_odds(feed_states=states_ok)
+        self.assertEqual(len(res_ok), 1)
+        self.assertEqual(states_ok["polymarket_fomc"]["status"], "ok")
+
+    def test_build_markdown_v2_polymarket_provenance_and_svg(self):
         meetings = [
             {
                 "label": "Jan 2027",
                 "probs": {"C26": 0.5, "C25": 0.5, "H0": 11.2, "H25": 86.3, "H26": 1.5},
+                "top_code": "H25",
                 "base_case": "Hike 25bp (86%)",
                 "expected_bps": 22.0,
                 "liquidity_tag": "Liquid (168k OI)",
@@ -36,9 +260,30 @@ class TestMonitorFedwatch(unittest.TestCase):
             {
                 "label": "Mar 2027",
                 "probs": {"C26": 1.5, "C25": 3.0, "H0": 34.2, "H25": 60.9, "H26": 0.5},
+                "top_code": "H25",
                 "base_case": "Hike 25bp (61%)",
                 "expected_bps": 14.0,
                 "liquidity_tag": "Mod (45k OI)",
+            },
+        ]
+        polymarket = [
+            {
+                "label": "Jan 2027",
+                "probs": {"C26": 0.5, "C25": 0.4, "H0": 10.5, "H25": 88.0, "H26": 0.6},
+                "top_code": "H25",
+                "base_case": "Hike 25bp (88%)",
+                "expected_bps": 22.0,
+                "volume_usd": 27_300_000.0,
+                "volume_tag": "$27.3M vol",
+            },
+            {
+                "label": "Mar 2027",
+                "probs": {"C26": 1.0, "C25": 8.0, "H0": 48.0, "H25": 42.0, "H26": 1.0},
+                "top_code": "H0",
+                "base_case": "Hold (48%)",
+                "expected_bps": 8.5,
+                "volume_usd": 1_600_000.0,
+                "volume_tag": "$1.6M vol",
             },
         ]
         series_60d = [
@@ -75,17 +320,44 @@ class TestMonitorFedwatch(unittest.TestCase):
             "TLT": {"price": "79.67", "perf1w": "-1.1%", "perf4w": "-2.2%", "perfYtd": "-8.6%", "sma200": "-4.2%", "volatility4w": "0.64%"},
             "RKT": {"price": "12.50", "perf1w": "-2.0%", "perf4w": "-8.0%", "perfYtd": "-15.0%", "sma200": "-12.0%", "volatility4w": "3.20%"},
         }
+        feed_states = {
+            "kalshi_fomc": mf.make_feed_state("Kalshi (`KXFEDDECISION`)", "ok", as_of="live", detail="2 open meetings"),
+            "polymarket_fomc": mf.make_feed_state("Polymarket (`gamma-api`)", "ok", as_of="live", detail="2 open meetings (live-only)"),
+            "fed_news": mf.make_feed_state("Google News RSS (`Fed/FOMC`)", "unavailable", reason="rate_limited (HTTP 429)", retryable=True),
+        }
         md, overlay = mf.build_markdown(
             meetings, treasury, [], dt.datetime(2026, 12, 26, 12, 0, tzinfo=dt.timezone.utc),
             plumbing=plumbing, tape=tape, chart_url="https://example.com/fedwatch-trend.svg",
+            polymarket=polymarket, feed_states=feed_states,
         )
         self.assertIn("**Rates Regime: `REAL-RATE SHOCK (5%+ UST)`**", md)
         self.assertIn("Nominal **5.04%** = Real **2.87%** + BE **2.17%**", md)
         self.assertIn("ON RRP **$0.85B**", md)
         self.assertIn("RRP buffer drained", md)
+        self.assertIn("Polymarket Cross-Check", md)
+        self.assertIn("Cross-Venue Divergence (Kalshi vs. Polymarket)", md)
         self.assertIn("Portfolio Rates-Transmission Tape", md)
-        self.assertIn("Coverage Boundary — What Free Public Data Cannot Observe", md)
+        self.assertIn("### 5. Feed Provenance & Health", md)
+        self.assertIn("rate_limited (HTTP 429)", md)
+        self.assertIn("| `UNAVAILABLE` | — | rate_limited (HTTP 429) | yes |", md)
+        self.assertIn("### 6. Coverage Boundary — What Free Public Data Cannot Observe", md)
         self.assertEqual(overlay["regime"], "REAL-RATE SHOCK (5%+ UST)")
+
+        # Kalshi empty + Polymarket present -> graceful Polymarket fallback table
+        md_fallback, _ = mf.build_markdown(
+            [], None, [], dt.datetime(2026, 12, 26, 12, 0, tzinfo=dt.timezone.utc),
+            polymarket=polymarket,
+        )
+        self.assertIn("Polymarket live cross-check fallback", md_fallback)
+        self.assertIn("**Jan 2027**", md_fallback)
+        self.assertIn("### 5. Feed Provenance & Health", md_fallback)
+        self.assertIn("Coverage Boundary — What Free Public Data Cannot Observe", md_fallback)
+
+        # Total graceful degradation with all empty inputs
+        md_empty, _ = mf.build_markdown([], None, [], dt.datetime(2026, 12, 26, 12, 0, tzinfo=dt.timezone.utc))
+        self.assertIn("_FOMC rate probabilities temporarily unavailable._", md_empty)
+        self.assertIn("`UNAVAILABLE`", md_empty)
+        self.assertIn("Coverage Boundary — What Free Public Data Cannot Observe", md_empty)
 
         with tempfile.TemporaryDirectory() as tmp:
             svg_p = Path(tmp) / "fedwatch.svg"
