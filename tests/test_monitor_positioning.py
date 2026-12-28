@@ -299,6 +299,128 @@ class TestMonitorPositioning(unittest.TestCase):
         self.assertFalse(st["tauric_credit_oas"]["retryable"])
         self.assertFalse(st["tauric_vts"]["retryable"])
 
+    def test_pm_scorecard_spec_bounds_edge_cases_and_monotonicity(self):
+        max_bull = {
+            "vix_ratio": 0.80, "vix9d_ratio": 0.85, "vix1d": 10.5,
+            "cor1m": 22.0, "disp_spread": 10.0, "vxn_spread": 2.0, "corr_pinch": False,
+            "skew": 128.0, "vvix": 82.0,
+            "equity_pc": 0.85, "equity_pc_5d": 0.78, "spx_pc": 0.70, "vix_oi_cp": 1.4,
+            "weighted_cta": 40, "eq_cta": 35, "shock_down15_delta": -5, "has_cliff": False,
+            "vol_ctrl_flow": "MECHANICAL BUYING", "vol_ctrl_alloc": 85.0, "vol_ctrl_delta_5d": 5.5, "vol_ctrl_be": 0.90,
+            "smh_sma200": 8.0, "mtum_sma200": 6.0, "sphb_splv_1w": 1.2, "rsp_spy_1m": 0.4,
+            "es_cot_pct": 10.0, "rty_cot_pct": 40.0, "vix_cot_pct": 55.0, "jpy_lev_net": -15000,
+            "spy_rel_vol": 1.05, "real_10y": 1.80, "orcl_cds": 120.0, "crwv_cds": 450.0,
+            "move_spot": 80.0, "ccc_oas_bp": 650.0,
+        }
+        res_bull = mp.build_pm_positioning_scorecard(max_bull)
+        self.assertEqual(res_bull["total"], mp.SCORECARD_MAX_SCORE)
+        self.assertEqual(res_bull["max_score"], 12)
+        self.assertEqual(res_bull["min_score"], -17)
+        self.assertFalse(res_bull["forced_unwind"])
+        self.assertEqual(res_bull["missing_signals"], [])
+        self.assertIn("EXPAND GROSS", res_bull["call"])
+
+        max_bear = {
+            "vix_ratio": 1.05, "vix9d_ratio": 1.12, "vix1d": 32.0,
+            "cor1m": 8.5, "disp_spread": 22.0, "vxn_spread": 8.0, "corr_pinch": True,
+            "skew": 155.0, "vvix": 118.0,
+            "equity_pc": 0.42, "equity_pc_5d": 0.45, "spx_pc": 0.85, "vix_oi_cp": 2.6,
+            "weighted_cta": -45, "eq_cta": -50, "shock_down15_delta": -25, "has_cliff": True,
+            "vol_ctrl_flow": "FORCED SELLING", "vol_ctrl_alloc": 40.0, "vol_ctrl_delta_5d": -8.0, "vol_ctrl_be": 0.45,
+            "smh_sma200": -14.0, "mtum_sma200": -8.0, "sphb_splv_1w": -2.5, "rsp_spy_1m": -2.0,
+            "es_cot_pct": 60.0, "rty_cot_pct": 92.0, "vix_cot_pct": 12.0, "jpy_lev_net": 50000,
+            "spy_rel_vol": 0.40, "real_10y": 2.75, "orcl_cds": 350.0, "crwv_cds": 1150.0,
+            "move_spot": 115.0, "ccc_oas_bp": 1350.0,
+        }
+        res_bear = mp.build_pm_positioning_scorecard(max_bear)
+        self.assertEqual(res_bear["total"], mp.SCORECARD_MIN_SCORE)
+        self.assertTrue(res_bear["forced_unwind"])
+        self.assertEqual(len(res_bear["forced_unwind_reasons"]), 2)
+        self.assertIn("MAX DEFENSIVE", res_bear["call"])
+
+        # Empty / all-None input never crashes and scores neutrally with missing-signal audit list
+        res_empty = mp.build_pm_positioning_scorecard({})
+        self.assertEqual(res_empty["total"], 0)
+        self.assertIn("NEUTRAL / SELECTIVE", res_empty["call"])
+        self.assertGreaterEqual(len(res_empty["missing_signals"]), 7)
+
+        # Falsy-zero & missing-data fidelity checks (spec Section 2)
+        cot_zero = mp.build_pm_positioning_scorecard({"es_cot_pct": 0.0, "rty_cot_pct": 50.0, "vix_cot_pct": 50.0})
+        cot_row = dict((r[0], r[2]) for r in cot_zero["rows"])
+        self.assertEqual(cot_row["CFTC Fast-Money & Carry COT"], 1)
+
+        # jpy_lev_net is context-only and must not alter score
+        cot_jpy = mp.build_pm_positioning_scorecard({"es_cot_pct": 0.0, "rty_cot_pct": 50.0, "vix_cot_pct": 50.0, "jpy_lev_net": -120000})
+        self.assertEqual(cot_jpy["total"], cot_zero["total"])
+
+        # Missing rsp_spy_1m cannot falsely award +2 in Signal 7
+        s7_missing = mp.build_pm_positioning_scorecard({"smh_sma200": 8.0, "mtum_sma200": 6.0, "rsp_spy_1m": None})
+        s7_scores = dict((r[0], r[2]) for r in s7_missing["rows"])
+        self.assertEqual(s7_scores["Factor, Breadth & Pod Tape"], 0)
+
+        # Missing cor1m still respects vxn_spread >= 6.0 in Signal 2
+        s2_vxn = mp.build_pm_positioning_scorecard({"cor1m": None, "vxn_spread": 6.5})
+        s2_scores = dict((r[0], r[2]) for r in s2_vxn["rows"])
+        self.assertEqual(s2_scores["Dispersion / Correlation Pinch"], -1)
+
+        # Circuit breaker overrides even a max-bullish setup
+        cb_vix = mp.build_pm_positioning_scorecard({**max_bull, "vix_ratio": 1.00})
+        self.assertTrue(cb_vix["forced_unwind"])
+        self.assertIn("MAX DEFENSIVE", cb_vix["call"])
+        cb_vc = mp.build_pm_positioning_scorecard({**max_bull, "vol_ctrl_flow": "FORCED SELLING"})
+        self.assertTrue(cb_vc["forced_unwind"])
+        self.assertIn("MAX DEFENSIVE", cb_vc["call"])
+
+        # All 5 directive bands at exact boundary scores (+5, +4, +2, +1, -2, -3, -9, -10)
+        # Construct exact totals by toggling clean orthogonal signals
+        base_zero = {
+            "vix_ratio": 0.92, "cor1m": 17.0, "skew": 140.0, "vvix": 95.0,
+            "equity_pc": 0.52, "weighted_cta": 0, "vol_ctrl_flow": "NEUTRAL",
+            "smh_sma200": -2.0, "mtum_sma200": -1.0, "es_cot_pct": 50.0,
+            "spy_rel_vol": 1.0, "real_10y": 1.5, "orcl_cds": 100.0,
+        }
+        self.assertEqual(mp.build_pm_positioning_scorecard(base_zero)["total"], 0)
+        self.assertIn("NEUTRAL", mp.build_pm_positioning_scorecard(base_zero)["call"])
+        # +1 -> NEUTRAL; +2 -> CONSTRUCTIVE; +4 -> CONSTRUCTIVE; +5 -> EXPAND
+        self.assertIn("NEUTRAL", mp.build_pm_positioning_scorecard({**base_zero, "vix_ratio": 0.88})["call"])
+        self.assertIn("CONSTRUCTIVE", mp.build_pm_positioning_scorecard({**base_zero, "vix_ratio": 0.80})["call"])
+        self.assertIn("CONSTRUCTIVE", mp.build_pm_positioning_scorecard({**base_zero, "vix_ratio": 0.80, "equity_pc": 0.85})["call"])
+        self.assertIn("EXPAND", mp.build_pm_positioning_scorecard({**base_zero, "vix_ratio": 0.80, "equity_pc": 0.85, "cor1m": 22.0})["call"])
+        # -2 -> NEUTRAL; -3 -> DEFENSIVE; -9 -> DEFENSIVE; -10 -> MAX DEFENSIVE (even without forced_unwind)
+        self.assertIn("NEUTRAL", mp.build_pm_positioning_scorecard({**base_zero, "corr_pinch": True})["call"])
+        self.assertIn("DEFENSIVE / HEDGED", mp.build_pm_positioning_scorecard({**base_zero, "corr_pinch": True, "skew": 152.0})["call"])
+        bear_minus_9 = {
+            **base_zero,
+            "vix_ratio": 0.96,           # -1 (no forced_unwind)
+            "corr_pinch": True,          # -2
+            "skew": 155.0, "vvix": 115.0,  # -2
+            "has_cliff": True, "shock_down15_delta": -25,  # -2
+            "real_10y": 2.70, "orcl_cds": 300.0,  # -2
+        }
+        r_m9 = mp.build_pm_positioning_scorecard(bear_minus_9)
+        self.assertEqual(r_m9["total"], -9)
+        self.assertFalse(r_m9["forced_unwind"])
+        self.assertIn("DEFENSIVE / HEDGED", r_m9["call"])
+        r_m10 = mp.build_pm_positioning_scorecard({**bear_minus_9, "vix_cot_pct": 15.0})
+        self.assertEqual(r_m10["total"], -10)
+        self.assertFalse(r_m10["forced_unwind"])
+        self.assertIn("MAX DEFENSIVE", r_m10["call"])
+
+        # Monotonicity audit: worsening bearish inputs must never increase total score
+        for key, sequence in (
+            ("vix_ratio", [0.78, 0.85, 0.92, 0.97, 1.05]),
+            ("skew", [125.0, 140.0, 155.0]),
+            ("vvix", [80.0, 100.0, 115.0]),
+            ("smh_sma200", [10.0, -2.0, -12.0]),
+            ("real_10y", [1.50, 2.20, 2.75]),
+            ("move_spot", [75.0, 95.0, 115.0]),
+            ("orcl_cds", [100.0, 200.0, 320.0]),
+            ("crwv_cds", [400.0, 700.0, 1100.0]),
+            ("ccc_oas_bp", [600.0, 900.0, 1300.0]),
+        ):
+            scores = [mp.build_pm_positioning_scorecard({**max_bull, key: v})["total"] for v in sequence]
+            self.assertEqual(scores, sorted(scores, reverse=True), f"Non-monotonic total for {key}: {scores}")
+
 
 if __name__ == "__main__":
     unittest.main()

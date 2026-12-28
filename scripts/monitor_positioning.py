@@ -1278,17 +1278,23 @@ def classify_positioning_regime(
     )
 
 
+SCORECARD_MIN_SCORE = -17
+SCORECARD_MAX_SCORE = 12
+
+
 def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
-    """Nine-signal hedge fund PM Gross/Net sizing scorecard (-2..+2 per signal)."""
+    """Nine-signal hedge fund PM Gross/Net sizing scorecard (spec: docs/positioning-scorecard-spec.md)."""
     rows: list[tuple[str, str, int, str]] = []
+    missing_signals: list[str] = []
 
     def add(name: str, live: str, score: int, why: str) -> None:
         rows.append((name, live, max(-2, min(2, score)), why))
 
-    # 1. Vol Term Structure
+    # 1. Vol Term Structure [-2, +2]
     vr, v9r = ctx.get("vix_ratio"), ctx.get("vix9d_ratio")
     if vr is None:
         sc = 0
+        missing_signals.append("Vol Term Structure")
     elif vr >= 1.02 or (v9r is not None and v9r >= 1.08):
         sc = -2
     elif vr >= 0.95:
@@ -1299,37 +1305,59 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         sc = 1
     else:
         sc = 0
-    add("Vol Term Structure", f"VIX/VIX3M {_f(vr, '.3f')} · VIX9D/VIX {_f(v9r, '.2f', 'x')} · VIX1D {_f(ctx.get('vix1d'), '.2f')}", sc, "Steep contango funds carry; >1.0 triggers forced vol-control selling")
+    add(
+        "Vol Term Structure",
+        f"VIX/VIX3M {_f(vr, '.3f')} · VIX9D/VIX {_f(v9r, '.2f', 'x')} · VIX1D {_f(ctx.get('vix1d'), '.2f')}",
+        sc,
+        "Steep contango funds carry; >1.0 triggers forced vol-control selling",
+    )
 
-    # 2. Dispersion & Implied Correlation Pinch
+    # 2. Dispersion & Implied Correlation Pinch [-2, +1]
     c1, dsp, vxns = ctx.get("cor1m"), ctx.get("disp_spread"), ctx.get("vxn_spread")
-    if ctx.get("corr_pinch"):
+    corr_pinch = bool(ctx.get("corr_pinch"))
+    if corr_pinch:
         sc = -2
-    elif c1 is not None and (c1 <= 16.0 or (vxns is not None and vxns >= 6.0)):
+    elif (c1 is not None and c1 <= 16.0) or (vxns is not None and vxns >= 6.0):
         sc = -1
     elif c1 is not None and 18.0 <= c1 <= 28.0:
         sc = 1
     else:
         sc = 0
-    add("Dispersion / Correlation Pinch", f"COR1M {_f(c1, '.1f', '%')} · DSPX−VIX {_f(dsp, '+.1f')} pts · VXN−VIX {_f(vxns, '+.1f')} pts", sc, "Single-digit COR1M = dispersion pods pinning VIX; violent snapback risk")
+        if c1 is None and vxns is None:
+            missing_signals.append("Dispersion / Correlation Pinch")
+    add(
+        "Dispersion / Correlation Pinch",
+        f"COR1M {_f(c1, '.1f', '%')} · DSPX−VIX {_f(dsp, '+.1f')} pts · VXN−VIX {_f(vxns, '+.1f')} pts",
+        sc,
+        "Single-digit COR1M = dispersion pods pinning VIX; violent snapback risk",
+    )
 
-    # 3. Tail Skew & Vol-of-Vol
+    # 3. Tail Skew & Vol-of-Vol [-2, +1]
     sk, vv = ctx.get("skew"), ctx.get("vvix")
     sc = 0
-    if sk is not None and sk >= 150:
-        sc -= 1
-    if vv is not None and vv >= 110:
-        sc -= 1
-    if sk is not None and sk < 135 and (vv is None or vv < 92):
-        sc = 1
-    add("Dealer Vol-of-Vol & Tail Skew", f"VVIX {_f(vv, '.1f')} · SKEW {_f(sk, '.1f')}", sc, "High SKEW + low VIX = institutions paying up for crash tails")
+    if sk is None and vv is None:
+        missing_signals.append("Dealer Vol-of-Vol & Tail Skew")
+    else:
+        if sk is not None and sk >= 150.0:
+            sc -= 1
+        if vv is not None and vv >= 110.0:
+            sc -= 1
+        if sc == 0 and sk is not None and sk < 135.0 and (vv is None or vv < 92.0):
+            sc = 1
+    add(
+        "Dealer Vol-of-Vol & Tail Skew",
+        f"VVIX {_f(vv, '.1f')} · SKEW {_f(sk, '.1f')}",
+        sc,
+        "High SKEW + low VIX = institutions paying up for crash tails",
+    )
 
-    # 4. Options Put/Call & OI Split
+    # 4. Options Put/Call & OI Split [-1, +2]
     eq_pc, spx_pc, vix_cp = ctx.get("equity_pc"), ctx.get("spx_pc"), ctx.get("vix_oi_cp")
     if eq_pc is None:
         sc, live = 0, "CBOE daily options stats unavailable"
+        missing_signals.append("Options Sentiment Split")
     else:
-        if eq_pc <= 0.48 and (spx_pc or 0) >= 0.78:
+        if eq_pc <= 0.48 and spx_pc is not None and spx_pc >= 0.78:
             sc = -1
         elif eq_pc >= 0.80:
             sc = 2  # contrarian retail fear washout
@@ -1337,12 +1365,26 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
             sc = 1
         else:
             sc = 0
-        live = f"Equity P/C {eq_pc:.2f} (5D {_f(ctx.get('equity_pc_5d'), '.2f')}) vs SPX P/C {_f(spx_pc, '.2f')} · VIX Call/Put OI {_f(vix_cp, '.2f', 'x')}"
-    add("Options Sentiment Split", live, sc, "Eq P/C <0.48 = retail call froth; >0.80 = contrarian capitulation")
+        live = (
+            f"Equity P/C {eq_pc:.2f} (5D {_f(ctx.get('equity_pc_5d'), '.2f')}) "
+            f"vs SPX P/C {_f(spx_pc, '.2f')} · VIX Call/Put OI {_f(vix_cp, '.2f', 'x')}"
+        )
+    add(
+        "Options Sentiment Split",
+        live,
+        sc,
+        "Eq P/C <0.48 = retail call froth; >0.80 = contrarian capitulation",
+    )
 
-    # 5. CTA Level vs Cliff Convexity
-    w_cta, d_down15, cliff = ctx.get("weighted_cta", 0), ctx.get("shock_down15_delta", 0), ctx.get("has_cliff", False)
-    if cliff and d_down15 <= -20:
+    # 5. CTA Level vs Cliff Convexity [-2, +1]
+    w_cta = ctx.get("weighted_cta")
+    eq_cta = ctx.get("eq_cta")
+    d_down15 = ctx.get("shock_down15_delta")
+    cliff = bool(ctx.get("has_cliff"))
+    if w_cta is None:
+        sc = 0
+        missing_signals.append("CTA Trend vs. Cliff Convexity")
+    elif cliff and d_down15 is not None and d_down15 <= -20:
         sc = -2
     elif cliff or w_cta <= -30:
         sc = -1
@@ -1350,46 +1392,96 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         sc = 1
     else:
         sc = 0
-    add("CTA Trend vs. Cliff Convexity", f"Notional-Wt CTA {w_cta:+d} (Eq-Wt {ctx.get('eq_cta', 0):+d}) · -1.5% tape Δ {d_down15:+d}", sc, "Negative convexity when spot sits <1.5% above 50D/200D sell triggers")
+    w_cta_s = f"{w_cta:+d}" if isinstance(w_cta, int) else _f(w_cta, "+.0f")
+    eq_cta_s = f"{eq_cta:+d}" if isinstance(eq_cta, int) else _f(eq_cta, "+.0f")
+    d15_s = f"{d_down15:+d}" if isinstance(d_down15, int) else _f(d_down15, "+.0f")
+    add(
+        "CTA Trend vs. Cliff Convexity",
+        f"Notional-Wt CTA {w_cta_s} (Eq-Wt {eq_cta_s}) · -1.5% tape Δ {d15_s}",
+        sc,
+        "Negative convexity when spot sits <1.5% above 50D/200D sell triggers",
+    )
 
-    # 6. Vol-Control Marginal Flow
+    # 6. Vol-Control Marginal Flow [-2, +2]
     vcf, d5 = ctx.get("vol_ctrl_flow"), ctx.get("vol_ctrl_delta_5d")
-    if vcf == "FORCED SELLING":
+    if not vcf:
+        sc = 0
+        missing_signals.append("Vol-Control Marginal Flow")
+    elif vcf == "FORCED SELLING":
         sc = -2
     elif vcf == "MECHANICAL BUYING":
         sc = 2 if (d5 is not None and d5 >= 4.0) else 1
     else:
         sc = 0
-    add("Vol-Control Marginal Flow", f"`{vcf}` · Alloc {_f(ctx.get('vol_ctrl_alloc'), '.0f', '%')} (5D proj {_f(d5, '+.1f', 'pp')} · BE ±{_f(ctx.get('vol_ctrl_be'), '.2f', '%/d')})", sc, "1W RV << 1M RV creates steady mechanical daily re-leveraging bid")
+    add(
+        "Vol-Control Marginal Flow",
+        f"`{vcf or 'UNAVAILABLE'}` · Alloc {_f(ctx.get('vol_ctrl_alloc'), '.0f', '%')} "
+        f"(5D proj {_f(d5, '+.1f', 'pp')} · BE ±{_f(ctx.get('vol_ctrl_be'), '.2f', '%/d')})",
+        sc,
+        "1W RV << 1M RV creates steady mechanical daily re-leveraging bid",
+    )
 
-    # 7. Factor, Breadth & Pod-Shop Tape
-    smh200, mtum200, hb1w = ctx.get("smh_sma200"), ctx.get("mtum_sma200"), ctx.get("sphb_splv_1w")
+    # 7. Factor, Breadth & Pod-Shop Tape [-2, +2]
+    smh200 = ctx.get("smh_sma200")
+    mtum200 = ctx.get("mtum_sma200")
+    hb1w = ctx.get("sphb_splv_1w")
+    rsp1m = ctx.get("rsp_spy_1m")
     if (smh200 is not None and smh200 <= -10.0) or (mtum200 is not None and mtum200 <= -5.0):
         sc = -2 if (hb1w is not None and hb1w < -1.5) else -1
-    elif (smh200 or 0) > 0 and (mtum200 or 0) > 0 and (ctx.get("rsp_spy_1m") or 0) >= -0.5:
+    elif (
+        smh200 is not None
+        and smh200 > 0
+        and mtum200 is not None
+        and mtum200 > 0
+        and rsp1m is not None
+        and rsp1m >= -0.5
+    ):
         sc = 2
     else:
         sc = 0
-    add("Factor, Breadth & Pod Tape", f"SMH {_f(smh200, '+.1f', '%')} 200D · MTUM {_f(mtum200, '+.1f', '%')} 200D · SPHB−SPLV 1W {_f(hb1w, '+.2f', '%')}", sc, "Pod-shop momentum/AI unwind beneath calm headline index")
+        if smh200 is None and mtum200 is None:
+            missing_signals.append("Factor, Breadth & Pod Tape")
+    add(
+        "Factor, Breadth & Pod Tape",
+        f"SMH {_f(smh200, '+.1f', '%')} 200D · MTUM {_f(mtum200, '+.1f', '%')} 200D · SPHB−SPLV 1W {_f(hb1w, '+.2f', '%')}",
+        sc,
+        "Pod-shop momentum/AI unwind beneath calm headline index",
+    )
 
-    # 8. CFTC Futures & Carry Positioning
-    vix_pct, rty_pct = ctx.get("vix_cot_pct"), ctx.get("rty_cot_pct")
+    # 8. CFTC Futures & Carry Positioning [-2, +1]
+    es_pct = ctx.get("es_cot_pct")
+    vix_pct = ctx.get("vix_cot_pct")
+    rty_pct = ctx.get("rty_cot_pct")
+    jpy_net = ctx.get("jpy_lev_net")
     sc = 0
-    if vix_pct is not None and vix_pct <= 20:
-        sc -= 1  # crowded short VIX futures
-    if rty_pct is not None and rty_pct >= 85:
-        sc -= 1  # fast-money near 52W least-short despite IWM < 200D
-    elif (ctx.get("es_cot_pct") or 50) <= 25:
-        sc += 1
-    add("CFTC Fast-Money & Carry COT", f"ES {_f(ctx.get('es_cot_pct'), '.0f')}th · RTY {_f(rty_pct, '.0f')}th · VIX {_f(vix_pct, '.0f')}th · JPY Net {ctx.get('jpy_lev_net', 0):+,}", sc, "Crowded short VIX (<20th) or unhedged RTY (>85th) / JPY carry risk")
+    if es_pct is None and rty_pct is None and vix_pct is None:
+        missing_signals.append("CFTC Fast-Money & Carry COT")
+    else:
+        if vix_pct is not None and vix_pct <= 20.0:
+            sc -= 1  # crowded short VIX futures
+        if rty_pct is not None and rty_pct >= 85.0:
+            sc -= 1  # fast-money near 52W least-short despite IWM < 200D
+        elif es_pct is not None and es_pct <= 25.0:
+            sc += 1
+    jpy_s = f"{jpy_net:+,}" if isinstance(jpy_net, int) else _f(jpy_net, "+,.0f")
+    add(
+        "CFTC Fast-Money & Carry COT",
+        f"ES {_f(es_pct, '.0f')}th · RTY {_f(rty_pct, '.0f')}th · VIX {_f(vix_pct, '.0f')}th · JPY Net {jpy_s} _(ctx)_",
+        sc,
+        "Crowded short VIX (≤20th) or unhedged RTY (≥85th); washed-out ES (≤25th) adds +1; JPY shown for carry context",
+    )
 
-    # 9. Liquidity, Real-Rate, Bond-Vol & Credit Veto
+    # 9. Liquidity, Real-Rate, Bond-Vol & Credit Veto [-2, 0]
     relv, r10, orcl, crwv = ctx.get("spy_rel_vol"), ctx.get("real_10y"), ctx.get("orcl_cds"), ctx.get("crwv_cds")
     move_spot, ccc_oas = ctx.get("move_spot"), ctx.get("ccc_oas_bp")
     sc = 0
     if (r10 is not None and r10 >= 2.50) or (move_spot is not None and move_spot >= 105.0):
         sc -= 1
-    if (orcl is not None and orcl >= 250) or (crwv is not None and crwv >= 800) or (ccc_oas is not None and ccc_oas >= 1000.0):
+    if (
+        (orcl is not None and orcl >= 250.0)
+        or (crwv is not None and crwv >= 800.0)
+        or (ccc_oas is not None and ccc_oas >= 1000.0)
+    ):
         sc -= 1
     if relv is not None and relv < 0.50 and sc == 0:
         sc = -1
@@ -1402,21 +1494,42 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         veto_parts.append(f"MOVE {move_spot:.1f}")
     if ccc_oas is not None:
         veto_parts.append(f"CCC OAS {ccc_oas:,.0f} bp")
-    add("Liquidity, Real-Rate & Credit Veto", " · ".join(veto_parts), sc, "Thin tape + 2.5%+ real rates / MOVE >=105 + wide AI CDS / CCC OAS cap high-beta gross")
+    add(
+        "Liquidity, Real-Rate & Credit Veto",
+        " · ".join(veto_parts),
+        sc,
+        "Thin tape + 2.5%+ real rates / MOVE >=105 + wide AI CDS / CCC OAS cap high-beta gross",
+    )
 
     total = sum(r[2] for r in rows)
-    forced_unwind = bool((vr is not None and vr >= 1.0) or vcf == "FORCED SELLING")
-    if total >= 5 and not forced_unwind:
-        call = "EXPAND GROSS & NET (+15-25% BETA) — PRESS BREAKOUTS"
-    elif total >= 2 and not forced_unwind:
-        call = "CONSTRUCTIVE — HOLD CORE GROSS, ADD ON 20D PULLBACKS"
-    elif total >= -2 and not forced_unwind:
-        call = "NEUTRAL / SELECTIVE — CAP GROSS, TIGHT NET, OWN INDEX HEDGES"
-    elif total >= -9 and not forced_unwind:
-        call = "DEFENSIVE / HEDGED — TRIM HIGH-BETA GROSS, TIGHT NET, OWN CHEAP INDEX PUTS"
-    else:
+    forced_unwind_reasons: list[str] = []
+    if vr is not None and vr >= 1.0:
+        forced_unwind_reasons.append(f"VIX/VIX3M {vr:.3f} >= 1.00")
+    if vcf == "FORCED SELLING":
+        forced_unwind_reasons.append("Vol-Control FORCED SELLING")
+    forced_unwind = bool(forced_unwind_reasons)
+
+    if forced_unwind or total <= -10:
         call = "MAX DEFENSIVE / DE-GROSS — FORCED LIQUIDATION GUARD"
-    return {"rows": rows, "total": total, "max": 18, "call": call}
+    elif total >= 5:
+        call = "EXPAND GROSS & NET (+15-25% BETA) — PRESS BREAKOUTS"
+    elif total >= 2:
+        call = "CONSTRUCTIVE — HOLD CORE GROSS, ADD ON 20D PULLBACKS"
+    elif total >= -2:
+        call = "NEUTRAL / SELECTIVE — CAP GROSS, TIGHT NET, OWN INDEX HEDGES"
+    else:
+        call = "DEFENSIVE / HEDGED — TRIM HIGH-BETA GROSS, TIGHT NET, OWN CHEAP INDEX PUTS"
+    return {
+        "rows": rows,
+        "total": total,
+        "min_score": SCORECARD_MIN_SCORE,
+        "max_score": SCORECARD_MAX_SCORE,
+        "max": SCORECARD_MAX_SCORE,
+        "forced_unwind": forced_unwind,
+        "forced_unwind_reasons": forced_unwind_reasons,
+        "missing_signals": missing_signals,
+        "call": call,
+    }
 
 
 def update_history_csv(history_path: Path, row: dict[str, Any]) -> list[dict[str, str]]:
@@ -1788,7 +1901,7 @@ def build_markdown(
             "es_cot_pct": es_pct,
             "rty_cot_pct": rty_cot["lev_52w_pct"] if rty_cot else None,
             "vix_cot_pct": vix_cot["lev_52w_pct"] if vix_cot else None,
-            "jpy_lev_net": jpy_cot["lev_net"] if jpy_cot else 0,
+            "jpy_lev_net": jpy_cot["lev_net"] if jpy_cot else None,
             "spy_rel_vol": spy_rel_vol,
             "real_10y": cross_context.get("real_10y"),
             "orcl_cds": cross_context.get("orcl_cds"),
@@ -1798,13 +1911,18 @@ def build_markdown(
         }
     )
 
+    unwind_suffix = (
+        f" · Circuit breaker: {'; '.join(pm_score['forced_unwind_reasons'])}"
+        if pm_score["forced_unwind"]
+        else ""
+    )
     lines: list[str] = [
         f"## Systematic Flows & Positioning Daily Briefing — {now_hkt.strftime('%Y-%m-%d %H:%M HKT')}",
         "",
         f"**Positioning Regime: `{regime}`**",
         f"> **Desk Stance:** {stance}",
         ">",
-        f"> **PM Book Directive: `{pm_score['call']}`** (Scorecard **{pm_score['total']:+d}** of ±{pm_score['max']})",
+        f"> **PM Book Directive: `{pm_score['call']}`** (Scorecard **{pm_score['total']:+d}**, range {pm_score['min_score']:+d}..{pm_score['max_score']:+d}{unwind_suffix})",
         "",
         "### Executive Positioning Snapshot",
         "| Pillar | Live Signal | Institutional Read |",
@@ -1934,7 +2052,7 @@ def build_markdown(
         icon = "🟢" if sc > 0 else ("🔴" if sc < 0 else "⚪")
         lines.append(f"| **{name}** | {live} | {icon} **{sc:+d}** | {why} |")
     lines.append(
-        f"| **Net Book Call** | **`{pm_score['call']}`** | **{pm_score['total']:+d}** | ≥+5 press beta · +2..+4 add on dips · −2..+1 cap gross/own hedges · ≤−3 de-gross |"
+        f"| **Net Book Call** | **`{pm_score['call']}`** | **{pm_score['total']:+d}** | ≥+5 press beta · +2..+4 add on dips · −2..+1 cap gross/own hedges · −9..−3 defensive/hedged · ≤−10 or forced unwind = max defensive/de-gross |"
     )
     lines.append("")
 
