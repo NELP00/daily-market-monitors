@@ -421,6 +421,99 @@ class TestMonitorPositioning(unittest.TestCase):
             scores = [mp.build_pm_positioning_scorecard({**max_bull, key: v})["total"] for v in sequence]
             self.assertEqual(scores, sorted(scores, reverse=True), f"Non-monotonic total for {key}: {scores}")
 
+    def test_regime_spec_precedence_parity_and_missing_data(self):
+        # Term structure & factor stress parity with Scorecard Signals 1 and 7
+        self.assertEqual(mp.classify_term_structure(None), "Unavailable")
+        self.assertEqual(mp.classify_term_structure(0.94), "Contango (Calm)")
+        self.assertEqual(mp.classify_term_structure(0.95), "Flat / Watch")
+        self.assertEqual(mp.classify_term_structure(1.00), "Backwardation (Stress)")
+
+        self.assertFalse(mp.compute_factor_stress(-7.0, 0.0))
+        self.assertTrue(mp.compute_factor_stress(-10.0, 0.0))
+        self.assertTrue(mp.compute_factor_stress(0.0, -5.0))
+        self.assertFalse(mp.compute_factor_stress(None, None))
+
+        # Circuit-breaker alignment: vix_ratio >= 1.00 or FORCED SELLING overrides bullish/crowded regimes
+        r_vr, _ = mp.classify_positioning_regime(12.0, 1.00, 75, 120.0, 88.0)
+        self.assertEqual(r_vr, "MECHANICAL FLUSH")
+        r_vc, _ = mp.classify_positioning_regime(14.0, 0.85, 40, 90.0, 20.0, vol_ctrl_flow="FORCED SELLING")
+        self.assertEqual(r_vc, "MECHANICAL FLUSH")
+
+        # No false CROWDED / AIR-POCKET when CFTC COT es_pct is missing
+        r_no_cot, _ = mp.classify_positioning_regime(12.0, 0.82, 75, 120.0, None)
+        self.assertNotEqual(r_no_cot, "CROWDED / AIR-POCKET")
+        self.assertEqual(r_no_cot, "STOCK-PICKER GRIND")
+
+        # Zero-percentile fidelity: es_pct = 0.0 qualifies for ASYMMETRIC LONG
+        r_zero_es, _ = mp.classify_positioning_regime(15.0, 0.85, 25, 80.0, 0.0)
+        self.assertEqual(r_zero_es, "ASYMMETRIC LONG")
+
+        # All-None safety falls back cleanly
+        r_none, _ = mp.classify_positioning_regime(None, None, 0, None, None)
+        self.assertEqual(r_none, "STOCK-PICKER GRIND")
+
+    def test_cta_shock_spec_directional_cliffs_zero_drift_and_monotonicity(self):
+        # Directional cliffs: +0.50% = downside sell cliff; -0.50% = upside reclaim cliff only
+        above = mp.compute_cta_metrics({"Price": "100.0", "SMA20": "2.0%", "SMA50": "0.50%", "SMA200": "4.0%"})
+        self.assertEqual(above["sell_cliff_flags"], ["50D (+0.50%)"])
+        self.assertEqual(above["cliff_flags"], ["50D (+0.50%)"])
+        self.assertEqual(above["reclaim_cliff_flags"], [])
+
+        below = mp.compute_cta_metrics({"Price": "100.0", "SMA20": "-2.0%", "SMA50": "-0.50%", "SMA200": "-1.20%"})
+        self.assertEqual(below["sell_cliff_flags"], [])
+        self.assertEqual(below["cliff_flags"], [])
+        self.assertEqual(below["reclaim_cliff_flags"], ["50D (-0.50%)", "200D (-1.20%)"])
+
+        # Saturation and empty/invalid input safety
+        sat_hi = mp.compute_cta_metrics({"Price": "100.0", "SMA20": "50%", "SMA50": "50%", "SMA200": "50%"})
+        self.assertEqual(sat_hi["cta_score"], 100)
+        sat_lo = mp.compute_cta_metrics({"Price": "100.0", "SMA20": "-50%", "SMA50": "-50%", "SMA200": "-50%"})
+        self.assertEqual(sat_lo["cta_score"], -100)
+        empty = mp.compute_cta_metrics({})
+        self.assertEqual(empty["cta_score"], 0)
+        self.assertIsNone(empty["rv_1w_est"])
+        self.assertIsNone(empty["rv_1m_est"])
+
+        # Zero-drift Flat (0.0%) invariant on fractional scores + IWM flip visibility + non-equity exclusion
+        rows = [
+            {
+                "ticker": "SPY", "label": "S&P 500",
+                "pos": {"Price": "600.00", "SMA20": "1.11%", "SMA50": "1.11%", "SMA200": "3.33%"},
+                "metrics": mp.compute_cta_metrics({"Price": "600.00", "SMA20": "1.11%", "SMA50": "1.11%", "SMA200": "3.33%"}),
+            },
+            {
+                "ticker": "QQQ", "label": "Nasdaq-100",
+                "pos": {"Price": "500.00", "SMA20": "1.11%", "SMA50": "1.11%", "SMA200": "3.33%"},
+                "metrics": mp.compute_cta_metrics({"Price": "500.00", "SMA20": "1.11%", "SMA50": "1.11%", "SMA200": "3.33%"}),
+            },
+            {
+                "ticker": "IWM", "label": "Russell 2000",
+                "pos": {"Price": "200.00", "SMA20": "1.11%", "SMA50": "0.80%", "SMA200": "3.33%"},
+                "metrics": mp.compute_cta_metrics({"Price": "200.00", "SMA20": "1.11%", "SMA50": "0.80%", "SMA200": "3.33%"}),
+            },
+            {
+                "ticker": "TLT", "label": "20Y Treasury",
+                "pos": {"Price": "90.00", "SMA20": "-10%", "SMA50": "-10%", "SMA200": "-10%"},
+                "metrics": mp.compute_cta_metrics({"Price": "90.00", "SMA20": "-10%", "SMA50": "-10%", "SMA200": "-10%"}),
+            },
+        ]
+        # Non-equity TLT row must not alter equity composite scores
+        self.assertEqual(mp.compute_weighted_cta_score(rows), mp.compute_weighted_cta_score(rows[:3]))
+
+        matrix = mp.compute_cta_shock_matrix(rows)
+        flat = next(r for r in matrix if "Flat" in r["scenario"])
+        self.assertEqual(flat["delta_score"], 0)
+        self.assertEqual(flat["weighted_delta"], 0)
+        self.assertEqual(flat["flow"], "Minimal Marginal CTA Turnover (Hold)")
+
+        # Monotonicity across +2% >= Flat >= -1.5% >= -3.0%
+        w_scores = [r["weighted_score"] for r in matrix]
+        self.assertEqual(w_scores, sorted(w_scores, reverse=True))
+
+        # IWM 50D break is surfaced in flips
+        down15 = next(r for r in matrix if "-1.5%" in r["scenario"])
+        self.assertIn("IWM breaks 50D", down15["flips"])
+
 
 if __name__ == "__main__":
     unittest.main()
