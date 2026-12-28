@@ -63,7 +63,7 @@ class TestMonitorPositioning(unittest.TestCase):
         self.assertGreater(w_cta, eq_cta)  # 50% SPY + 35% QQQ outweighs 15% IWM
 
         matrix = mp.compute_cta_shock_matrix(cta_rows)
-        self.assertEqual(len(matrix), 4)
+        self.assertEqual(len(matrix), 5)
         flat = next(r for r in matrix if "Flat" in r["scenario"])
         self.assertEqual(flat["delta_score"], 0)
         self.assertIn("Hold", flat["flow"])
@@ -73,6 +73,8 @@ class TestMonitorPositioning(unittest.TestCase):
         self.assertIn("SPY breaks 200D", down_15["flips"])
         up_2 = next(r for r in matrix if "+2.0%" in r["scenario"])
         self.assertIn("QQQ reclaims 200D", up_2["flips"])
+        tail_5 = next(r for r in matrix if "-5.0%" in r["scenario"])
+        self.assertLessEqual(tail_5["weighted_score"], down_15["weighted_score"])
 
     def test_dispersion_correlation_and_cboe_options_parsing(self):
         vix = [("2026-12-23", 15.68), ("2026-12-24", 14.82)]
@@ -697,6 +699,396 @@ class TestMonitorPositioning(unittest.TestCase):
             self.assertEqual(ctx["credit_age_days"], 18)
             self.assertNotIn("orcl_cds", ctx)
             self.assertNotIn("crwv_cds", ctx)
+
+    def test_v4_vol_term_structure_alignment_live_guard_and_hedge_recommender(self):
+        # _fmt_pct_rank avoids misleading "0th" for small positive percentiles
+        self.assertEqual(mp._fmt_pct_rank(None), "—")
+        self.assertEqual(mp._fmt_pct_rank(0.0), "0th")
+        self.assertEqual(mp._fmt_pct_rank(0.4), "<1st")
+        self.assertEqual(mp._fmt_pct_rank(1.0), "1st")
+        self.assertEqual(mp._fmt_pct_rank(15.4), "15th")
+
+        # Strict date-aligned term structure ratios + asymmetric live-VIX staleness guard
+        vix = [("2026-12-23", 15.0), ("2026-12-24", 14.82)]
+        vix3m = [("2026-12-23", 19.0), ("2026-12-24", 18.71)]
+        vix9d = [("2026-12-23", 13.5)]  # lagged by 1 day vs VIX
+        vix1d = [("2026-12-24", 11.19)]
+        vix6m = [("2026-12-24", 20.50)]
+        vix1y = [("2026-12-24", 22.61)]
+
+        # Live VIX spiking on newer session -> effective_vix_ratio lifts & flags vix_live_spike
+        vts_spike = mp.analyze_vol_term_structure(
+            vix, vix3m,
+            vix1d_series=vix1d, vix9d_series=vix9d, vix6m_series=vix6m, vix1y_series=vix1y,
+            tauric_vts={"vix_live": 17.28, "vix_live_date": "2026-12-28"},
+        )
+        self.assertAlmostEqual(vts_spike["vix_ratio"], 14.82 / 18.71, places=3)
+        self.assertAlmostEqual(vts_spike["vix9d_ratio"], 13.5 / 15.0, places=3)  # aligned on 12-23
+        self.assertEqual(vts_spike["aligned_dates"]["vix9d_ratio"], "2026-12-23")
+        self.assertTrue(vts_spike["stale_mismatch"])
+        self.assertIn("VIX9D:2026-12-23", vts_spike["lagged_series"])
+        self.assertTrue(vts_spike["vix_live_is_newer"])
+        self.assertTrue(vts_spike["vix_live_spike"])
+        self.assertAlmostEqual(vts_spike["effective_vix_ratio"], 17.28 / 18.71, places=3)
+        self.assertGreater(vts_spike["effective_vix_ratio"], vts_spike["vix_ratio"])
+        self.assertAlmostEqual(vts_spike["vix1y"], 22.61, places=2)
+
+        # Asymmetric guard: newer live VIX *dip* must NEVER inflate bullishness below EOD ratio
+        vts_dip = mp.analyze_vol_term_structure(
+            vix, vix3m, tauric_vts={"vix_live": 13.00, "vix_live_date": "2026-12-28"},
+        )
+        self.assertTrue(vts_dip["vix_live_is_newer"])
+        self.assertFalse(vts_dip["vix_live_spike"])
+        self.assertEqual(vts_dip["effective_vix_ratio"], vts_dip["vix_ratio"])
+
+        # Same-session live VIX is not treated as newer divergence
+        vts_same = mp.analyze_vol_term_structure(
+            vix, vix3m, tauric_vts={"vix_live": 17.28, "vix_live_date": "2026-12-24"},
+        )
+        self.assertFalse(vts_same["vix_live_is_newer"])
+        self.assertEqual(vts_same["effective_vix_ratio"], vts_same["vix_ratio"])
+
+        # Extended CBOE dispersion & cross-asset vol series (COR6M, COR1Y, VIXEQ, VXTLT, GVZ, OVX)
+        disp = mp.analyze_dispersion_correlation(
+            vix,
+            [("2026-12-24", 9.7)],
+            [("2026-12-24", 11.5)],
+            [("2026-12-24", 34.0)],
+            cor6m_series=[("2026-12-24", 14.2)],
+            cor1y_series=[("2026-12-24", 17.0)],
+            vixeq_series=[("2026-12-24", 42.0)],
+            vxtlt_series=[("2026-12-24", 16.2)],
+            gvz_series=[("2026-12-24", 19.5)],
+            ovx_series=[("2026-12-24", 35.0)],
+        )
+        self.assertAlmostEqual(disp["cor_1y_1m_slope"], 7.3, places=1)
+        self.assertAlmostEqual(disp["vix_vixeq_ratio"], 14.82 / 42.0, places=3)
+        self.assertAlmostEqual(disp["vxtlt"], 16.2, places=1)
+        self.assertIn("1Y−1M corr slope +7.3 pts", disp["read"])
+
+        # All 6 priority branches of recommend_hedge_structure
+        h1 = mp.recommend_hedge_structure(vix=26.0, vix_ratio=1.05, vvix=120.0, skew=125.0, vrp=-4.0)
+        self.assertIn("Monetize / roll", h1)
+        h2_hi_skew = mp.recommend_hedge_structure(vix=15.0, vix_ratio=0.82, vvix=80.0, skew=152.0, vrp=-5.5)
+        self.assertIn("Negative VRP", h2_hi_skew)
+        self.assertIn("put spreads", h2_hi_skew)
+        h2_lo_skew = mp.recommend_hedge_structure(vix=15.0, vix_ratio=0.82, vvix=80.0, skew=130.0, vrp=-3.0)
+        self.assertIn("outright ATM/25Δ", h2_lo_skew)
+        h3 = mp.recommend_hedge_structure(vix=15.0, vix_ratio=0.82, vvix=82.0, skew=152.0, vrp=1.0)
+        self.assertIn("25Δ/10Δ put spreads", h3)
+        self.assertIn("VIX` call spreads", h3)
+        h4 = mp.recommend_hedge_structure(vix=14.0, vix_ratio=0.85, vvix=85.0, skew=130.0, vrp=2.0)
+        self.assertIn("outright OTM", h4)
+        h5 = mp.recommend_hedge_structure(vix=18.0, vix_ratio=0.90, vvix=95.0, skew=138.0, cor1m=11.0, vrp=2.0)
+        self.assertIn("correlation-snapback convexity", h5)
+        h6 = mp.recommend_hedge_structure(vix=18.0, vix_ratio=0.90, vvix=95.0, skew=138.0, cor1m=20.0, vrp=2.0)
+        self.assertIn("Standard 1–2M", h6)
+
+    def test_v4_ohlcv_c2c_rolloff_trapped_shocks_and_risk_parity(self):
+        def _make_bars(daily_pcts: list[float], *, gap_frac: float = 0.0, start_px: float = 500.0) -> list[dict]:
+            bars = []
+            px = start_px
+            base = dt.date(2026, 9, 1)
+            bars.append({"date": base.isoformat(), "open": px, "high": px * 1.003, "low": px * 0.997, "close": px, "volume": 10_000_000})
+            for i, pct in enumerate(daily_pcts, 1):
+                nxt = px * (1.0 + pct / 100.0)
+                op = px * (1.0 + (pct * gap_frac) / 100.0)
+                hi = max(op, nxt) * 1.001
+                lo = min(op, nxt) * 0.999
+                bars.append({
+                    "date": (base + dt.timedelta(days=i)).isoformat(),
+                    "open": round(op, 4), "high": round(hi, 4), "low": round(lo, 4), "close": round(nxt, 4),
+                    "volume": 10_000_000,
+                })
+                px = nxt
+            return bars
+
+        # Scenario A (Trapped-shock anti-hallucination): calm T+1..T+5 roll-offs (+/-0.4%),
+        # large +/-3.0% shocks trapped at T+10..T+13, calm recent 5 days (+/-0.4%)
+        rets_trapped = ([0.3, -0.3] * 25) + [0.4, -0.4, 0.4, -0.4, 0.4] + [0.2] * 4 + [-3.0, 3.0, -3.0, 3.0] + [0.2] * 3 + [0.4, -0.4, 0.4, -0.4, 0.4]
+        oh_trapped = mp.compute_ohlcv_analytics(_make_bars(rets_trapped, gap_frac=0.80))
+        self.assertEqual(len(oh_trapped["rolloff_5d"]), 5)
+        self.assertLess(oh_trapped["rv_5d"] / oh_trapped["rv_21d"], 0.50)  # naive 1W/1M ratio would scream BUYING
+        self.assertGreater(oh_trapped["gap_vol_ratio"], 0.65)
+        self.assertTrue(any(s["t_plus"] > 5 for s in oh_trapped["locked_shocks"]))
+        self.assertGreaterEqual(oh_trapped["tsmom_score"], -100)
+        self.assertLessEqual(oh_trapped["tsmom_score"], 100)
+
+        vc_trapped = mp.compute_vol_control_details(15.0, 9.0, 14.0, target_vol=10.0, ohlcv_rolloff=oh_trapped)
+        self.assertEqual(vc_trapped["vol_source"], "c2c_blended_rv_vix")
+        self.assertAlmostEqual(vc_trapped["delta_5d_pp"], 0.0, places=1)
+        next_unlock = next(s["t_plus"] for s in oh_trapped["locked_shocks"] if s["t_plus"] > 5)
+        flow_trapped, note_trapped = mp.compute_vol_control_flow(
+            oh_trapped["rv_5d"], oh_trapped["rv_21d"], 0.85,
+            delta_5d_pp=vc_trapped["delta_5d_pp"],
+            rolloff_5d_rms=oh_trapped["rolloff_5d_rms"],
+            next_shock_t_plus=next_unlock,
+        )
+        self.assertEqual(flow_trapped, "NEUTRAL")
+        self.assertIn(f"unlocks at T+{next_unlock}", note_trapped)
+
+        # Scenario B (True mechanical buying): large +/-3.0% shocks dropping out in T+1..T+5
+        rets_unlocking = ([0.3, -0.3] * 25) + [-3.0, 3.0, -3.0, 3.0, -3.0] + [0.3, -0.3] * 8
+        oh_unlock = mp.compute_ohlcv_analytics(_make_bars(rets_unlocking))
+        vc_unlock = mp.compute_vol_control_details(15.0, 9.0, 14.0, target_vol=10.0, ohlcv_rolloff=oh_unlock)
+        self.assertGreaterEqual(vc_unlock["delta_5d_pp"], 5.0)
+        flow_unlock, _ = mp.compute_vol_control_flow(
+            oh_unlock["rv_5d"], oh_unlock["rv_21d"], 0.85,
+            delta_5d_pp=vc_unlock["delta_5d_pp"],
+            rolloff_5d_rms=oh_unlock["rolloff_5d_rms"],
+        )
+        self.assertEqual(flow_unlock, "MECHANICAL BUYING")
+
+        # etf_pos_from_ohlcv produces Finviz-compatible fallback fields
+        fb_pos = mp.etf_pos_from_ohlcv(_make_bars([0.2] * 60))
+        for k in ("Price", "SMA20", "SMA50", "Perf Week", "Perf Month", "Rel Volume", "Volatility"):
+            self.assertIn(k, fb_pos)
+
+        # Risk-Parity physics: positive SPY-TLT corr raises portfolio vol, cuts leverage, triggers stress w/ bond vol
+        spy_seq = [1.0 if i % 2 == 0 else -0.8 for i in range(70)]
+        tlt_pos = [0.6 if i % 2 == 0 else -0.5 for i in range(70)]   # positively correlated with SPY
+        tlt_neg = [(-0.6 if i % 2 == 0 else 0.5) + (0.2 if i % 5 == 0 else 0.0) for i in range(70)]  # hedging bonds
+        oh_spy = mp.compute_ohlcv_analytics(_make_bars(spy_seq))
+        oh_tlt_pos = mp.compute_ohlcv_analytics(_make_bars(tlt_pos, start_px=100.0))
+        oh_tlt_neg = mp.compute_ohlcv_analytics(_make_bars(tlt_neg, start_px=100.0))
+
+        rp_pos = mp.compute_risk_parity_metrics(oh_spy, oh_tlt_pos, vxtlt=16.0)
+        rp_neg = mp.compute_risk_parity_metrics(oh_spy, oh_tlt_neg, vxtlt=12.0)
+        self.assertGreater(rp_pos["corr_63d"], 0.90)
+        self.assertLess(rp_neg["corr_63d"], -0.70)
+        self.assertTrue(rp_pos["corr_hostile"])
+        self.assertTrue(rp_pos["stress"])
+        self.assertFalse(rp_neg["stress"])
+        self.assertGreater(rp_pos["rp_port_vol"], rp_neg["rp_port_vol"])
+        self.assertLess(rp_pos["rp_implied_lev"], rp_neg["rp_implied_lev"])
+
+    def test_v4_cta_major_break_non_masking_and_combined_vol_control_shock(self):
+        # Priority-1 regression: SPY deeply saturated (+12%), IWM deeply saturated (-12%),
+        # QQQ at +0.40% above 50D only. On -1.5% shock, |w_delta| <= 4 yet QQQ breaks 50D -> MUST NOT be masked as Hold.
+        rows = [
+            {
+                "ticker": "SPY", "label": "S&P 500",
+                "pos": {"Price": "700.0", "SMA20": "12.0%", "SMA50": "12.0%", "SMA200": "12.0%", "Volatility": "1.0% 1.5%"},
+                "metrics": mp.compute_cta_metrics({"Price": "700.0", "SMA20": "12.0%", "SMA50": "12.0%", "SMA200": "12.0%", "Volatility": "1.0% 1.5%"}),
+            },
+            {
+                "ticker": "QQQ", "label": "Nasdaq-100",
+                "pos": {"Price": "600.0", "SMA20": "12.0%", "SMA50": "0.40%", "SMA200": "12.0%"},
+                "metrics": mp.compute_cta_metrics({"Price": "600.0", "SMA20": "12.0%", "SMA50": "0.40%", "SMA200": "12.0%"}),
+            },
+            {
+                "ticker": "IWM", "label": "Russell 2000",
+                "pos": {"Price": "250.0", "SMA20": "-12.0%", "SMA50": "-12.0%", "SMA200": "-12.0%"},
+                "metrics": mp.compute_cta_metrics({"Price": "250.0", "SMA20": "-12.0%", "SMA50": "-12.0%", "SMA200": "-12.0%"}),
+            },
+        ]
+        matrix = mp.compute_cta_shock_matrix(rows, spy_rv_1m=16.0, vix=15.0)
+        self.assertEqual(len(matrix), 5)
+        down15 = next(r for r in matrix if "-1.5%" in r["scenario"])
+        self.assertLessEqual(abs(down15["weighted_delta"]), 4)
+        self.assertIn("QQQ breaks 50D", down15["flips"])
+        self.assertEqual(down15["flow"], "Broad CTA Selling / Cliff De-risking")
+
+        # Combined Vol-Control vc_delta_pp: populated everywhere, positive on +2%/Flat calm tape,
+        # and strictly monotonically worsening across downside shocks (Flat >= -1.5% >= -3.0% >= -5.0%)
+        vc_deltas = [r["vc_delta_pp"] for r in matrix]
+        self.assertTrue(all(v is not None for v in vc_deltas))
+        self.assertGreater(vc_deltas[0], 0.0)
+        downside_vc = vc_deltas[1:]  # Flat, -1.5%, -3.0%, -5.0%
+        self.assertEqual(downside_vc, sorted(downside_vc, reverse=True))
+        # -5.0% Tail Shock has negative sigma_mult and sharpest Vol-Control cut
+        tail5 = next(r for r in matrix if "-5.0%" in r["scenario"])
+        self.assertLess(tail5["sigma_mult"], -1.5)
+        self.assertLess(tail5["vc_delta_pp"], -15.0)
+
+    def test_v4_scorecard_and_regime_audit_fixes(self):
+        def _sig_scores(ctx: dict) -> tuple[dict[str, int], dict]:
+            res = mp.build_pm_positioning_scorecard(ctx)
+            return {r[0]: r[2] for r in res["rows"]}, res
+
+        # Signal 1: asymmetric live-VIX guard downgrades stale EOD contango and fires circuit breaker at >= 1.00
+        s1_eod, _ = _sig_scores({"vix_ratio": 0.792, "vix9d_ratio": 0.80})
+        self.assertEqual(s1_eod["Vol Term Structure"], 2)
+        s1_live, _ = _sig_scores({
+            "vix_ratio": 0.792, "effective_vix_ratio": 0.916, "vix9d_ratio": 0.80,
+            "vix_live": 17.14, "vix_live_is_newer": True,
+        })
+        self.assertEqual(s1_live["Vol Term Structure"], 0)
+        s1_cb_map, s1_cb_res = _sig_scores({
+            "vix_ratio": 0.80, "effective_vix_ratio": 1.03,
+            "vix_live": 19.30, "vix_live_is_newer": True,
+        })
+        self.assertEqual(s1_cb_map["Vol Term Structure"], -2)
+        self.assertTrue(s1_cb_res["forced_unwind"])
+        self.assertTrue(any("Live VIX/VIX3M" in r for r in s1_cb_res["forced_unwind_reasons"]))
+
+        # Signal 2: U-shaped COR1M stress (>=32 -> -1, >=45 -> -2)
+        self.assertEqual(_sig_scores({"cor1m": 22.0})[0]["Dispersion / Correlation Pinch"], 1)
+        self.assertEqual(_sig_scores({"cor1m": 35.0})[0]["Dispersion / Correlation Pinch"], -1)
+        self.assertEqual(_sig_scores({"cor1m": 48.0})[0]["Dispersion / Correlation Pinch"], -2)
+
+        # Signal 3: VVIX >= 125 direct -2 even when SKEW compresses during crash
+        self.assertEqual(_sig_scores({"vvix": 130.0, "skew": 122.0})[0]["Dealer Vol-of-Vol & Tail Skew"], -2)
+
+        # Signal 4: Heavy institutional SPX put buying (spx_pc >= 1.10) scores -1 even when equity_pc is neutral
+        self.assertEqual(_sig_scores({"equity_pc": 0.60, "spx_pc": 1.25})[0]["Options Sentiment Split"], -1)
+
+        # Signal 5: Monotonicity across sell cliff -> fresh breach -> deep downtrend (no upward jump on DMA break!)
+        sc_cliff = _sig_scores({"weighted_cta": 6, "has_cliff": True, "has_fresh_breach": False, "shock_down15_delta": -25})[0]["CTA Trend vs. Cliff Convexity"]
+        sc_breach_hi = _sig_scores({"weighted_cta": -5, "has_cliff": False, "has_fresh_breach": True, "shock_down15_delta": -25})[0]["CTA Trend vs. Cliff Convexity"]
+        sc_breach_lo = _sig_scores({"weighted_cta": -5, "has_cliff": False, "has_fresh_breach": True, "shock_down15_delta": -10})[0]["CTA Trend vs. Cliff Convexity"]
+        sc_mid_short = _sig_scores({"weighted_cta": -20, "has_cliff": False, "has_fresh_breach": False})[0]["CTA Trend vs. Cliff Convexity"]
+        sc_deep_short = _sig_scores({"weighted_cta": -42, "has_cliff": False, "has_fresh_breach": False})[0]["CTA Trend vs. Cliff Convexity"]
+        self.assertEqual((sc_cliff, sc_breach_hi, sc_breach_lo, sc_mid_short, sc_deep_short), (-2, -2, -1, -1, -2))
+
+        # Signal 6: Allocation saturation cap (>= 125% caps MECHANICAL BUYING at +1)
+        self.assertEqual(_sig_scores({"vol_ctrl_flow": "MECHANICAL BUYING", "vol_ctrl_delta_5d": 5.0, "vol_ctrl_alloc": 80.0})[0]["Vol-Control Marginal Flow"], 2)
+        self.assertEqual(_sig_scores({"vol_ctrl_flow": "MECHANICAL BUYING", "vol_ctrl_delta_5d": 5.0, "vol_ctrl_alloc": 130.0})[0]["Vol-Control Marginal Flow"], 1)
+
+        # Signal 7: Acute 1W high-beta pod liquidation (sphb_splv_1w <= -3.5) overrides bullish 200D MAs
+        self.assertEqual(_sig_scores({"smh_sma200": 5.0, "mtum_sma200": 4.0, "rsp_spy_1m": 0.5, "sphb_splv_1w": -4.0})[0]["Factor, Breadth & Pod Tape"], -1)
+
+        # Signal 8: COT staleness omission, RTY vs IWM 200D interaction, and JPY carry squeeze
+        s8_stale, s8_stale_res = _sig_scores({"cot_stale": True, "es_cot_pct": 10.0, "vix_cot_pct": 10.0})
+        self.assertEqual(s8_stale["CFTC Fast-Money & Carry COT"], 0)
+        self.assertIn("CFTC Fast-Money & Carry COT", s8_stale_res["missing_signals"])
+        self.assertEqual(_sig_scores({"es_cot_pct": 50.0, "rty_cot_pct": 87.0, "iwm_sma200": 3.0})[0]["CFTC Fast-Money & Carry COT"], 0)
+        self.assertEqual(_sig_scores({"es_cot_pct": 50.0, "rty_cot_pct": 87.0, "iwm_sma200": -2.0})[0]["CFTC Fast-Money & Carry COT"], -1)
+        self.assertEqual(_sig_scores({"es_cot_pct": 50.0, "rty_cot_pct": 91.0, "iwm_sma200": 3.0})[0]["CFTC Fast-Money & Carry COT"], -1)
+        self.assertEqual(_sig_scores({"es_cot_pct": 50.0, "jpy_cot_pct": 10.0, "fxy_1w": 2.0})[0]["CFTC Fast-Money & Carry COT"], -1)
+
+        # Signal 9: Free VXTLT fallback (>= 15.5) and Risk-Parity stress flag
+        self.assertEqual(_sig_scores({"vxtlt": 16.0})[0]["Liquidity, Real-Rate & Credit Veto"], -1)
+        self.assertEqual(_sig_scores({"move_spot": 80.0, "vxtlt": 16.5})[0]["Liquidity, Real-Rate & Credit Veto"], 0)  # MOVE takes precedence when present
+        self.assertEqual(_sig_scores({"move_spot": 80.0, "rp_stress": True})[0]["Liquidity, Real-Rate & Credit Veto"], -1)
+
+        # Regime classifier fixes: live VIX flush, fresh-breach fragile + dynamic drivers, pinch+skew fragile
+        r_live, _ = mp.classify_positioning_regime(14.8, 0.79, 20, 70.0, 40.0, vix_live=19.2, vix_live_ratio=1.02)
+        self.assertEqual(r_live, "MECHANICAL FLUSH")
+        r_breach, stance_breach = mp.classify_positioning_regime(
+            14.8, 0.85, 5, 70.0, 40.0, skew=152.0, has_fresh_breach=True, factor_stress=False, correlation_pinch=False
+        )
+        self.assertEqual(r_breach, "FRAGILE / TRIGGER CLIFF")
+        self.assertIn("fresh 50D/200D breach", stance_breach)
+        self.assertNotIn("SMH", stance_breach)  # dynamic driver fidelity: inactive drivers omitted
+        r_ps, _ = mp.classify_positioning_regime(14.8, 0.85, 25, 70.0, 40.0, skew=150.0, correlation_pinch=True)
+        self.assertEqual(r_ps, "FRAGILE / TRIGGER CLIFF")
+        r_no_asym, _ = mp.classify_positioning_regime(14.8, 0.85, 25, 70.0, 20.0, has_fresh_breach=True)
+        self.assertNotEqual(r_no_asym, "ASYMMETRIC LONG")
+
+        # build_markdown parity: orcl_cds >= 250 fires Executive Snapshot veto, fresh breach alert surfaces, live divergence banner renders
+        spy_breach = {"Price": "680.00", "SMA20": "0.50%", "SMA50": "-0.28%", "SMA200": "-0.22%", "Volatility": "1.0% 1.5%"}
+        md, _ = mp.build_markdown(
+            [("2026-12-24", 14.82)], [("2026-12-24", 18.71)],
+            [{"ticker": "SPY", "label": "S&P 500", "pos": spy_breach, "metrics": mp.compute_cta_metrics(spy_breach)}],
+            [],
+            dt.datetime(2026, 12, 28, 12, 0, tzinfo=dt.timezone.utc),
+            cross_context={"real_10y": 1.80, "orcl_cds": 265.0, "crwv_cds": 500.0},
+            tauric_vts={"vix_live": 17.28, "vix_live_date": "2026-12-28", "vix_1y": 22.61},
+        )
+        self.assertIn("Macro real-rate & AI-credit veto active", md)
+        self.assertIn("FRESH BREACH / RECLAIM", md)
+        self.assertIn("Live Vol Divergence Alert", md)
+        # Live Vol Divergence Alert above table must NOT hijack web/server.js `VIX **14.82**` extraction
+        m_vix = mp.re.search(r"VIX\s+\*\*([\d.]+)\*\*", md)
+        self.assertIsNotNone(m_vix)
+        self.assertEqual(m_vix.group(1), "14.82")
+
+    def test_v4_tauric_options_walls_vixpiration_cot_staleness_and_provenance(self):
+        # 1. Tauric options parser: Call/Put Walls, Max Pain, Nearest Share, Unsigned OI-GEX math
+        tot_p = {"data": [{"volume": {"call": 600_000, "put": 400_000}, "open_interest": {"call": 4_000_000, "put": 5_000_000}}]}
+        exp_p = {
+            "session_date": "2026-12-24",
+            "underlying": {"close": 700.0},
+            "data": [
+                {"expiry": "2026-12-29", "volume": {"call": 300_000, "put": 200_000}, "max_pain": 698.0},
+                {"expiry": "2027-01-15", "volume": {"call": 100_000, "put": 100_000}, "max_pain": 690.0},
+            ],
+        }
+        stk_p = {
+            "session_date": "2026-12-24",
+            "data": [
+                {"strike": 710.0, "open_interest": {"call": 80_000, "put": 5_000}},
+                {"strike": 850.0, "open_interest": {"call": 200_000, "put": 1_000}},  # outside 1.15*spot tactical band
+                {"strike": 680.0, "open_interest": {"call": 3_000, "put": 95_000}},
+                {"strike": 500.0, "open_interest": {"call": 1_000, "put": 300_000}},  # outside 0.85*spot tactical band
+            ],
+        }
+        near_p = {
+            "data": [
+                {"contract": {"right": "call", "multiplier": 100}, "gamma": 0.02, "open_interest": 10_000},
+                {"contract": {"right": "put", "multiplier": 100}, "gamma": 0.01, "open_interest": 5_000},
+            ]
+        }
+        op = mp.parse_tauric_options_positioning("SPY", tot_p, exp_p, stk_p, near_p)
+        self.assertEqual(op["call_wall"], 710.0)
+        self.assertEqual(op["put_wall"], 680.0)
+        self.assertEqual(op["max_pain"], 698.0)
+        self.assertAlmostEqual(op["nearest_vol_share_pct"], 50.0, places=1)
+        # Expected GEX: (+0.02*10000 - 0.01*5000) * 100 * 700^2 * 0.01 / 1e6 = 150 * 490_000 / 1e6 = +73.5
+        self.assertAlmostEqual(op["near_gex_m"], 73.5, places=1)
+
+        # Unset TAURIC_API_KEY degrades cleanly with retryable=False
+        st: dict = {}
+        self.assertEqual(mp.fetch_tauric_etf_history("", feed_states=st), ({}, {}))
+        self.assertEqual(mp.fetch_tauric_options_positioning("", feed_states=st), {})
+        self.assertFalse(st["tauric_ohlcv"]["retryable"])
+        self.assertFalse(st["tauric_options"]["retryable"])
+
+        # 2. VIXpiration calendar rule (30 days before *following* month's 3rd Friday)
+        self.assertEqual(mp._vix_expiration(2026, 5), dt.date(2026, 5, 20))   # June 19 - 30d
+        self.assertEqual(mp._vix_expiration(2026, 12), dt.date(2026, 12, 16))  # Jan 15, 2027 - 30d
+        vixp_cal = mp.compute_mechanical_calendar(dt.date(2026, 5, 18), spy_rel_vol=1.0)
+        self.assertIn("VIXpiration Window", [t for t, _ in vixp_cal])
+
+        # 3. CFTC COT staleness guard (>14d), lev_zscore, and lev_4w_pct_oi
+        cot_raw = [
+            {
+                "cftc_contract_market_code": "13874A",
+                "report_date_as_yyyy_mm_dd": f"2026-11-{d:02d}T00:00:00.000",
+                "lev_money_positions_long": str(100000 + i * 5000),
+                "lev_money_positions_short": "150000",
+                "asset_mgr_positions_long": "500000",
+                "asset_mgr_positions_short": "100000",
+                "dealer_positions_long_all": "1000",
+                "dealer_positions_short_all": "2000",
+                "open_interest_all": "1000000",
+            }
+            for i, d in enumerate((3, 10, 17, 24, 30))
+        ]
+        parsed_stale = mp.parse_cftc_cot_rows(cot_raw, ref_date=dt.date(2026, 12, 20), max_age_days=14)
+        self.assertTrue(parsed_stale[0]["stale"])
+        self.assertEqual(parsed_stale[0]["age_days"], 20)
+        self.assertIn("STALE", parsed_stale[0]["caveat"])
+        self.assertIsNotNone(parsed_stale[0]["lev_zscore"])
+        self.assertAlmostEqual(parsed_stale[0]["lev_4w_pct_oi"], 2.0, places=1)
+
+        # 4. Feed provenance DEGRADED checks (partial/lagged CBOE, partial/stale COT, stale cross-CSVs)
+        fstates = mp._build_positioning_feed_states(
+            [("2026-12-24", 14.82)], {}, [], [], parsed_stale, None, None, None,
+            cboe_loaded=18, cboe_expected=19, cboe_lagged=["VIX9D:2026-12-23"],
+            cross_context={"rates_stale": True, "rates_date": "2026-12-10", "rates_age_days": 18, "credit_stale": True, "credit_date": "2026-12-10", "credit_age_days": 18},
+        )
+        self.assertEqual(fstates["cboe_indices"]["status"], "degraded")
+        self.assertEqual(fstates["cftc_cot"]["status"], "degraded")
+        self.assertEqual(fstates["cross_rates_csv"]["status"], "degraded")
+        self.assertEqual(fstates["cross_credit_csv"]["status"], "degraded")
+
+        # 5. SVG rendering: backwardation ticks, COR1M 14% pinch line, and lagged DSPX (never fabricated +0.0 pts)
+        with tempfile.TemporaryDirectory() as tmp:
+            svg_path = Path(tmp) / "v4.svg"
+            mp.render_vix_term_svg(
+                [("2026-12-22", 22.0), ("2026-12-23", 16.0), ("2026-12-24", 15.0)],
+                [("2026-12-22", 20.0), ("2026-12-23", 19.0), ("2026-12-24", 18.5)],
+                svg_path,
+                cor1m_series=[("2026-12-22", 12.0), ("2026-12-23", 10.5)],  # lagged 1d
+                dspx_series=[("2026-12-22", 34.0), ("2026-12-23", 33.5)],   # lagged 1d -> spread must be 33.5 - 16.0 = +17.5 pts
+            )
+            svg_txt = svg_path.read_text(encoding="utf-8")
+            self.assertIn("COR1M 14% Pinch", svg_txt)
+            self.assertIn('stroke-opacity="0.18"', svg_txt)  # backwardation stress tick on 12-22
+            self.assertIn("DSPX−VIX +17.5 pts", svg_txt)
+            self.assertNotIn("+0.0 pts", svg_txt)
 
 
 if __name__ == "__main__":
