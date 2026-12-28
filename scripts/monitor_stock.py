@@ -52,8 +52,11 @@ FEED_PROVENANCE_ORDER = (
     "finviz_positioning",
     "optioncharts_flow",
     "sec_filings",
+    "tauric_analyst",
+    "tauric_calendar",
     "tauric_digest",
     "tauric_thesis",
+    "tauric_research",
     "news_feed",
 )
 
@@ -759,6 +762,45 @@ def format_earnings_label(raw_earnings: str | None, ref_date: dt.date) -> tuple[
     return f"**{cleaned}** _(in {delta}d)_", False
 
 
+def _fmt_signed_usd(val: float) -> str:
+    """Format a signed dollar-per-share figure cleanly (e.g. -$0.86, $2.15)."""
+    return f"-${abs(val):.2f}" if val < 0 else f"${val:.2f}"
+
+
+def format_tauric_calendar_label(cal: dict[str, Any], ref_date: dt.date) -> tuple[str, bool]:
+    """Format Tauric /calendar next earnings date and EPS/revenue consensus estimates."""
+    parts: list[str] = []
+    upcoming_binary = False
+    e_date = cal.get("earnings_date") or ""
+    if e_date:
+        try:
+            edate = dt.date.fromisoformat(e_date[:10])
+            delta = (edate - ref_date).days
+            if delta < -1:
+                parts.append(f"{e_date[:10]} _(past — awaiting next date)_")
+            elif delta == 0:
+                parts.append(f"**{e_date[:10]}** ⚠️ _(earnings today)_")
+                upcoming_binary = True
+            elif 0 < delta <= 14:
+                parts.append(f"**{e_date[:10]}** ⚠️ _(upcoming binary event in {delta}d)_")
+                upcoming_binary = True
+            else:
+                parts.append(f"**{e_date[:10]}** _(in {delta}d)_")
+        except ValueError:
+            parts.append(f"**{e_date}**")
+    eps_est = cal.get("eps_estimate")
+    if eps_est is not None:
+        parts.append(f"Est. EPS **{_fmt_signed_usd(eps_est)}**")
+    rev_est = cal.get("revenue_estimate")
+    if rev_est is not None:
+        ccy = cal.get("currency") or "USD"
+        ccy_suffix = "" if ccy == "USD" else f" {ccy}"
+        parts.append(f"Est. Rev **{_fmt_usd_short(rev_est)}**{ccy_suffix}")
+    if not parts:
+        return "", False
+    return " · ".join(parts) + " _(Tauric)_", upcoming_binary
+
+
 def compute_execution_metrics(
     price: float | None,
     pos: dict[str, str],
@@ -1354,6 +1396,255 @@ def fetch_tauric_thesis(
         return None
 
 
+def _opt_float(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    return _parse_float(str(val))
+
+
+def _opt_int(val: Any) -> int | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_tauric_analyst(payload: Any) -> dict[str, Any]:
+    """Validate and normalize a Tauric /v1/securities/{symbol}/analyst response."""
+    if not isinstance(payload, dict):
+        raise ValueError("Tauric analyst payload not a dict")
+    rec = _clean_text(payload.get("recommendation")).lower()
+    t_mean = _opt_float(payload.get("target_mean_price"))
+    t_med = _opt_float(payload.get("target_median_price"))
+    t_low = _opt_float(payload.get("target_low_price"))
+    t_high = _opt_float(payload.get("target_high_price"))
+    num = _opt_int(payload.get("number_of_analysts")) or _opt_int(payload.get("ratings_total"))
+    sb = _opt_int(payload.get("strong_buy")) or 0
+    b = _opt_int(payload.get("buy")) or 0
+    h = _opt_int(payload.get("hold")) or 0
+    s = _opt_int(payload.get("sell")) or 0
+    ss = _opt_int(payload.get("strong_sell")) or 0
+    t_eps = _opt_float(payload.get("trailing_eps"))
+    f_eps = _opt_float(payload.get("forward_eps"))
+    if t_mean is None and (sb + b + h + s + ss) == 0 and not rec:
+        raise ValueError("Tauric analyst payload empty")
+    return {
+        "recommendation": rec,
+        "target_mean": t_mean,
+        "target_median": t_med,
+        "target_low": t_low,
+        "target_high": t_high,
+        "num_analysts": num,
+        "strong_buy": sb,
+        "buy": b,
+        "hold": h,
+        "sell": s,
+        "strong_sell": ss,
+        "trailing_eps": t_eps,
+        "forward_eps": f_eps,
+    }
+
+
+def fetch_tauric_analyst(
+    ticker: str,
+    api_key: str,
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Fetch street analyst consensus & price-target dispersion from Tauric API (optional)."""
+    if not api_key:
+        if feed_states is not None:
+            feed_states["tauric_analyst"] = make_feed_state(
+                "Tauric (`Analyst Consensus`)",
+                "unavailable",
+                reason="not_configured (TAURIC_API_KEY unset)",
+                retryable=False,
+            )
+        return None
+    sym = urllib.parse.quote(ticker.strip().upper())
+    try:
+        payload = json.loads(tauric_http_get(f"/v1/securities/{sym}/analyst", api_key).decode("utf-8"))
+        data = parse_tauric_analyst(payload)
+        if feed_states is not None:
+            n_s = f"{data['num_analysts']} analysts" if data.get("num_analysts") else "consensus"
+            t_s = f" · mean ${data['target_mean']:.2f}" if data.get("target_mean") is not None else ""
+            feed_states["tauric_analyst"] = make_feed_state(
+                "Tauric (`Analyst Consensus`)",
+                "ok",
+                as_of="live",
+                detail=f"{n_s}{t_s}",
+            )
+        return data
+    except urllib.error.HTTPError as exc:
+        reason, retryable = _parse_tauric_http_error(exc)
+        print(f"[warn] Tauric analyst consensus unavailable for {ticker}: {reason}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_analyst"] = make_feed_state(
+                "Tauric (`Analyst Consensus`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+    except Exception as exc:
+        reason, retryable = _classify_fetch_error(exc)
+        print(f"[warn] Tauric analyst consensus unavailable for {ticker}: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_analyst"] = make_feed_state(
+                "Tauric (`Analyst Consensus`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+
+
+def parse_tauric_calendar(payload: Any) -> dict[str, Any]:
+    """Validate and normalize a Tauric /v1/securities/{symbol}/calendar response."""
+    if not isinstance(payload, dict):
+        raise ValueError("Tauric calendar payload not a dict")
+    earnings = payload.get("earnings")
+    if not isinstance(earnings, dict):
+        raise ValueError("Tauric calendar payload missing earnings object")
+    e_date = _clean_text(earnings.get("earnings_date"))
+    eps_est = _opt_float(earnings.get("eps_estimate"))
+    rev_est = _opt_float(earnings.get("revenue_estimate"))
+    currency = _clean_text(earnings.get("currency")) or "USD"
+    if not e_date and eps_est is None and rev_est is None:
+        raise ValueError("Tauric calendar earnings block empty")
+    return {
+        "earnings_date": e_date,
+        "eps_estimate": eps_est,
+        "revenue_estimate": rev_est,
+        "currency": currency,
+    }
+
+
+def fetch_tauric_calendar(
+    ticker: str,
+    api_key: str,
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Fetch next earnings date & consensus EPS/revenue bar from Tauric API (optional)."""
+    if not api_key:
+        if feed_states is not None:
+            feed_states["tauric_calendar"] = make_feed_state(
+                "Tauric (`Earnings Calendar`)",
+                "unavailable",
+                reason="not_configured (TAURIC_API_KEY unset)",
+                retryable=False,
+            )
+        return None
+    sym = urllib.parse.quote(ticker.strip().upper())
+    try:
+        payload = json.loads(tauric_http_get(f"/v1/securities/{sym}/calendar", api_key).decode("utf-8"))
+        cal = parse_tauric_calendar(payload)
+        if feed_states is not None:
+            feed_states["tauric_calendar"] = make_feed_state(
+                "Tauric (`Earnings Calendar`)",
+                "ok",
+                as_of="live",
+                detail=f"next earnings {cal['earnings_date']}" if cal.get("earnings_date") else "estimates loaded",
+            )
+        return cal
+    except urllib.error.HTTPError as exc:
+        reason, retryable = _parse_tauric_http_error(exc)
+        print(f"[warn] Tauric earnings calendar unavailable for {ticker}: {reason}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_calendar"] = make_feed_state(
+                "Tauric (`Earnings Calendar`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+    except Exception as exc:
+        reason, retryable = _classify_fetch_error(exc)
+        print(f"[warn] Tauric earnings calendar unavailable for {ticker}: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_calendar"] = make_feed_state(
+                "Tauric (`Earnings Calendar`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+
+
+def parse_tauric_research(payload: Any) -> dict[str, Any]:
+    """Validate and normalize a Tauric /v1/securities/{symbol}/research stance metadata response."""
+    if not isinstance(payload, dict):
+        raise ValueError("Tauric research payload not a dict")
+    stance = _clean_text(payload.get("stance")).lower()
+    prepared_for = _clean_text(payload.get("prepared_for"))
+    generated_at = _clean_text(payload.get("generated_at"))
+    if not stance:
+        raise ValueError("Tauric research payload missing stance")
+    return {
+        "stance": stance,
+        "prepared_for": prepared_for,
+        "generated_at": generated_at,
+    }
+
+
+def fetch_tauric_research(
+    ticker: str,
+    api_key: str,
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Fetch Tauric shared research stance badge (optional via TAURIC_API_KEY)."""
+    if not api_key:
+        if feed_states is not None:
+            feed_states["tauric_research"] = make_feed_state(
+                "Tauric (`Research Stance`)",
+                "unavailable",
+                reason="not_configured (TAURIC_API_KEY unset)",
+                retryable=False,
+            )
+        return None
+    sym = urllib.parse.quote(ticker.strip().upper())
+    try:
+        payload = json.loads(tauric_http_get(f"/v1/securities/{sym}/research", api_key).decode("utf-8"))
+        res = parse_tauric_research(payload)
+        if feed_states is not None:
+            as_of = res.get("prepared_for") or res.get("generated_at", "")[:10] or "live"
+            feed_states["tauric_research"] = make_feed_state(
+                "Tauric (`Research Stance`)",
+                "ok",
+                as_of=as_of,
+                detail=f"stance: {res['stance'].upper()}",
+            )
+        return res
+    except urllib.error.HTTPError as exc:
+        reason, retryable = _parse_tauric_http_error(exc)
+        print(f"[warn] Tauric research stance unavailable for {ticker}: {reason}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_research"] = make_feed_state(
+                "Tauric (`Research Stance`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+    except Exception as exc:
+        reason, retryable = _classify_fetch_error(exc)
+        print(f"[warn] Tauric research stance unavailable for {ticker}: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_research"] = make_feed_state(
+                "Tauric (`Research Stance`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
+
+
 def _format_feed_status_badge(status: str) -> str:
     if status == "ok":
         return "`OK`"
@@ -1371,6 +1662,10 @@ def _build_stock_feed_states(
     tauric_digest: dict[str, Any] | None,
     tauric_thesis: dict[str, Any] | None,
     explicit: dict[str, dict[str, Any]] | None = None,
+    *,
+    tauric_analyst: dict[str, Any] | None = None,
+    tauric_calendar: dict[str, Any] | None = None,
+    tauric_research: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Merge explicit feed provenance records with baseline derived states for all stock feeds."""
     states: dict[str, dict[str, Any]] = {}
@@ -1407,6 +1702,22 @@ def _build_stock_feed_states(
         retryable=not bool(filings),
         detail=f"{len(filings)} filings" if filings else "",
     )
+    states["tauric_analyst"] = make_feed_state(
+        "Tauric (`Analyst Consensus`)",
+        "ok" if tauric_analyst else "unavailable",
+        as_of="live" if tauric_analyst else "",
+        reason="" if tauric_analyst else ("not_configured (TAURIC_API_KEY unset)" if not TAURIC_API_KEY else "unavailable"),
+        retryable=bool(TAURIC_API_KEY) and not bool(tauric_analyst),
+        detail=f"{tauric_analyst.get('num_analysts') or '?'} analysts" if tauric_analyst else "",
+    )
+    states["tauric_calendar"] = make_feed_state(
+        "Tauric (`Earnings Calendar`)",
+        "ok" if tauric_calendar else "unavailable",
+        as_of="live" if tauric_calendar else "",
+        reason="" if tauric_calendar else ("not_configured (TAURIC_API_KEY unset)" if not TAURIC_API_KEY else "unavailable"),
+        retryable=bool(TAURIC_API_KEY) and not bool(tauric_calendar),
+        detail=f"next earnings {tauric_calendar.get('earnings_date', '')}" if tauric_calendar else "",
+    )
     if tauric_digest:
         states["tauric_digest"] = make_feed_state(
             "Tauric (`Security Digest`)",
@@ -1435,6 +1746,14 @@ def _build_stock_feed_states(
             reason="not_configured (TAURIC_API_KEY unset)" if not TAURIC_API_KEY else "unavailable",
             retryable=bool(TAURIC_API_KEY),
         )
+    states["tauric_research"] = make_feed_state(
+        "Tauric (`Research Stance`)",
+        "ok" if tauric_research else "unavailable",
+        as_of=(tauric_research.get("prepared_for") or tauric_research.get("generated_at", "")[:10] or "live") if tauric_research else "",
+        reason="" if tauric_research else ("not_configured (TAURIC_API_KEY unset)" if not TAURIC_API_KEY else "unavailable"),
+        retryable=bool(TAURIC_API_KEY) and not bool(tauric_research),
+        detail=f"stance: {tauric_research['stance'].upper()}" if tauric_research else "",
+    )
     states["news_feed"] = make_feed_state(
         "News (`Finnhub / Google RSS`)",
         "ok" if news_items else "degraded",
@@ -1461,6 +1780,9 @@ def build_markdown(
     *,
     tauric_digest: dict[str, Any] | None = None,
     tauric_thesis: dict[str, Any] | None = None,
+    tauric_analyst: dict[str, Any] | None = None,
+    tauric_calendar: dict[str, Any] | None = None,
+    tauric_research: dict[str, Any] | None = None,
     feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> str:
     hkt = dt.timezone(dt.timedelta(hours=8))
@@ -1621,7 +1943,11 @@ def build_markdown(
     if exec_parts:
         table_rows.append(("Execution & Risk Sizing", " · ".join(exec_parts)))
 
-    if positioning.get("Earnings"):
+    if tauric_calendar:
+        t_ea_label, _ = format_tauric_calendar_label(tauric_calendar, now_hkt.date())
+        if t_ea_label:
+            table_rows.append(("Earnings Calendar", t_ea_label))
+    elif positioning.get("Earnings"):
         ea_label, _ = format_earnings_label(positioning["Earnings"], now_hkt.date())
         table_rows.append(("Earnings Calendar", ea_label))
 
@@ -1684,7 +2010,64 @@ def build_markdown(
         else ""
     )
     analyst = sentiment.get("analyst")
-    if analyst:
+    if tauric_analyst:
+        a_parts: list[str] = []
+        sb = tauric_analyst["strong_buy"]
+        b = tauric_analyst["buy"]
+        h = tauric_analyst["hold"]
+        s = tauric_analyst["sell"]
+        ss = tauric_analyst["strong_sell"]
+        buys = sb + b
+        sells = s + ss
+        rec = tauric_analyst.get("recommendation") or ""
+        num_a = tauric_analyst.get("num_analysts")
+        if (buys + h + sells) > 0:
+            meta_bits: list[str] = []
+            if num_a:
+                meta_bits.append(f"{num_a} analysts")
+            if rec:
+                meta_bits.append(f"`{rec.upper()}`")
+            meta_s = f" ({' · '.join(meta_bits)})" if meta_bits else ""
+            a_parts.append(f"**{buys} Buy** ({sb} SB / {b} B) / {h} Hold / {sells} Sell{meta_s}")
+        elif rec:
+            n_s = f" ({num_a} analysts)" if num_a else ""
+            a_parts.append(f"Consensus **`{rec.upper()}`**{n_s}")
+
+        t_mean = tauric_analyst.get("target_mean")
+        if t_mean is not None:
+            t_up = (
+                f" (**{((t_mean / spot_px) - 1.0) * 100.0:+.1f}%**)"
+                if (spot_px and spot_px > 0)
+                else ""
+            )
+            disp_bits: list[str] = []
+            if tauric_analyst.get("target_median") is not None:
+                disp_bits.append(f"Med ${tauric_analyst['target_median']:.2f}")
+            if (
+                tauric_analyst.get("target_low") is not None
+                and tauric_analyst.get("target_high") is not None
+            ):
+                disp_bits.append(
+                    f"Range ${tauric_analyst['target_low']:.2f}–${tauric_analyst['target_high']:.2f}"
+                )
+            disp_s = f" ({' · '.join(disp_bits)})" if disp_bits else ""
+            a_parts.append(f"Mean Target **${t_mean:.2f}**{t_up}{disp_s}")
+        elif positioning.get("Target Price"):
+            a_parts.append(f"Mean Target **${positioning['Target Price']}**{upside_s}")
+
+        f_eps = tauric_analyst.get("forward_eps")
+        t_eps = tauric_analyst.get("trailing_eps")
+        if f_eps is not None:
+            eps_s = f"Fwd EPS **{_fmt_signed_usd(f_eps)}**"
+            if t_eps is not None:
+                eps_s += f" (TTM {_fmt_signed_usd(t_eps)})"
+            a_parts.append(eps_s)
+        elif t_eps is not None:
+            a_parts.append(f"TTM EPS **{_fmt_signed_usd(t_eps)}**")
+
+        if a_parts:
+            table_rows.append(("Analyst Consensus", " · ".join(a_parts) + " _(Tauric)_"))
+    elif analyst:
         buys = analyst["strong_buy"] + analyst["buy"]
         sells = analyst["sell"] + analyst["strong_sell"]
         a_str = f"**{buys} Buy** / {analyst['hold']} Hold / {sells} Sell ({analyst['period']})"
@@ -1817,8 +2200,19 @@ def build_markdown(
         lines.append("")
 
     # 1c. Tauric AI Daily Digest & Live Institutional Thesis (optional via TAURIC_API_KEY)
-    if tauric_digest or tauric_thesis:
+    if tauric_digest or tauric_thesis or tauric_research:
         lines.append("### Tauric AI Daily Digest & Thesis")
+        if tauric_research:
+            r_date = tauric_research.get("prepared_for") or tauric_research.get("generated_at", "")[:10] or "latest"
+            stance = tauric_research["stance"].upper()
+            stance_icon = (
+                "🟢"
+                if stance in ("BULLISH", "BUY", "OVERWEIGHT", "LONG")
+                else ("🔴" if stance in ("BEARISH", "SELL", "UNDERWEIGHT", "SHORT") else "⚪")
+            )
+            lines.append(f"> **Tauric Research Stance:** {stance_icon} `{stance}` _(prepared {r_date})_")
+            lines.append("")
+
         if tauric_digest:
             d_date = tauric_digest.get("digest_date") or tauric_digest.get("generated_at", "")[:10] or "latest"
             if tauric_digest.get("headline"):
@@ -1903,6 +2297,9 @@ def build_markdown(
         tauric_digest,
         tauric_thesis,
         explicit=feed_states,
+        tauric_analyst=tauric_analyst,
+        tauric_calendar=tauric_calendar,
+        tauric_research=tauric_research,
     )
     lines.append("")
     lines.append("### Feed Provenance & Health")
@@ -1926,7 +2323,7 @@ def build_markdown(
     lines.append("### Coverage Boundary — What Free Public Data Cannot Observe")
     lines.append("- **Real-Time Short Borrow Utilization & Cost-to-Borrow (`CTB`) (Lagged):** Public Short Interest updates twice monthly with a ~10–14d settlement lag; live shares-on-loan, borrow-fee spikes, and prime-broker recall squeeze risk require IBKR SLB, ORTEX, or S3 Partners.")
     lines.append("- **Signed Options Flow & Strike-Level Dealer Gamma (`GEX`) (Unsigned):** OptionCharts volume, IV, and OI do not separate customer buy-to-open from sell-to-open direction or map exact dealer gamma flip strikes (requires paid OPRA / CBOE Open-Close data).")
-    lines.append("- **Consensus Estimate Revision Velocity & Buy-Side Whispers (Snapshot Only):** Finviz/Finnhub report static consensus targets and trailing multiples rather than daily FactSet/Visible Alpha NTM revenue/EBITDA revision trends or buy-side whisper expectations.")
+    lines.append("- **Consensus Estimate Revision Velocity & Buy-Side Whispers (Snapshot Only):** Finviz/Finnhub/Tauric report consensus targets and next-quarter EPS/revenue estimates rather than daily FactSet/Visible Alpha NTM revision trajectories or buy-side whisper expectations.")
     lines.append("- **Dark-Pool Institutional Blocks, Pod Crowding & Channel Checks (Invisible):** Off-exchange institutional block direction, prime-brokerage hedge-fund crowding, and customer/supply-chain checks are not observable in free public feeds.")
     lines.append("")
     lines.append("---")
@@ -1965,6 +2362,9 @@ def main() -> int:
     cross_context = load_cross_monitor_context(TICKER)
     tauric_digest = fetch_tauric_digest(TICKER, TAURIC_API_KEY, feed_states=feed_states)
     tauric_thesis = fetch_tauric_thesis(TICKER, TAURIC_API_KEY, feed_states=feed_states)
+    tauric_analyst = fetch_tauric_analyst(TICKER, TAURIC_API_KEY, feed_states=feed_states)
+    tauric_calendar = fetch_tauric_calendar(TICKER, TAURIC_API_KEY, feed_states=feed_states)
+    tauric_research = fetch_tauric_research(TICKER, TAURIC_API_KEY, feed_states=feed_states)
     md = build_markdown(
         quote,
         positioning,
@@ -1977,6 +2377,9 @@ def main() -> int:
         cross_context=cross_context,
         tauric_digest=tauric_digest,
         tauric_thesis=tauric_thesis,
+        tauric_analyst=tauric_analyst,
+        tauric_calendar=tauric_calendar,
+        tauric_research=tauric_research,
         feed_states=feed_states,
     )
 
