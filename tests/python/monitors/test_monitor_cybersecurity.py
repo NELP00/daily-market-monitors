@@ -175,6 +175,57 @@ class TestMonitorCybersecurity(unittest.TestCase):
             self.assertIn("Theme Relative Strength", txt)
             self.assertIn("Ransomware leak-site victims", txt)
 
+    def test_p0_p1_staleness_veto_and_parabolic_cap(self):
+        # 1. All-None regime fails closed to DATA UNAVAILABLE
+        r_unavail, _ = mc.classify_cyber_regime(None, None, None, None, None, None, None)
+        self.assertEqual(r_unavail, "DATA UNAVAILABLE")
+
+        # 2. Core-None scorecard returns HOLD / VERIFY CYBER FEEDS
+        sc_empty = mc.build_pm_scorecard({})
+        self.assertEqual(sc_empty["call"], "HOLD / VERIFY CYBER FEEDS")
+
+        # 3. MECHANICAL FLUSH, CROWDED / AIR-POCKET, and pm_score <= -10 trigger Signal 9 deduction
+        base = {
+            "cibr_vs_igv_1m": 6.0, "cibr_sma200": 8.0, "cibr_sma50": 3.0,
+            "breadth_50": 80.0, "breadth_200": 80.0, "med_growth": 20.0, "med_rule40": 42.0,
+            "med_evs_to_growth": 0.45, "med_ps": 10.0, "med_tgt_upside": 16.0, "med_rsi": 55.0,
+            "real_10y": 1.9, "real_10y_chg_4w": 0.0,
+        }
+        s9_base = dict((r[0], r[2]) for r in mc.build_pm_scorecard(base)["rows"])["Macro Discount Rate & Positioning"]
+        for extra in (
+            {"positioning_regime": "MECHANICAL FLUSH"},
+            {"positioning_regime": "CROWDED / AIR-POCKET"},
+            {"positioning_regime": "STOCK-PICKER GRIND", "positioning_pm_score": -10.0},
+            {"positioning_regime": "STOCK-PICKER GRIND", "positioning_pm_call": "MAX DEFENSIVE / DE-GROSS"},
+        ):
+            s9_v = dict((r[0], r[2]) for r in mc.build_pm_scorecard({**base, **extra})["rows"])["Macro Discount Rate & Positioning"]
+            self.assertEqual(s9_v, s9_base - 1, f"Expected -1 veto for {extra}")
+
+        # 4. PARABOLIC regime caps OVERWEIGHT/CONSTRUCTIVE at NEUTRAL
+        sc_para = mc.build_pm_scorecard({**base, "regime": "PARABOLIC / CROWDED BREAKOUT"})
+        self.assertEqual(sc_para["call"], "NEUTRAL / NO NEW GROSS — TRIM EXTENDED")
+
+        # 5. Stale CSV (>7d) clears values and caps OVERWEIGHT/CONSTRUCTIVE
+        with tempfile.TemporaryDirectory() as tmp:
+            fw = Path(tmp) / "fw.csv"
+            pos = Path(tmp) / "pos.csv"
+            fw.write_text("date,us10y,real_10y\n2026-12-10,4.50,2.20\n", encoding="utf-8")
+            pos.write_text("date,regime,vix,cta_score,cta_weighted_score,pm_score,pm_call\n2026-12-10,MECHANICAL FLUSH,25,10,-40,-10,MAX DEFENSIVE\n", encoding="utf-8")
+            fw_stale = mc.read_latest_macro_rates(fw, ref_date=dt.date(2026, 12, 28))
+            pos_stale = mc.read_latest_positioning(pos, ref_date=dt.date(2026, 12, 28))
+            self.assertTrue(fw_stale["stale"])
+            self.assertIsNone(fw_stale["real_10y"])
+            self.assertTrue(pos_stale["stale"])
+            self.assertEqual(pos_stale["regime"], "")
+
+            pos_fresh = mc.read_latest_positioning(pos, ref_date=dt.date(2026, 12, 15))
+            self.assertFalse(pos_fresh["stale"])
+            self.assertEqual(pos_fresh["cta_score"], -40.0)
+            self.assertEqual(pos_fresh["pm_score"], -10.0)
+
+        sc_stale = mc.build_pm_scorecard({**base, "macro_stale": True})
+        self.assertEqual(sc_stale["call"], "NEUTRAL / NO NEW GROSS — STALE MACRO CSV")
+
 
 if __name__ == "__main__":
     unittest.main()

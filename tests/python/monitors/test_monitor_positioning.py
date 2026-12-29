@@ -341,10 +341,11 @@ class TestMonitorPositioning(unittest.TestCase):
         self.assertEqual(len(res_bear["forced_unwind_reasons"]), 2)
         self.assertIn("MAX DEFENSIVE", res_bear["call"])
 
-        # Empty / all-None input never crashes and scores neutrally with missing-signal audit list
+        # Empty / all-None input never crashes, fails closed to HOLD / VERIFY, and tracks missing signals
         res_empty = mp.build_pm_positioning_scorecard({})
         self.assertEqual(res_empty["total"], 0)
-        self.assertIn("NEUTRAL / SELECTIVE", res_empty["call"])
+        self.assertTrue(res_empty["data_unavailable"])
+        self.assertIn("HOLD / VERIFY", res_empty["call"])
         self.assertGreaterEqual(len(res_empty["missing_signals"]), 7)
 
         # Falsy-zero & missing-data fidelity checks (spec Section 2)
@@ -451,9 +452,9 @@ class TestMonitorPositioning(unittest.TestCase):
         r_zero_es, _ = mp.classify_positioning_regime(15.0, 0.85, 25, 80.0, 0.0)
         self.assertEqual(r_zero_es, "ASYMMETRIC LONG")
 
-        # All-None safety falls back cleanly
+        # All-None safety fails closed to DATA UNAVAILABLE
         r_none, _ = mp.classify_positioning_regime(None, None, 0, None, None)
-        self.assertEqual(r_none, "STOCK-PICKER GRIND")
+        self.assertEqual(r_none, "DATA UNAVAILABLE")
 
     def test_cta_shock_spec_directional_cliffs_zero_drift_and_monotonicity(self):
         # Directional cliffs: +0.50% = downside sell cliff; -0.50% = upside reclaim cliff only
@@ -1183,6 +1184,43 @@ class TestMonitorPositioning(unittest.TestCase):
         self.assertEqual(re.search(r"VIX\s+\*\*([\d.]+)\*\*", md).group(1), "14.82")
         self.assertEqual(re.search(r"SKEW\s+\*\*([\d.]+)\*\*", md).group(1), "152.4")
         self.assertEqual(re.search(r"COR1M\s+\*\*([\d.]+%)\*\*", md).group(1), "21.5%")
+
+    def test_p0_vol_floor_session_date_hysteresis_and_eroc_copy(self):
+        # 1. Low-vol roll-off / ratio hair-trigger yields MILD TRIMMING (-1, no forced_unwind)
+        fl_low, _ = mp.compute_vol_control_flow(10.0, 8.0, 0.85, delta_5d_pp=-2.5, rolloff_5d_rms=7.0, vix=14.8)
+        self.assertEqual(fl_low, "MILD TRIMMING")
+        fl_low_ratio, _ = mp.compute_vol_control_flow(10.0, 8.0, 0.85, vix=14.8)
+        self.assertEqual(fl_low_ratio, "MILD TRIMMING")
+        sc_mild = mp.build_pm_positioning_scorecard({
+            "vix_ratio": 0.85, "cor1m": 22.0, "skew": 130.0, "vvix": 88.0,
+            "equity_pc": 0.60, "weighted_cta": 25, "vol_ctrl_flow": "MILD TRIMMING",
+            "smh_sma200": 5.0, "mtum_sma200": 4.0, "rsp_spy_1m": 0.5, "es_cot_pct": 40.0,
+        })
+        self.assertFalse(sc_mild["forced_unwind"])
+        s6_score = dict((r[0], r[2]) for r in sc_mild["rows"])["Vol-Control Marginal Flow"]
+        self.assertEqual(s6_score, -1)
+
+        # 2. High-vol stress still triggers FORCED SELLING
+        fl_hi, _ = mp.compute_vol_control_flow(20.0, 14.0, 0.90, delta_5d_pp=-6.0, rolloff_5d_rms=11.0, vix=19.5)
+        self.assertEqual(fl_hi, "FORCED SELLING")
+        fl_hi_ratio, _ = mp.compute_vol_control_flow(20.0, 14.0, 0.90, vix=17.0)
+        self.assertEqual(fl_hi_ratio, "FORCED SELLING")
+
+        # 3. session_date prefers newer spy_ohlcv/vix_live_date over lagged CBOE vix_date; hysteresis banner renders cleanly; EROC copy updated
+        spy_pos = {"Price": "680.00", "SMA20": "1.0%", "SMA50": "2.0%", "SMA200": "5.0%", "Rel Volume": "1.0", "Volatility": "1.0% 1.2%"}
+        md, hrow = mp.build_markdown(
+            [("2026-12-24", 14.82)],
+            [("2026-12-24", 18.71)],
+            [{"ticker": "SPY", "label": "S&P 500", "pos": spy_pos, "metrics": mp.compute_cta_metrics(spy_pos)}],
+            [],
+            dt.datetime(2026, 12, 28, 22, 20, tzinfo=dt.timezone.utc),
+            tauric_ohlcv={"SPY": {"as_of": "2026-12-28", "close": 680.0, "rv_5d": 10.0, "rv_21d": 8.0}},
+            prior_history_rows=[{"date": "2026-12-24", "pm_score": "0", "pm_call": "NEUTRAL / SELECTIVE — CAP GROSS, TIGHT NET, OWN INDEX HEDGES"}],
+        )
+        self.assertEqual(hrow["date"], "2026-12-28")
+        self.assertIn("> **Hysteresis / Confirmation:**", md)
+        self.assertNotIn("lower-beta cash-flow shelter", md)
+        self.assertIn("high-beta AI power/grid equipment (`BE`, `EROC`)", md)
 
 
 if __name__ == "__main__":

@@ -85,11 +85,13 @@ Evaluated strictly top-to-bottom (first match wins):
 
 | Priority | Regime Label | Trigger Condition |
 | :-: | :--- | :--- |
+| 0 | `DATA UNAVAILABLE` | All 6 core inputs (`us10y`, `real10y`, `be10y`, `fwd5y5y`, `peak_cum_bps`, `y2_mom_bp`) are `None` *(fail-closed, `INV-PM-2`)* |
 | 1 | `INFLATION UNANCHORING` | `be10y >= 2.60%` OR `fwd5y5y >= 2.65%` |
 | 2 | `REAL-RATE SHOCK (5%+ UST)` | `us10y >= 5.00%` OR `real10y >= 2.50%` |
 | 3 | `HAWKISH REPRICING` | `peak_cum_bps >= +20.0` OR `y2_mom_bp >= +25.0` |
-| 4 | `EASING / CUT CYCLE` | `peak_cum_bps <= -50.0` |
-| 5 | `GOLDILOCKS / CONSTRUCTIVE` | `us10y < 4.40%` AND (`real10y is None` OR `real10y < 2.00%`) |
+| 4a | `EASING / RECESSIONARY FLIGHT-TO-SAFETY` | `peak_cum_bps <= -50.0` AND (`credit_stress` OR `move_spot >= 115.0` OR (`y2_mom_bp <= -40.0` AND `be10y < 2.00%`)) |
+| 4b | `EASING / CUT CYCLE` | `peak_cum_bps <= -50.0` *(disinflationary; without recessionary triggers)* |
+| 5 | `GOLDILOCKS / CONSTRUCTIVE` | `us10y < 4.40%` AND `real10y is not None and real10y < 2.00%` AND `not credit_stress` AND (`move_spot is None or move_spot < 110.0`) |
 | 6 | `RESTRICTIVE / HIGHER-FOR-LONGER` | Default fallback |
 
 ### 3.3 Dual-Venue FOMC Probability Reconciliation

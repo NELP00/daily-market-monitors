@@ -52,7 +52,7 @@ It is intentionally separate from:
   1. OptionCharts `iv_30d` when fresh (`opt_stale != "true"`).
   2. Fallback to Tauric `next_atm_iv_pct` (or `front_atm_iv_pct`) when OptionCharts IV is missing or stale (`> 5d`), tagged `iv_source = "Tauric ATM"`.
 - **VRP (`iv_30d - rv_1m`):** `<= -5.0` → `"Options cheap vs RV"`; `>= +10.0` → `"Options rich vs RV"`; else `"Fairly priced vs RV"`.
-- **`1σ` 1W Move:** `wk_pct = eff_vol / sqrt(52)`, `wk_usd = spot_px * (wk_pct / 100)` with `wk_move_basis = "IV"` or `"RV"`, plus binary event caveat when `upcoming_binary` is `True`.
+- **`1σ` 1W Move:** `eff_vol = max(iv_30d, rv_1m)` across positive values; `wk_pct = eff_vol / sqrt(52)`, `wk_usd = spot_px * (wk_pct / 100)` with `wk_move_basis = "RV"` when `rv_1m > iv_30d` (or `iv_30d` missing), else `"IV"`, plus binary event caveat when `upcoming_binary` is `True`. `out["iv_stale"] = (iv_src == "OptionCharts (stale)")`.
 
 ### 3.4 Thin-Tape Liquidity Guard
 - Parse `rel_vol = _parse_float(pos.get("Rel Volume"))`. If `rel_vol < 0.65`, set `thin_tape = True`, display `⚠️ (thin tape <0.65x)`, and propagate to `Desk Alerts`.
@@ -67,8 +67,8 @@ For every ticker with `>= 21` overlapping daily close bars against `SPY` and its
    - `idio_1d_pct = e[-1] * 100`, `idio_z_1d = e[-1] / sigma_idio`
    - `idio_5d_pct = sum(e[-5:]) * 100`, `idio_z_5d = sum(e[-5:]) / (sigma_idio * sqrt(5))`
    - `idio_vol_ann_pct = sigma_idio * sqrt(252) * 100`
-4. **Dollar-Neutral Pair Hedge Notional (`hedge_per_100`):**
-   - When `r2 >= 0.25` and `beta > 0`: `hedge_per_100 = round(beta * 100)` (`~$X` of theme ETF per `$100` stock notional).
+4. **Dollar-Neutral Pair Hedge Notional (`hedge_per_100`, capped at `1.50×`):**
+   - When `r2 >= 0.25` and `beta > 0`: `hedge_per_100_raw = round(beta * 100)`, `hedge_per_100 = min(150, hedge_per_100_raw)`, `hedge_capped = (hedge_per_100_raw > 150)`.
    - When `r2 < 0.25` (e.g., `RKT` vs `XLF` at `R² = 14%`): `hedge_per_100 = None` — **suppress false pair-hedge sizing** when factor explanatory power is weak!
 5. **Primary Factor Selection:** Prefer the theme ETF (`SMH`/`GRID`/`XLF`) unless `SPY` beats theme `R²` by `> 0.10`.
 6. **Same-Day Benchmark Caching:** `fetch_benchmark_ohlcv_series` caches `SPY` and theme ETF close series per day in `/tmp/dmm_stock_cache_<date>.json` (Tauric primary, Yahoo Chart `$0` fallback).
@@ -94,11 +94,13 @@ All earnings countdowns **MUST** be evaluated against `us_market_date(now_utc)` 
 ### 5.1 OptionCharts Hygiene (`fetch_options_flow`)
 - **Date Staleness (`> 5d`):** Sets `opt_stale = "true"` and marks `optioncharts_flow` `degraded`.
 - **Illiquid Options Floor (`< 1,000` contracts):** Sets `opt_illiquid = "true"`, flags `⚠️ (thin options tape <1k)`, and marks `optioncharts_flow` `degraded`.
+- **Unverified Options Guard (`v4.3`):** `_compute_stock_analytics_bundle` sets `opt_unverified = "true"` when neither OptionCharts `opt_volume` nor Tauric spread/`total_vol >= 1000` is available.
 - **OI Ratio & Zero IV-Rank Sanity Flag:** Computes `oi_vs_30d_ratio = total_oi / avg_oi_30d` and annotates `iv_rank == 0` when `iv_30d >= 35%`.
 
 ### 5.2 Tauric Options Breakdown (`parse_tauric_options_positioning`)
 - Fetches `/v1/securities/{sym}/options/breakdown`, `?by=expiry&limit=10`, and `?by=strike&sort=open_interest&limit=30`.
 - Extracts Call Wall (`[0.98S, 1.20S]`), Put Wall (`[0.80S, 1.02S]`), nearest-expiry Max Pain, nearest-expiry volume share, and wall/Max-Pain pin proximity notes (`<= 3.0%` of spot).
+- Exposes `next_atm_ba_pct` and `exec_atm_ba_pct` (preferring ~30D `g_next` over front-expiry `g_front`).
 
 ### 5.3 Tauric Near-Expiry Contract Greeks (`parse_tauric_options_chain_greeks`, `v4.0`)
 - **Zero-Waste Gating:** `fetch_tauric_options` fetches `/v1/securities/{sym}/options?expiry={exp}&limit=100` for the nearest `2` expiries (`nearest_expiry`, `next_expiry`) **ONLY** when `/options/breakdown` succeeds (incurring `0` extra API credits on unsupported tickers like `NBIS` and `EROC`).
@@ -108,24 +110,25 @@ All earnings countdowns **MUST** be evaluated against `us_market_date(now_utc)` 
   - **25-Delta Put–Call IV Skew (`skew_25d_pts`):** $(\text{IV}_{P,25\Delta} - \text{IV}_{C,25\Delta}) \times 100$ (preferring 2nd expiry to minimize expiry-pin noise; requires matched contract deltas within `±0.15` of `±0.25`). Positive `>= +4 pts` = `put-bid`; negative `<= -3 pts` = `call-bid` (upside squeeze demand); else `balanced`.
   - **Unsigned Near-Expiry OI-GEX (`oi_gex_m`, `$M/1%`):** Sum across nearest 2 expiries of $\sum \Gamma_i \cdot \text{OI}_i \cdot M_i \cdot S^2 \cdot 0.01 / 10^6$. **MUST** always be explicitly labeled **Unsigned** (never confused with signed dealer inventory).
   - **Front ATM Straddle Implied Move (`front_straddle_pct`):** $((C_{\text{mid}} + P_{\text{mid}}) / S) \times 100$.
-  - **Front ATM Bid-Ask Liquidity (`front_atm_ba_pct`):** Mean of $(\text{ask} - \text{bid}) / \text{mid} \times 100$ across ATM call & put; flags `⚠️` when `>= 12.0%`.
+  - **ATM Bid-Ask Liquidity (`front_atm_ba_pct` / `exec_atm_ba_pct`):** Only computes mid/spread when `bid > 0 and ask > 0 and ask >= bid` (ignoring zero-bid stale quotes); mean of $(\text{ask} - \text{bid}) / \text{mid} \times 100$ across ATM call & put; flags `⚠️` when `>= 12.0%`.
 
 ---
 
-## 6. Deterministic PM Trade / Options Expression Selector (`recommend_stock_trade_expression`, `v4.0`)
+## 6. Deterministic PM Trade / Options Expression Selector (`recommend_stock_trade_expression`, `v4.3`)
 
-Rendered in header line `> **Trade Expression:** ...` using strict priority order (appending `Pair hedge: ~$X <ETF> per $100 notional (β=..., R²=...)` whenever `factor_beta["primary"]["hedge_per_100"]` is non-null):
+Rendered in header line `> **Trade Expression:** ...` using strict priority order (appending `Pair hedge: ~$X <ETF> per $100 notional (β=..., R²=...[, capped 1.5x])` whenever `factor_beta["primary"]["hedge_per_100"]` is non-null):
 
 | Priority | Condition | Deterministic Expression |
 | :-: | :--- | :--- |
-| **1** | `opt_illiquid` (`< 1,000` vol) **OR** `front_atm_ba_pct >= 12.0%` | `Cash delta only (<reason> — avoid multi-leg options slippage)` *(liquidity veto overrides options ideas)* |
-| **2** | `"NO NEW ADDS"` in `sizing_directive` | If `VRP <= -5%` & `IVR <= 30`: protective puts / put spreads are cheap; elif `VRP >= +10%`: collar / OTM call overwrite; else hold reduced/hedged until macro/trend veto clears |
-| **3** | `earnings_inside_window == True` (`0–14d`) | `Binary earnings (<14d) — defined-risk vertical spreads only; avoid naked short vol or oversized cash delta` |
-| **4** | `SI >= 25%` **AND** `skew_25d_pts <= -3.0` | `Upside call-skew bid + SI — avoid naked short calls; use defined-risk call spreads` |
-| **5** | `VRP <= -5%` & `IVR <= 30` & `iv30 < 100%` | `Options cheap vs RV — favor defined-risk call spreads / stock-replacement calls over cash sizing` |
-| **6** | `VRP >= +10%` | `Vol rich vs RV — finance longs via call spreads or covered-call overwrites` |
-| **7** | `iv30 >= 100%` | `Extreme vol — vol-budget half-weight cash or capped vertical spreads; no unhedged leverage` |
-| **8** | Default | `Balanced vol — execute scaled cash delta against DMA triggers` |
+| **1** | `opt_illiquid` (`< 1,000` vol) **OR** `exec_atm_ba_pct >= 12.0%` **OR** (`(opt_unverified or iv_stale)` and `ba_pct is None`) | `Cash delta only (<reason> — avoid multi-leg options slippage)` *(liquidity/verification veto overrides options ideas)* |
+| **2** | `"NO NEW ADDS"` in `sizing_directive` | If `VRP <= -5%` & `IVR <= 30` & `iv30 < 100%`: protective puts / put spreads are cheap; elif `VRP >= +10%`: collar / OTM call overwrite; else hold reduced/hedged until macro/trend veto clears |
+| **3** | `is_defensive` (`QUARTER WEIGHT` / `DOWNTREND`) | Defensive hold/trim or protective puts / collars — **prohibits speculative long call recommendations** |
+| **4** | `earnings_inside_window == True` (`0–14d`) | `Binary earnings (<14d) — defined-risk vertical spreads only; avoid naked short vol or oversized cash delta` |
+| **5** | `SI >= 25%` **AND** `skew_25d_pts <= -3.0` | `Upside call-skew bid + SI — avoid naked short calls; use defined-risk call spreads` |
+| **6** | `VRP <= -5%` & `IVR <= 30` & `iv30 < 100%` | `Options cheap vs RV — favor defined-risk call spreads / stock-replacement calls over cash sizing` |
+| **7** | `VRP >= +10%` | `Vol rich vs RV — finance longs via call spreads or covered-call overwrites` |
+| **8** | `iv30 >= 100%` | `Extreme vol — vol-budget half-weight cash or capped vertical spreads; no unhedged leverage` |
+| **9** | Default | `Balanced vol — execute scaled cash delta against DMA triggers` |
 
 ---
 

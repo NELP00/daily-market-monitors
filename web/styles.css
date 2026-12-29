@@ -635,6 +635,64 @@ select {
   background: linear-gradient(90deg, #2563eb, #38bdf8);
 }
 
+.bar-fill.bar-fill-short {
+  background: linear-gradient(90deg, #dc2626, #f87171);
+}
+
+.cash-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 0.26rem 0.55rem;
+}
+
+.cash-input-wrap input {
+  width: 112px;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.compliance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.65rem;
+}
+
+.compliance-item {
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  padding: 0.65rem 0.8rem;
+  font-size: 0.82rem;
+}
+
+.compliance-item.ok {
+  border-color: rgba(52, 211, 153, 0.4);
+}
+
+.compliance-item.warn {
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.compliance-item.breach {
+  border-color: rgba(248, 113, 113, 0.55);
+}
+
+.compliance-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 700;
+  margin-bottom: 0.25rem;
+}
+
 .mix-item {
   display: flex;
   justify-content: space-between;

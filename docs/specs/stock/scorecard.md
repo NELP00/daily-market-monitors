@@ -44,18 +44,19 @@ Evaluated from `dist_dma50_pct` (fallback `SMA50`) and `dist_dma200_pct` (fallba
 | :-: | :--- | :--- | :---: | :---: | :--- |
 | **1** | **Trend Regime** | `UPTREND` / `PULLBACK` / `BOUNCE` / `DOWNTREND` / `UNCLASSIFIED` | `+2 / +1 / -1 / -2 / 0` | No | *(shown in `Setup Trend`)* |
 | **2** | **Volatility & VRP** | `30d IV >= 100%` | `-2` | Caps max at `HALF WEIGHT` | `**EXTREME VOL (\`30d IV <val>%\`) — size half-weight**` |
-| | | `VRP <= -5.0%` **AND** `(iv30 is None or iv30 < 85.0)` *(v4 chaos guard)* | `+1` | No | *(constructive vol carry — suppressed when `IV >= 85%`)* |
+| | | `VRP <= -5.0%` **AND** `(iv30 is None or iv30 < 85.0)` **AND** `not iv_stale` *(v4.3)* | `+1` | No | *(constructive vol carry — suppressed when `IV >= 85%` or stale)* |
 | | | `VRP >= +15.0%` (rich options vs. RV) | `-1` | No | *(elevated vol premium)* |
 | **3** | **Binary Earnings** | `earnings_info["upcoming_binary"] == True` (`0 <= delta <= 14d`) | `-2` | Caps max at `HALF WEIGHT` | `**BINARY EARNINGS TODAY / IN <d>d — size for gap risk**` |
 | **4** | **Short Crowding** | `Short Float >= 30.0%` | `-2` | No | `**EXTREME SHORT CROWDING (<si>% SI)** — high squeeze/gap risk` |
 | | | `18.0% <= Short Float < 30.0%` | `-1` | No | `**HEAVY SHORT INTEREST (<si>% SI)** — elevated battleground tape` |
-| **5** | **SEC Insider, Dilution & Audited XBRL Cash Quality** | `cluster_discretionary == True` (`>=2` distinct discretionary sellers or `>=3` sales w/ `>=1` discretionary in 14d) | `-2` | No | `**CLUSTER INSIDER SELLING (<n> Form 4 sales, <k> discretionary[, ~$X] in 14d)**` |
+| **5** | **SEC Insider, Dilution & Audited XBRL Cash Quality** | `debt_default_8k_30d == True` (`8-K`/`8-K/A` `Item 2.04` in 30d) *(v4.3)* | `-3` | **Hard `NO NEW ADDS` veto (`cap_veto`)** | `**DEBT DEFAULT / ACCELERATION (\`8-K Item 2.04\`)**` |
+| | | `cluster_discretionary == True` (`>=2` distinct discretionary sellers or `>=3` sales w/ `>=1` discretionary in 14d) | `-2` | No | `**CLUSTER INSIDER SELLING (<n> Form 4 sales, <k> discretionary[, ~$X] in 14d)**` |
 | | | `sustained_discretionary_selling_90d == True` *(v4.2, when not already 14d cluster)* | `-1` | No | `**SUSTAINED 90D INSIDER SELLING (...)**` |
 | | | `cluster_10b5_1_only == True` (`>=3` sales, all 10b5-1) | `0` | No | `10b5-1 scheduled insider selling (<n> Form 4s in 14d)` *(info)* |
-| | | `material_dilution_forms` non-empty (`S-3`/`F-3`/`424B4`/`424B5`/`S-1`/`F-1` in 30d) | `-2` | Caps max at `HALF WEIGHT` | `**MATERIAL DILUTION / OFFERING (\`<forms>\` in 30d)**` |
+| | | `material_dilution_forms` non-empty (`S-3`/`F-3`/`424B4`/`424B5`/`S-1`/`F-1` in 30d) | `-2` | **Hard `NO NEW ADDS` veto (`cap_veto`)** *(v4.3)* | `**MATERIAL DILUTION / OFFERING (\`<forms>\` in 30d)**` |
 | | | `routine_equity_forms` (`S-8` only) | `0` | No | *(informational only — NEVER red-flag penalty)* |
 | | | `len(buy_insiders) >= 1` (14d) **OR** `len(buy_insiders_90d) >= 2` (90d) *(v4.2)* | `+1` | No | `Insider open-market buying (<k> buyer(s) in 14d/90d)` *(info)* |
-| | | `sec_xbrl` non-lagged (`not fpi_annual_lag`) and `cash_runway_q < 6.0` *(v4)* | `-1` | No | `**SHORT CASH RUNWAY (<q>Q at XBRL FCF burn)** — financing risk` |
+| | | `sec_xbrl` non-lagged (`age_days <= 180`, incl. fresh `20-F`) and `cash_runway_q < 6.0` *(v4.3)* | `-2` | **Hard `NO NEW ADDS` veto (`cap_veto`)** | `**SHORT CASH RUNWAY (<q>Q at XBRL FCF burn)** — financing risk` |
 | | | `sec_xbrl` non-lagged, `net_income >= $10M`, and `cash_conversion_pct < 60.0%` *(v4)* | `0` | No | `Working-capital drag (XBRL OCF/NI <pct>% — cash conversion lags GAAP)` *(info)* |
 | | | `sec_xbrl` non-lagged and `shares_yoy_pct >= 12.0%` *(v4.2)* | `-1` | No | `**HEAVY SHARE DILUTION (+<x>% YoY XBRL)**` |
 | | | `sec_xbrl` non-lagged and (`rpo_yoy_pct >= 25%` or (`gm_yoy_bps >= 200` & `rev_yoy_pct >= 15%`)) *(v4.2)* | `+1` | No | `XBRL fundamental inflection (...)` *(info)* |
@@ -64,36 +65,43 @@ Evaluated from `dist_dma50_pct` (fallback `SMA50`) and `dist_dma200_pct` (fallba
 | | | `cliff_support` non-empty (`0 <= dist <= +2.0%` on 50D/200D) | `0` | No | `SUPPORT CLIFF WATCH (<levels>)` *(info + `execution_flags`)* |
 | | | `thin_tape == True` (`Rel Vol < 0.65x`) *(v4.2 decoupled from sizing)* | `0` | No | `**THIN TAPE (\`Rel Vol <rv>x\`) — limit orders only, avoid chasing illiquid moves**` *(`execution_flags` + info)* |
 | | | `factor_beta["primary"]["idio_z_1d"]` has `|z| >= 2.2` *(v4.2)* | `0` | No | `IDIOSYNCRATIC SHOCK (1D resid <r>%, <z>σ vs \`<etf>\`)` *(info + `execution_flags`)* |
-| **7** | **Rates & Sector Credit** | `rate_sensitivity == "nominal_10y_mortgage"` and `us10y >= 4.75%` | `-2` | No | `**REFI FREEZE HEADWIND (\`10Y UST <val>%\`)**` |
+| **7** | **Rates, Sector Credit & GPU Collateral** | `rate_sensitivity == "nominal_10y_mortgage"` and `us10y >= 4.75%` | `-2` | No | `**REFI FREEZE HEADWIND (\`10Y UST <val>%\`)**` |
 | | | `rate_sensitivity == "real_10y"` and `real10 >= 2.50%` | `-1` | No | `**REAL-RATE HEADWIND (\`10Y Real <val>%\`)**` |
 | | | `credit_exposure == "neocloud_crwv"` and `crwv_5y_bp >= 1300` | `-2` | No | `**NEOCLOUD CREDIT ACUTE STRESS (\`CRWV CDS <val> bp\`)**` |
 | | | `credit_exposure == "neocloud_crwv"` and `1000 <= crwv_5y_bp < 1300` | `-1` | No | `**NEOCLOUD CREDIT OVERHANG (\`CRWV CDS <val> bp\`)**` |
 | | | `credit_exposure == "dc_offtaker"` and `orcl_5y_bp >= 400` *(v4)* | `-2` | No | `**OFFTAKER CREDIT ACUTE STRESS (\`ORCL CDS <val> bp\`)**` |
 | | | `credit_exposure == "dc_offtaker"` and `250 <= orcl_5y_bp < 400` *(v4)* | `-1` | No | `**OFFTAKER CREDIT OVERHANG (\`ORCL CDS <val> bp\`)**` |
-| **8** | **Macro Positioning Gate** | `regime == "MECHANICAL FLUSH"` | `-2` | Caps max at `QUARTER WEIGHT` | `**MACRO FLOWS: \`MECHANICAL FLUSH\` [· PM <score>]**` |
+| | | *(v4.3)* AI cluster `hyperscaler_bond_5y_bp >= 85`, `SYSTEMIC HYPERSCALER CONTAGION`, `HYPERSCALER CONTAGION`, or `DEFENSIVE / CUT` | `>= -2` | Caps max at `QUARTER WEIGHT` | `**SYSTEMIC AI CREDIT CONTAGION**` |
+| | | *(v4.3)* AI cluster `CAUTIOUS / NO NEW NEOCLOUD ADDS` | `0` | **Hard `NO NEW ADDS` veto (`cap_veto`)** | `**AI CREDIT NEOCLOUD ADD FREEZE**` |
+| | | *(v4.3)* `ai_neocloud` `gpu["collateral_impairment"]` (`B300`/`B200`/`H100` `<= -8%` or `List→Settle <= -30%`) | `-1` | Caps max at `HALF WEIGHT` | `**GPU COLLATERAL IMPAIRMENT**` |
+| | | *(v4.3)* Any upstream macro CSV stale (`> 7d`) | `0` | **Hard `NO NEW ADDS` veto (`cap_veto`)** | `**STALE UPSTREAM CSV (>7d)**` |
+| **8** | **Macro Positioning Gate** | `regime == "MECHANICAL FLUSH"` **OR** `pm_score <= -10` **OR** `MAX DEFENSIVE` call *(v4.3)* | `-2` *(deduped)* | **Hard `NO NEW ADDS` veto (`cap_veto`)** | `**MACRO FLOWS: \`<regime>\` [· PM <score>]**` |
 | | | `regime in ("FRAGILE / TRIGGER CLIFF", "CROWDED / AIR-POCKET")` | `-1` | No | `**MACRO FLOWS: \`<regime>\` [· PM <score>]**` |
 | | | `regime == "ASYMMETRIC LONG"` | `+1` | No | *(constructive macro tailwind)* |
 | | | `pm_score <= -8` *(v4.2: ONLY when `s7_deducted == 0` and `regime != "MECHANICAL FLUSH"`)* | `-1` | No | *(prevents double-counting rates/CDS via Signal 7 + `pm_score`)* |
 
-### 3.1 Rationale for `v4.0` & `v4.2` Signal Hardening
-- **Signal 2 Extreme-Vol Chaos Guard (`iv30 < 85.0`):** In `v3`, a stock crashing at `113% IV` with `121% RV` (`VRP = -8%`) received `+1` constructive VRP carry while simultaneously triggering `-2` `EXTREME VOL`. In `v4`, negative VRP only awards `+1` when `30d IV < 85%`.
-- **Signal 5 XBRL Cash Quality & `v4.2` Low-Frequency Signals:** Adds `90d` sustained discretionary selling (`-1`), multi-buyer `90d` buying (`+1`), heavy YoY share dilution (`>= 12%` → `-1`), RPO/GM+Rev fundamental inflection (`+1`), and `1M`/`3M` consensus revision momentum (`±1`), all guarded by `not fpi_annual_lag`.
+### 3.1 Rationale for `v4.0`, `v4.2` & `v4.3` Signal Hardening
+- **Signal 2 Extreme-Vol Chaos Guard (`iv30 < 85.0`):** In `v3`, a stock crashing at `113% IV` with `121% RV` (`VRP = -8%`) received `+1` constructive VRP carry while simultaneously triggering `-2` `EXTREME VOL`. In `v4`, negative VRP only awards `+1` when `30d IV < 85%` (and `v4.3` suppresses `+1` when `iv_stale=True`).
+- **Signal 5 XBRL Cash Quality & `v4.2`/`v4.3` Low-Frequency Signals:** Adds `90d` sustained discretionary selling (`-1`), multi-buyer `90d` buying (`+1`), heavy YoY share dilution (`>= 12%` → `-1`), RPO/GM+Rev fundamental inflection (`+1`), `1M`/`3M` consensus revision momentum (`±1`), and `8-K Item 2.04` debt default (`-3`, `cap_veto`). In `v4.3`, `fpi_annual_lag` is purely `age_days > 180` (with `is_fpi_20f` retained for the Coverage Boundary disclosure), while `<6Q` runway and material dilution escalate to `cap_veto`.
 - **Signal 6 Decoupling (`v4.2`):** `thin_tape` (`Rel Vol < 0.65x`) moves to `execution_flags` (`0` pts) so holiday volume cannot falsely knock healthy setups into `NO NEW ADDS`.
-- **Signal 7/8 Macro De-Duplication (`v4.2`):** Tracks `s7_deducted` so `10Y Real` and `ORCL`/`CRWV` CDS are not penalized twice (once in Signal 7 and again via `pm_score <= -8` in Signal 8).
+- **Signal 7/8 Macro De-Duplication (`v4.2`) & Hard Cap Veto (`v4.3`):** Tracks `s7_deducted` so `10Y Real` and `ORCL`/`CRWV` CDS are not penalized twice (preserving deduplicated integer score), while `MECHANICAL FLUSH`, `pm_score <= -10`, `MAX DEFENSIVE`, stale upstream CSVs, and `CAUTIOUS / NO NEW NEOCLOUD ADDS` still enforce `cap_veto` (`INV-PM-3`).
 
 ---
 
-## 4. Five Canonical `PM Sizing Directive` Bands
+## 4. Five Canonical `PM Sizing Directive` Bands (+ Fail-Closed Data Gate)
 
-Given `score` (clamped to `[-12, +7]` in `v4.2`, expanded from `[-12, +5]`) and active hard caps:
+Given `score` (clamped to `[-12, +7]` in `v4.2`/`v4.3`, expanded from `[-12, +5]`) and active hard caps:
 
 | Priority / Score Band | Canonical `PM Sizing Directive` | Web Pill Class |
 | :--- | :--- | :---: |
-| `score <= -7` | `NO NEW ADDS / MACRO & EVENT VETO` | `pill-neg` |
-| `-6 <= score <= -4` (or `MECHANICAL FLUSH` cap) | `QUARTER WEIGHT / DEFENSIVE (0.25x)` | `pill-neg` |
-| `-3 <= score <= -1` (or `HALF WEIGHT` cap from Extreme Vol / Binary Earnings / Material Dilution) | `HALF WEIGHT / TACTICAL ONLY (0.5x)` | `pill-neu` |
+| `data_unavailable` (no active signals) | `NO NEW ADDS / DATA UNAVAILABLE` *(fail-closed, `INV-PM-2`)* | `pill-neg` |
+| `score <= -7` **OR** `cap_veto` | `NO NEW ADDS / MACRO & EVENT VETO` | `pill-neg` |
+| `-6 <= score <= -4` (or `QUARTER WEIGHT` cap from systemic AI credit contagion) | `QUARTER WEIGHT / DEFENSIVE (0.25x)` | `pill-neg` |
+| `-3 <= score <= -1` (or `HALF WEIGHT` cap from Extreme Vol / Binary Earnings / GPU impairment) | `HALF WEIGHT / TACTICAL ONLY (0.5x)` | `pill-neu` |
 | `0 <= score <= +2` (no hard cap) | `STANDARD WEIGHT (0.75x–1.0x)` | `pill-pos` |
 | `score >= +3` (no hard cap) | `FULL WEIGHT / CORE ADD (1.0x)` | `pill-pos` |
+
+*(Daily `stocks-history.csv` persists `sizing_score` alongside `sizing_directive` so `evaluate_hysteresis` renders `> **Hysteresis / Confirmation:** ...` below `> **Trade Expression:**`.)*
 
 - `synthesize_stock_scorecard(...)` remains available as a backward-compatible wrapper returning `(setup_trend, desk_alerts)`.
 

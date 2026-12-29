@@ -257,7 +257,8 @@ class TestMonitorAiCredit(unittest.TestCase):
             "stress_regime", "credit_stress_score", "desk_directive",
         ]
         self.assertEqual(mac.HISTORY_FIELDS[:38], legacy_26 + v3_cols_27_38)
-        self.assertEqual(len(mac.HISTORY_FIELDS), 46)
+        self.assertEqual(len(mac.HISTORY_FIELDS), 47)
+        self.assertEqual(mac.HISTORY_FIELDS[-1], "transmission_stage")
 
         with tempfile.TemporaryDirectory() as tmpdir:
             csv_path = Path(tmpdir) / "hist.csv"
@@ -1222,6 +1223,81 @@ class TestMonitorAiCredit(unittest.TestCase):
         self.assertEqual(dated_news[0]["date"], "Dec 28")
         self.assertEqual(dated_news[1]["date"], "Dec 10")
         self.assertEqual(dated_states["news_rss"]["as_of"], "<=30d window")
+
+    def test_p0_p1_fail_closed_b300_lts_and_transmission_stage(self):
+        # 1. Single missing primary CDS fails closed to PARTIAL DATA / VERIFY CDS & HOLD directive
+        reg_p, _ = mac.classify_regime(None, 500.0)
+        self.assertEqual(reg_p, "PARTIAL DATA / VERIFY CDS")
+        sc_p = mac.evaluate_credit_scorecard(regime=reg_p, orcl_bp=None, crwv_bp=500.0, hyp_5y_bp=50.0)
+        d1_p = [c for c in sc_p["components"] if c[0].startswith("1.")][0]
+        self.assertEqual(d1_p[1], 0)
+        self.assertEqual(sc_p["directive"], "HOLD / VERIFY CREDIT FEEDS")
+
+        # 2. HYPERSCALER CONTAGION / curve-inversion ACUTE STRESS never falls through to d1 = +2
+        sc_hyp = mac.evaluate_credit_scorecard(
+            regime="HYPERSCALER CONTAGION", orcl_bp=250.0, crwv_bp=800.0, hyp_5y_bp=90.0
+        )
+        d1_hyp = [c for c in sc_hyp["components"] if c[0].startswith("1.")][0]
+        self.assertEqual(d1_hyp[1], -3)
+        self.assertEqual(sc_hyp["transmission_stage"], "SYSTEMIC HYPERSCALER CONTAGION")
+
+        sc_inv = mac.evaluate_credit_scorecard(
+            regime="ACUTE STRESS", orcl_bp=250.0, crwv_bp=800.0, orcl_5s10s=-5.0
+        )
+        d1_inv = [c for c in sc_inv["components"] if c[0].startswith("1.")][0]
+        self.assertEqual(d1_inv[1], -3)
+
+        # 3. B300 drift and List-to-Settle <= -30% trigger collateral impairment even when settle drift exists
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fw_path = Path(tmpdir) / "fw.csv"
+            gpu_path = Path(tmpdir) / "gpu.csv"
+            idx_path = Path(tmpdir) / "gpu_idx.csv"
+            fw_path.write_text("date,us5y,us10y,real_10y,be_10y\n2026-12-28,4.00,4.20,1.90,2.30\n", encoding="utf-8")
+            gpu_path.write_text(
+                "date,settle_h100,settle_b200,settle_b300\n"
+                "2026-12-01,2.50,3.50,5.00\n"
+                "2026-12-28,2.50,3.50,4.50\n",
+                encoding="utf-8",
+            )
+            idx_path.write_text(
+                "date,h100_idx,b200_idx,b300_idx\n"
+                "2026-12-28,4.00,3.50,5.00\n",
+                encoding="utf-8",
+            )
+            ctx = mac.load_upstream_macro_context(
+                fw_path, gpu_path, gpu_index_csv=idx_path, ref_date=dt.date(2026, 12, 28)
+            )
+            self.assertAlmostEqual(ctx["gpu"]["settle_b300_drift_pct"], -10.0)
+            self.assertTrue(ctx["gpu"]["list_to_settle_impairment"])
+            self.assertAlmostEqual(ctx["gpu"]["worst_list_to_settle_pct"], -37.5)
+            self.assertTrue(ctx["gpu"]["collateral_impairment"])
+            sc7 = mac.evaluate_credit_scorecard(regime="ELEVATED", upstream_context=ctx)
+            c7 = [c for c in sc7["components"] if c[0].startswith("7.")][0]
+            self.assertEqual(c7[1], -1)
+            self.assertIn("List→Settle", c7[2])
+
+            # High nominal/real rates (but below squeeze) do not earn +1 bonus
+            fw_path.write_text("date,us5y,us10y,real_10y,be_10y\n2026-12-28,4.30,4.65,2.30,2.35\n", encoding="utf-8")
+            gpu_path.write_text(
+                "date,settle_h100,settle_b200,settle_b300\n"
+                "2026-12-01,2.50,3.50,5.00\n"
+                "2026-12-28,2.50,3.50,5.00\n",
+                encoding="utf-8",
+            )
+            ctx_hi = mac.load_upstream_macro_context(fw_path, gpu_path, ref_date=dt.date(2026, 12, 28))
+            sc7_hi = mac.evaluate_credit_scorecard(regime="ELEVATED", upstream_context=ctx_hi)
+            c7_hi = [c for c in sc7_hi["components"] if c[0].startswith("7.")][0]
+            self.assertEqual(c7_hi[1], 0)
+
+        # 4. transmission_stage column persisted in HISTORY_FIELDS
+        self.assertIn("transmission_stage", mac.HISTORY_FIELDS)
+
+        # 5. fetch_sec_debt_filings returns None when all issuers fail
+        fs: dict = {}
+        with mock.patch.object(mac, "_common_http_get_bytes", side_effect=RuntimeError("timeout")):
+            res_fail = mac.fetch_sec_debt_filings(dt.date(2026, 12, 28), pace_sec=0.0, feed_states=fs)
+        self.assertIsNone(res_fail)
+        self.assertEqual(fs["sec_edgar_debt"]["status"], "unavailable")
 
 
 if __name__ == "__main__":

@@ -36,7 +36,7 @@ public sealed class PortfolioAnalyzer
         }
 
         // Convert raw positions to base currency
-        var prelimPositions = new List<(RawPosition Raw, decimal FxRate, decimal MarketValueBase, decimal UnrealizedPnlBase, string AssetClass, string Sector)>(snapshot.Positions.Count);
+        var prelimPositions = new List<(RawPosition Raw, decimal FxRate, decimal MarketValueBase, decimal DeltaExposureBase, string UnderlyingSymbol, bool IsOption, decimal UnrealizedPnlBase, string AssetClass, string Sector)>(snapshot.Positions.Count);
 
         foreach (var pos in snapshot.Positions)
         {
@@ -50,8 +50,11 @@ public sealed class PortfolioAnalyzer
             decimal pnlBase = pos.UnrealizedPnlNative * fxRate;
             string assetClass = ClassifyAssetClass(pos);
             string sector = ClassifySector(pos, assetClass);
+            bool isOpt = IsOptionPosition(pos);
+            string underlying = ResolveUnderlyingSymbol(pos);
+            decimal deltaExpBase = ComputeDeltaAdjustedExposureBase(pos, mvBase, fxRate, isOpt);
 
-            prelimPositions.Add((pos, fxRate, mvBase, pnlBase, assetClass, sector));
+            prelimPositions.Add((pos, fxRate, mvBase, deltaExpBase, underlying, isOpt, pnlBase, assetClass, sector));
         }
 
         // Cash balances converted to base currency
@@ -75,6 +78,9 @@ public sealed class PortfolioAnalyzer
         decimal shortExposureBase = prelimPositions.Where(p => p.MarketValueBase < 0m).Sum(p => p.MarketValueBase);
         decimal grossExposureBase = longExposureBase + Math.Abs(shortExposureBase);
         decimal netPositionsBase = longExposureBase + shortExposureBase;
+        decimal deltaLongBase = prelimPositions.Where(p => p.DeltaExposureBase > 0m).Sum(p => p.DeltaExposureBase);
+        decimal deltaShortBase = prelimPositions.Where(p => p.DeltaExposureBase < 0m).Sum(p => p.DeltaExposureBase);
+        decimal longOptionPremiumBase = prelimPositions.Where(p => p.IsOption && p.MarketValueBase > 0m).Sum(p => p.MarketValueBase);
         decimal totalUnrealizedPnlBase = prelimPositions.Sum(p => p.UnrealizedPnlBase);
 
         decimal nav = snapshot.NetLiquidation != 0m
@@ -90,6 +96,7 @@ public sealed class PortfolioAnalyzer
                 DisplayName = !string.IsNullOrWhiteSpace(p.Raw.LongName)
                     ? p.Raw.LongName
                     : (!string.IsNullOrWhiteSpace(p.Raw.LocalSymbol) ? p.Raw.LocalSymbol : p.Raw.Symbol),
+                UnderlyingSymbol = p.UnderlyingSymbol,
                 SecType = p.Raw.SecType,
                 AssetClass = p.AssetClass,
                 Sector = p.Sector,
@@ -100,6 +107,7 @@ public sealed class PortfolioAnalyzer
                 MarketValueNative = p.Raw.MarketValueNative,
                 FxRateToBase = p.FxRate,
                 MarketValueBase = p.MarketValueBase,
+                DeltaAdjustedExposureBase = p.DeltaExposureBase,
                 UnrealizedPnlBase = p.UnrealizedPnlBase,
                 WeightOfNavPercent = nav != 0m ? (p.MarketValueBase / nav) * 100m : 0m,
                 WeightOfGrossPercent = grossExposureBase != 0m ? (Math.Abs(p.MarketValueBase) / grossExposureBase) * 100m : 0m
@@ -115,6 +123,37 @@ public sealed class PortfolioAnalyzer
                 decimal w = Math.Abs(p.MarketValueBase) / grossExposureBase;
                 return w * w;
             })
+            : 0m;
+
+        // Underlying-grouped delta-adjusted exposure & bounded HHI [0, 1]
+        var underlyingGroups = analyzedPositions
+            .GroupBy(p => p.UnderlyingSymbol, StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                decimal dExp = g.Sum(p => p.DeltaAdjustedExposureBase);
+                decimal mVal = g.Sum(p => p.MarketValueBase);
+                return new { Key = g.Key.ToUpperInvariant(), DeltaExp = dExp, MarketVal = mVal, Count = g.Count() };
+            })
+            .ToList();
+        decimal underlyingAbsSum = underlyingGroups.Sum(g => Math.Abs(g.DeltaExp));
+        var underlyingBuckets = underlyingGroups
+            .Select(g => new UnderlyingExposureBucket
+            {
+                UnderlyingSymbol = g.Key,
+                DeltaAdjustedExposureBase = g.DeltaExp,
+                MarketValueBase = g.MarketVal,
+                WeightOfNavPercent = nav != 0m ? (g.DeltaExp / nav) * 100m : 0m,
+                WeightOfGrossPercent = underlyingAbsSum > 0m ? (Math.Abs(g.DeltaExp) / underlyingAbsSum) * 100m : 0m,
+                PositionCount = g.Count
+            })
+            .OrderByDescending(u => Math.Abs(u.DeltaAdjustedExposureBase))
+            .ToList();
+        decimal underlyingHhi = underlyingAbsSum > 0m
+            ? Math.Clamp(underlyingBuckets.Sum(u =>
+            {
+                decimal w = Math.Abs(u.DeltaAdjustedExposureBase) / underlyingAbsSum;
+                return w * w;
+            }), 0m, 1m)
             : 0m;
 
         // Asset class allocation (includes Cash bucket)
@@ -181,16 +220,97 @@ public sealed class PortfolioAnalyzer
             TotalCashBase = totalCashBase,
             LongExposureBase = longExposureBase,
             ShortExposureBase = shortExposureBase,
+            DeltaAdjustedLongExposureBase = deltaLongBase,
+            DeltaAdjustedShortExposureBase = deltaShortBase,
+            LongOptionPremiumBase = longOptionPremiumBase,
             TotalUnrealizedPnlBase = totalUnrealizedPnlBase,
             Top5ConcentrationPercent = top5,
             Top10ConcentrationPercent = top10,
             HerfindahlIndex = hhi,
+            UnderlyingHerfindahlIndex = underlyingHhi,
             Positions = analyzedPositions,
+            UnderlyingExposures = underlyingBuckets,
             AssetClassAllocation = assetClassBuckets,
             SectorAllocation = sectorBuckets,
             CurrencyExposure = currencyBuckets,
             Warnings = warnings
         };
+    }
+
+    private static bool IsOptionPosition(RawPosition pos)
+    {
+        string secType = (pos.SecType ?? string.Empty).Trim().ToUpperInvariant();
+        return secType is "OPT" or "FOP";
+    }
+
+    private static (string? Root, string? Right) TryParseOccSymbol(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return (null, null);
+        }
+
+        string compact = new string(raw.Where(c => !char.IsWhiteSpace(c)).ToArray()).ToUpperInvariant();
+        var match = System.Text.RegularExpressions.Regex.Match(compact, @"^([A-Z.]{1,6})(\d{6})([CP])(\d{8})$");
+        if (match.Success)
+        {
+            return (match.Groups[1].Value, match.Groups[3].Value);
+        }
+
+        return (null, null);
+    }
+
+    private static string ResolveUnderlyingSymbol(RawPosition pos)
+    {
+        if (!string.IsNullOrWhiteSpace(pos.UnderlyingSymbol))
+        {
+            return pos.UnderlyingSymbol.Trim().ToUpperInvariant();
+        }
+
+        if (IsOptionPosition(pos))
+        {
+            var (root, _) = TryParseOccSymbol(pos.LocalSymbol);
+            if (root is null)
+            {
+                (root, _) = TryParseOccSymbol(pos.Symbol);
+            }
+
+            if (!string.IsNullOrWhiteSpace(root))
+            {
+                return root;
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(pos.Symbol) ? "UNKNOWN" : pos.Symbol.Trim().ToUpperInvariant();
+    }
+
+    private static decimal ComputeDeltaAdjustedExposureBase(RawPosition pos, decimal mvBase, decimal fxRate, bool isOption)
+    {
+        if (!isOption)
+        {
+            return mvBase;
+        }
+
+        decimal mult = pos.Multiplier is > 0m ? pos.Multiplier.Value : 100m;
+        if (pos.Delta is not null && pos.UnderlyingPrice is > 0m)
+        {
+            return pos.Quantity * mult * pos.Delta.Value * pos.UnderlyingPrice.Value * fxRate;
+        }
+
+        string right = (pos.OptionRight ?? string.Empty).Trim().ToUpperInvariant();
+        if (string.IsNullOrEmpty(right))
+        {
+            var (_, occRight) = TryParseOccSymbol(pos.LocalSymbol);
+            right = occRight ?? TryParseOccSymbol(pos.Symbol).Right ?? string.Empty;
+        }
+
+        if (right.StartsWith('P'))
+        {
+            // Long puts (positive market value) hedge downside and reduce net directional exposure.
+            return -mvBase;
+        }
+
+        return mvBase;
     }
 
     private static List<AllocationBucket> BuildAllocationBuckets(

@@ -87,6 +87,7 @@ flowchart LR
 
 | Priority | Regime Label | Trigger Condition |
 | :-: | :--- | :--- |
+| 0 | `DATA UNAVAILABLE` | All primary ETF/universe/threat inputs (`cibr_1m`, `cibr_vs_igv_1m`, `cibr_sma200`, `med_ps`, `med_rsi`, `kev_velocity`) are `None` *(fail-closed, `INV-PM-2`)* |
 | 1 | `PARABOLIC / CROWDED BREAKOUT` | (`cibr_1m >= 20%` OR `cibr_sma200 >= 20%`) AND (`med_rsi >= 65` OR `med_ps >= 12x`) |
 | 2 | `MULTIPLE COMPRESSION / RISK-OFF` | `cibr_sma200 < 0%` OR `cibr_vs_igv_1m <= -5%` |
 | 3 | `AI-SAFE-HAVEN LEADERSHIP` | `cibr_vs_igv_1m >= +4%` AND (`cibr_sma200 is None` OR `cibr_sma200 >= 0%`) |
@@ -105,9 +106,9 @@ flowchart LR
 | 6 | Extension / Crowding | `sma50>=15%` or `RSI>=70` → `-2`; `sma50>=8%` or `RSI>=65` → `-1`; pullback w/ `sma200>0` → `+1` | `-2..+1` |
 | 7 | Threat Demand (lagging) | `>=1` of batch-adj KEV / ransomware velocity `>=1.25x` → `+1`; both `<0.8x` → `-1` | `-1..+1` |
 | 8 | Estimate Revisions (proxy) | 4W implied Fwd EPS delta (`>=28D` comps): `>=+2%`→`+2`, `>0`→`+1`, `<=-2%`→`-2`, `<0`→`-1` | `-2..+2` |
-| 9 | Macro Discount Rate & Positioning | `-1` each for `real_10y >= 2.50%`, `4W Δ >= +0.20pp`, fragile/cliff/risk-off positioning; `+1` if `real_10y < 1.75%` & falling; clamped | `-2..+2` |
+| 9 | Macro Discount Rate & Positioning | `-1` each for `real_10y >= 2.50%`, `4W Δ >= +0.20pp`, positioning regex (`MECHANICAL|FLUSH|CROWDED|AIR-POCKET|FRAGILE|CLIFF|RISK-OFF|DELEVER|LIQUIDATION|MAX DEFENSIVE`) or `pm_score <= -10` / `MAX DEFENSIVE` call; `+1` if `real_10y < 1.75%` & falling; clamped *(upstream CSV reads enforce `<= 7d` freshness TTL vs `us_market_date(now_utc)`)* | `-2..+2` |
 
-**PM Sizing Calls:** `>= +5` → `OVERWEIGHT / PRESS`; `+2..+4` → `CONSTRUCTIVE / HOLD CORE, ADD ON DIPS`; `-1..+1` → `NEUTRAL / NO NEW GROSS — TRIM EXTENDED`; `<= -2` → `UNDERWEIGHT / DE-GROSS`.
+**PM Sizing Calls:** core-missing → `HOLD / VERIFY CYBER FEEDS`; `>= +5` → `OVERWEIGHT / PRESS`; `+2..+4` → `CONSTRUCTIVE / HOLD CORE, ADD ON DIPS`; `-1..+1` → `NEUTRAL / NO NEW GROSS — TRIM EXTENDED`; `<= -2` → `UNDERWEIGHT / DE-GROSS`. Hard caps (unless already `UNDERWEIGHT / DE-GROSS`): `PARABOLIC / CROWDED BREAKOUT` caps `OVERWEIGHT`/`CONSTRUCTIVE` to `NEUTRAL / NO NEW GROSS — TRIM EXTENDED`; stale `fedwatch` or `positioning` CSV (`> 7d`) caps `OVERWEIGHT`/`CONSTRUCTIVE` to `NEUTRAL / NO NEW GROSS — STALE MACRO CSV`.
 
 ---
 

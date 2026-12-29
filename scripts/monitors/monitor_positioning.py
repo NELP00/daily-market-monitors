@@ -56,11 +56,12 @@ if str(_REPO_ROOT) not in sys.path:
 
 from scripts.common.analytics import (
     compute_ohlcv_core,
+    evaluate_hysteresis,
     parse_tauric_credit_ladder,
     parse_tauric_move_bars,
 )
 from scripts.common.analytics import compute_percentile as _common_compute_percentile
-from scripts.common.csv_history import upsert_csv_rows
+from scripts.common.csv_history import load_csv_by_date, upsert_csv_rows
 from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
 from scripts.common.feed_state import make_feed_state, render_feed_provenance_markdown
@@ -1204,25 +1205,33 @@ def compute_vol_control_flow(
     delta_5d_pp: float | None = None,
     rolloff_5d_rms: float | None = None,
     next_shock_t_plus: int | None = None,
+    vix: float | None = None,
 ) -> tuple[str, str]:
     """Infer next 5-session Vol-Control marginal flow direction.
 
     When exact 21D roll-off analytics (`delta_5d_pp` & `rolloff_5d_rms`) are supplied, flow classification is
     anchored to actual rolling-off variance over T+1..T+5 so trapped later-window shocks cannot fabricate
-    premature mechanical buying. Normative spec: docs/specs/positioning/vol-control.md.
+    premature mechanical buying. A low-vol floor (`rv_1w >= 16%` or `vix >= 18`) prevents calm-tape `1/sigma`
+    arithmetic noise from firing `FORCED SELLING`. Normative spec: docs/specs/positioning/vol-control.md.
     """
     if vix_ratio is not None and vix_ratio >= 1.00:
         return "FORCED SELLING", "VIX backwardation active; Vol-Control funds de-risking mechanically."
+    high_vol_stress = bool((rv_1w is not None and rv_1w >= 16.0) or (vix is not None and vix >= 18.0))
     if delta_5d_pp is not None and rolloff_5d_rms is not None:
         if delta_5d_pp >= 1.5:
             return (
                 "MECHANICAL BUYING",
                 f"Exact T+1..T+5 roll-offs ({rolloff_5d_rms:.1f}% RMS) drop above 1W C2C RV ({_f(rv_1w, '.1f', '%')}) — projected {delta_5d_pp:+.1f}pp re-leveraging bid.",
             )
-        if delta_5d_pp <= -1.5:
+        if delta_5d_pp <= -5.0 and high_vol_stress:
             return (
                 "FORCED SELLING",
-                f"1W C2C RV ({_f(rv_1w, '.1f', '%')}) exceeds T+1..T+5 roll-offs ({rolloff_5d_rms:.1f}% RMS) — projected {delta_5d_pp:+.1f}pp allocation cut.",
+                f"1W C2C RV ({_f(rv_1w, '.1f', '%')}) exceeds T+1..T+5 roll-offs ({rolloff_5d_rms:.1f}% RMS) under elevated vol — projected {delta_5d_pp:+.1f}pp allocation cut.",
+            )
+        if delta_5d_pp <= -1.5:
+            return (
+                "MILD TRIMMING",
+                f"1W C2C RV ({_f(rv_1w, '.1f', '%')}) modestly above T+1..T+5 roll-offs ({rolloff_5d_rms:.1f}% RMS) in calm vol tape — projected {delta_5d_pp:+.1f}pp drift trim (not forced liquidation).",
             )
         unlock_s = f"; major shock roll-off unlocks at T+{next_shock_t_plus}" if next_shock_t_plus else ""
         return (
@@ -1236,10 +1245,15 @@ def compute_vol_control_flow(
                 "MECHANICAL BUYING",
                 f"1W RV ({rv_1w:.1f}%) well below 1M RV ({rv_1m:.1f}%) — shock days rolling off creates steady re-leveraging bid.",
             )
-        if ratio >= 1.15:
+        if ratio >= 1.15 and high_vol_stress:
             return (
                 "FORCED SELLING",
-                f"1W RV ({rv_1w:.1f}%) outrunning 1M RV ({rv_1m:.1f}%) — rising realized vol forces allocation cuts.",
+                f"1W RV ({rv_1w:.1f}%) outrunning 1M RV ({rv_1m:.1f}%) under elevated vol — rising realized vol forces allocation cuts.",
+            )
+        if ratio >= 1.15:
+            return (
+                "MILD TRIMMING",
+                f"1W RV ({rv_1w:.1f}%) above 1M RV ({rv_1m:.1f}%) in low-vol regime — modest rebalancing trim without forced liquidation.",
             )
         return (
             "NEUTRAL",
@@ -2196,6 +2210,23 @@ def classify_positioning_regime(
         eff_vr = vix_live_ratio
 
     if (
+        vix is None
+        and vix_live is None
+        and eff_vr is None
+        and vol_ctrl_alloc is None
+        and es_pct is None
+        and cta_score == 0
+        and not has_trigger_cliff
+        and not has_fresh_breach
+        and not factor_stress
+        and not correlation_pinch
+        and not vol_ctrl_flow
+    ):
+        return (
+            "DATA UNAVAILABLE",
+            "Core volatility, CTA, and positioning feeds were unavailable — freeze net-new gross expansion until feeds recover.",
+        )
+    if (
         (eff_vr is not None and eff_vr >= 1.00)
         or (
             vix9d_ratio is not None
@@ -2412,6 +2443,8 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         missing_signals.append("Vol-Control Marginal Flow")
     elif vcf == "FORCED SELLING":
         sc = -2
+    elif vcf == "MILD TRIMMING":
+        sc = -1
     elif vcf == "MECHANICAL BUYING":
         sc = 2 if (d5 is not None and d5 >= 4.0 and (vc_alloc is None or vc_alloc < 125.0)) else 1
     else:
@@ -2548,8 +2581,18 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         forced_unwind_reasons.append("Vol-Control FORCED SELLING")
     forced_unwind = bool(forced_unwind_reasons)
 
+    active_signals = 9 - len(missing_signals)
+    core_missing = (
+        "Vol Term Structure" in missing_signals
+        and "CTA Trend vs. Cliff Convexity" in missing_signals
+        and "Vol-Control Marginal Flow" in missing_signals
+    )
+    data_unavailable = (not forced_unwind) and (active_signals < 4 or core_missing)
+
     if forced_unwind or total <= -10:
         call = "MAX DEFENSIVE / DE-GROSS — FORCED LIQUIDATION GUARD"
+    elif data_unavailable:
+        call = "HOLD / VERIFY POSITIONING FEEDS"
     elif total >= 5:
         call = "EXPAND GROSS & NET (+15-25% BETA) — PRESS BREAKOUTS"
     elif total >= 2:
@@ -2566,6 +2609,8 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         "max": SCORECARD_MAX_SCORE,
         "forced_unwind": forced_unwind,
         "forced_unwind_reasons": forced_unwind_reasons,
+        "active_signals": active_signals,
+        "data_unavailable": data_unavailable,
         "missing_signals": missing_signals,
         "execution_flags": execution_flags,
         "call": call,
@@ -2967,6 +3012,7 @@ def _render_pos_exec_and_scorecard(
     tauric_move: dict[str, Any] | None,
     tauric_credit: dict[str, Any] | None,
     chart_url: str,
+    hysteresis_note: str = "",
 ) -> list[str]:
     unwind_suffix = (
         f" · Circuit breaker: {'; '.join(pm_score['forced_unwind_reasons'])}"
@@ -2982,6 +3028,8 @@ def _render_pos_exec_and_scorecard(
         f"> **PM Book Directive: `{pm_score['call']}`** (Scorecard **{pm_score['total']:+d}**, range {pm_score['min_score']:+d}..{pm_score['max_score']:+d}{unwind_suffix})",
         f"> **Optimal Hedge Expression:** {hedge_expr}",
     ]
+    if hysteresis_note:
+        lines.append(f"> **Hysteresis / Confirmation:** {hysteresis_note}")
     if pm_score.get("execution_flags"):
         lines.append(f"> **Tactical Execution Timing:** {' · '.join(pm_score['execution_flags'])}")
     if vts["vix_live_spike"] and vts["vix_live"] is not None and vts["vix_live_gap"] is not None:
@@ -3474,7 +3522,7 @@ def _render_pos_calendar_and_tail(
     for title, desc in cal_flags:
         lines.append(f"- **{title}:** {desc}")
     lines.append(
-        f"- **Active Book Read-Across:** High-beta AI/power names (`NBIS`, `BE`) carry ~1.8–2.5x sensitivity to `SMH` ({_f(smh_sma200, '+.1f', '%')} vs 200D) and `ORCL`/`CRWV` 5Y CDS ({_f(cross_context.get('orcl_cds'), '.0f')}/{_f(cross_context.get('crwv_cds'), '.0f')} bp); rate-sensitive housing (`RKT`) is governed by 10Y Real Yield ({_f(cross_context.get('real_10y'), '.2f', '%')}) and duration vol (`MOVE` {_f(tauric_move['spot'] if tauric_move else None, '.1f')} / `VXTLT` {_f(disp['vxtlt'], '.1f')}); energy midstream (`EROC`) offers lower-beta cash-flow shelter when growth/momentum pods unwind."
+        f"- **Active Book Read-Across:** High-beta AI/power names (`NBIS`, `BE`) carry ~1.8–2.5x sensitivity to `SMH` ({_f(smh_sma200, '+.1f', '%')} vs 200D) and `ORCL`/`CRWV` 5Y CDS ({_f(cross_context.get('orcl_cds'), '.0f')}/{_f(cross_context.get('crwv_cds'), '.0f')} bp); rate-sensitive housing (`RKT`) is governed by 10Y Real Yield ({_f(cross_context.get('real_10y'), '.2f', '%')}) and duration vol (`MOVE` {_f(tauric_move['spot'] if tauric_move else None, '.1f')} / `VXTLT` {_f(disp['vxtlt'], '.1f')}); high-beta AI power/grid equipment (`BE`, `EROC`) carries elevated `GRID`/`SMH` beta and drawdown sensitivity when momentum pods unwind."
     )
     lines.append("")
 
@@ -3503,6 +3551,7 @@ def _render_pos_calendar_and_tail(
 def _build_positioning_history_row(
     *,
     vix_date: str,
+    session_date: str = "",
     vix: float | None,
     vix3m: float | None,
     vix_ratio: float | None,
@@ -3542,7 +3591,7 @@ def _build_positioning_history_row(
     rv_21d_c2c = spy_ohlcv.get("rv_21d") if spy_ohlcv else None
     vrp_c2c = round(vix - rv_21d_c2c, 1) if (vix is not None and rv_21d_c2c is not None) else None
     return {
-        "date": vix_date,
+        "date": session_date or vix_date,
         "vix": f"{vix:.2f}" if vix is not None else "",
         "vix3m": f"{vix3m:.2f}" if vix3m is not None else "",
         "vix_ratio": f"{vix_ratio:.3f}" if vix_ratio is not None else "",
@@ -3596,6 +3645,24 @@ def _build_positioning_history_row(
     }
 
 
+def _positioning_directive_rank(call: str) -> int | None:
+    """Map PM positioning directive strings to ordinal risk-on ranks for hysteresis confirmation."""
+    c = (call or "").upper()
+    if "HOLD / VERIFY" in c:
+        return None
+    if "MAX DEFENSIVE" in c:
+        return 0
+    if "DEFENSIVE" in c:
+        return 1
+    if "NEUTRAL" in c:
+        return 2
+    if "CONSTRUCTIVE" in c:
+        return 3
+    if "EXPAND" in c:
+        return 4
+    return None
+
+
 def build_markdown(
     vix_series: list[tuple[str, float]],
     vix3m_series: list[tuple[str, float]],
@@ -3632,6 +3699,7 @@ def build_markdown(
     feed_states: dict[str, dict[str, Any]] | None = None,
     cboe_loaded: int | None = None,
     cboe_expected: int | None = None,
+    prior_history_rows: list[dict[str, str]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     now_hkt = now_utc.astimezone(HKT)
     vix1d_series = vix1d_series or []
@@ -3733,6 +3801,7 @@ def build_markdown(
         delta_5d_pp=vc_details["delta_5d_pp"] if (spy_ohlcv and spy_ohlcv.get("rolloff_5d_rms") is not None) else None,
         rolloff_5d_rms=spy_ohlcv.get("rolloff_5d_rms") if spy_ohlcv else None,
         next_shock_t_plus=next_shock_t_plus,
+        vix=vix,
     )
     rp = compute_risk_parity_metrics(
         spy_ohlcv,
@@ -3876,6 +3945,50 @@ def build_markdown(
         tauric_options=tauric_options,
     )
 
+    mkt_date_iso = us_market_date(now_utc).isoformat()
+    cand_dates: list[str] = []
+    for raw_d in (
+        vts.get("vix_date") or "",
+        (vts.get("vix_live_date") or "") if vts.get("vix_live_is_newer") else "",
+        (spy_ohlcv.get("as_of") or "") if spy_ohlcv else "",
+    ):
+        ds = str(raw_d).strip()[:10]
+        if len(ds) == 10 and ds <= mkt_date_iso:
+            try:
+                dt.date.fromisoformat(ds)
+                cand_dates.append(ds)
+            except ValueError:
+                pass
+    session_date = max(cand_dates) if cand_dates else mkt_date_iso
+
+    hysteresis_note = ""
+    if prior_history_rows:
+        entries: list[tuple[str, int, float | None]] = []
+        for r in sorted(prior_history_rows, key=lambda x: str(x.get("date") or "")):
+            rd = str(r.get("date") or "").strip()[:10]
+            if not rd or rd >= session_date:
+                continue
+            rk = _positioning_directive_rank(str(r.get("pm_call") or ""))
+            if rk is None:
+                continue
+            entries.append((rd, rk, _common_parse_float(r.get("pm_score"))))
+        cur_rk = _positioning_directive_rank(pm_score["call"])
+        if cur_rk is not None:
+            band_cut = {4: 5.0, 3: 2.0, 2: -2.0, 1: -9.0}.get(cur_rk)
+            hy = evaluate_hysteresis(
+                entries,
+                cur_rk,
+                float(pm_score["total"]),
+                band_cutoff=band_cut,
+                fast_derisk=bool(pm_score["forced_unwind"] or pm_score["data_unavailable"]),
+                confirm_sessions=2,
+            )
+            hysteresis_note = f"`{hy['status']}`"
+            if hy.get("freeze_adds") and not pm_score["forced_unwind"]:
+                hysteresis_note += " (no net-new gross adds until confirmed)"
+        elif pm_score["data_unavailable"]:
+            hysteresis_note = "`FAST DE-RISK (T+0)` (positioning feeds unavailable — hold prior cap, freeze adds)"
+
     lines: list[str] = []
     lines.extend(
         _render_pos_exec_and_scorecard(
@@ -3896,7 +4009,7 @@ def build_markdown(
             sphb_splv_1w=sphb_splv_1w, sphb_splv_1m=sphb_splv_1m, iwf_iwd_1w=iwf_iwd_1w,
             factor_stress=factor_stress, es_cot=es_cot, nq_cot=nq_cot, vix_cot=vix_cot, jpy_cot=jpy_cot,
             cross_context=cross_context, tauric_move=tauric_move, tauric_credit=tauric_credit,
-            chart_url=chart_url,
+            chart_url=chart_url, hysteresis_note=hysteresis_note,
         )
     )
     lines.extend(
@@ -3929,7 +4042,7 @@ def build_markdown(
         )
     )
     hist_row = _build_positioning_history_row(
-        vix_date=vix_date, vix=vix, vix3m=vix3m, vix_ratio=vix_ratio, vix9d=vix9d,
+        vix_date=vix_date, session_date=session_date, vix=vix, vix3m=vix3m, vix_ratio=vix_ratio, vix9d=vix9d,
         vvix=vvix, skew=skew, spy_row=spy_row, qqq_row=qqq_row, composite_cta=composite_cta,
         spy_rv1w=spy_rv1w, spy_rv1m=spy_rv1m, vol_ctrl_alloc=vol_ctrl_alloc,
         vol_ctrl_flow=vol_ctrl_flow, smh_sma200=smh_sma200, mtum_sma200=mtum_sma200,
@@ -4045,6 +4158,11 @@ def main() -> int:
             dspx_series=cboe["DSPX"],
         )
 
+    prior_history_rows: list[dict[str, str]] = []
+    if args.history and Path(args.history).exists():
+        prior_by_date = load_csv_by_date(Path(args.history), "date")
+        prior_history_rows = [prior_by_date[d] for d in sorted(prior_by_date.keys())]
+
     md, hist_row = build_markdown(
         vix_series=vix_series,
         vix3m_series=cboe["VIX3M"],
@@ -4080,6 +4198,7 @@ def main() -> int:
         feed_states=feed_states,
         cboe_loaded=cboe_loaded,
         cboe_expected=len(CBOE_URLS),
+        prior_history_rows=prior_history_rows,
     )
 
     if args.history:

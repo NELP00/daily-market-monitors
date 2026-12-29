@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from scripts.common.analytics import (
     compute_ohlcv_core,
     compute_percentile,
+    evaluate_hysteresis,
     parse_tauric_credit_ladder,
     parse_tauric_move_bars,
 )
@@ -631,6 +632,81 @@ class TestCommonHelpers(unittest.TestCase):
                 self.assertEqual(dag_main(["--only", "all"]), 1)
             with mock.patch("scripts.ops.run_daily_dag.run_dag", return_value=[by_id["gpu-rent"]]):
                 self.assertEqual(dag_main(["--only", "gpu-rent"]), 0)
+
+    def test_evaluate_hysteresis(self) -> None:
+        # 1. fast_derisk always wins at T+0
+        res_fast = evaluate_hysteresis([("2026-12-28", 4, 5.0)], 0, -10.0, fast_derisk=True)
+        self.assertEqual(res_fast["effective_rank"], 0)
+        self.assertTrue(res_fast["confirmed"])
+        self.assertTrue(res_fast["freeze_adds"])
+        self.assertEqual(res_fast["status"], "FAST DE-RISK (T+0)")
+
+        # 2. Initial (no prior history)
+        res_init = evaluate_hysteresis([], 2, 0.0)
+        self.assertEqual(res_init["effective_rank"], 2)
+        self.assertTrue(res_init["confirmed"])
+        self.assertFalse(res_init["freeze_adds"])
+        self.assertEqual(res_init["status"], "INITIAL (no prior history)")
+
+        # 3. Pending downgrade freezes adds T+0 and holds prior effective rank; 2nd session confirms
+        res_dg1 = evaluate_hysteresis([("2026-12-28", 3, 2.0)], 2, 1.0, confirm_sessions=2)
+        self.assertEqual(res_dg1["effective_rank"], 3)
+        self.assertFalse(res_dg1["confirmed"])
+        self.assertTrue(res_dg1["freeze_adds"])
+        self.assertIn("PENDING DOWNGRADE (1/2", res_dg1["status"])
+
+        res_dg2 = evaluate_hysteresis([("2026-12-27", 3, 2.0), ("2026-12-28", 1, -4.0)], 2, -1.0, confirm_sessions=2)
+        # Upgrade from 1->2 is pending 1/2
+        self.assertEqual(res_dg2["effective_rank"], 1)
+        self.assertFalse(res_dg2["confirmed"])
+        self.assertIn("PENDING UPGRADE (1/2", res_dg2["status"])
+
+        # Confirmed downgrade via streak >= confirm_sessions (prior already <= current_rank)
+        res_dg_conf = evaluate_hysteresis([("2026-12-28", 3, 2.0)], 2, 1.0, confirm_sessions=1)
+        self.assertEqual(res_dg_conf["effective_rank"], 2)
+        self.assertTrue(res_dg_conf["confirmed"])
+        self.assertTrue(res_dg_conf["freeze_adds"])
+        self.assertIn("CONFIRMED DOWNGRADE", res_dg_conf["status"])
+
+        # 4. Upgrade deadband & confirmation
+        res_up_db_fail = evaluate_hysteresis(
+            [("2026-12-27", 1, -4.0), ("2026-12-28", 2, -2.0)],
+            2,
+            -2.0,
+            band_cutoff=-2.0,
+            confirm_sessions=2,
+        )
+        # Same band (2 == 2) confirms 2 sessions
+        self.assertEqual(res_up_db_fail["effective_rank"], 2)
+        self.assertTrue(res_up_db_fail["confirmed"])
+        self.assertEqual(res_up_db_fail["streak"], 2)
+
+        res_up_needs_buf = evaluate_hysteresis(
+            [("2026-12-28", 1, -4.0)],
+            2,
+            -1.5,
+            band_cutoff=-2.0,
+            confirm_sessions=1,
+        )
+        self.assertEqual(res_up_needs_buf["effective_rank"], 1)
+        self.assertFalse(res_up_needs_buf["confirmed"])
+        self.assertIn("needs >=1pt buffer", res_up_needs_buf["status"])
+
+        res_up_ok = evaluate_hysteresis(
+            [("2026-12-28", 1, -4.0)],
+            2,
+            -1.0,
+            band_cutoff=-2.0,
+            confirm_sessions=1,
+        )
+        self.assertEqual(res_up_ok["effective_rank"], 2)
+        self.assertTrue(res_up_ok["confirmed"])
+        self.assertIn("CONFIRMED UPGRADE", res_up_ok["status"])
+
+        # 5. Same band streak
+        res_same = evaluate_hysteresis([("2026-12-26", 3, 2.0), ("2026-12-27", 2, 0.0), ("2026-12-28", 2, 0.5)], 2, 0.2)
+        self.assertEqual(res_same["streak"], 3)
+        self.assertEqual(res_same["status"], "CONFIRMED (3 sessions)")
 
 
 if __name__ == "__main__":

@@ -355,6 +355,7 @@
       renderTabs();
       renderMonitorDetail();
       renderWatchlistModalRows();
+      if (state.positions.length) renderPortfolio();
     } catch (err) {
       meta.textContent = `Unable to load monitors: ${err.message}`;
     } finally {
@@ -672,7 +673,7 @@
   }
 
   function parseOccOption(symbol) {
-    const m = symbol.match(/^([A-Z]+)\s+(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/);
+    const m = symbol.match(/^([A-Z.]+)\s+(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/);
     if (!m) return null;
     return {
       underlying: m[1],
@@ -684,51 +685,326 @@
 
   function normalizePositions(rawRows) {
     const parsed = [];
+    const warnings = [];
+    let csvCashUsd = 0;
     for (const r of rawRows) {
       const symbol = (r.Symbol || '').trim();
       if (!symbol) continue;
 
       const isFlex = r.PositionValue !== undefined || r.FifoPnlUnrealized !== undefined;
-      const qty = Number(r.Quantity || 0);
-      const value = Number(isFlex ? r.PositionValue : r.ValueUSD || 0);
-      const pnl = Number(isFlex ? r.FifoPnlUnrealized : r.UnrealizedPnlUSD || 0);
+      const ccy = (r.CurrencyPrimary || r.Currency || 'USD').trim().toUpperCase();
+      const rawFx = r.FXRateToBase !== undefined && String(r.FXRateToBase).trim() !== ''
+        ? Number(r.FXRateToBase)
+        : (r.FxRateToBase !== undefined && String(r.FxRateToBase).trim() !== '' ? Number(r.FxRateToBase) : null);
+      let fxRate = 1;
+      if (isFlex && ccy && ccy !== 'USD') {
+        if (rawFx !== null && Number.isFinite(rawFx) && rawFx > 0) {
+          fxRate = rawFx;
+        } else {
+          warnings.push(`Missing FXRateToBase for ${symbol} (${ccy}); defaulted to 1.0.`);
+        }
+      } else if (rawFx !== null && Number.isFinite(rawFx) && rawFx > 0) {
+        fxRate = rawFx;
+      }
+
+      const rawClass = (r.AssetClass || '').trim().toUpperCase();
+      const rawVal = Number(isFlex ? r.PositionValue : (r.ValueUSD !== undefined ? r.ValueUSD : 0));
+      const value = rawVal * fxRate;
       if (!Number.isFinite(value) || value === 0) continue;
 
-      const rawClass = (r.AssetClass || '').trim();
-      const isOption = rawClass === 'OPT' || rawClass.toLowerCase().includes('option') || Boolean(parseOccOption(symbol));
-      const assetClass = isOption ? 'Options' : (rawClass === 'STK' ? 'Equities' : (rawClass || 'Equities'));
-      const costBasis = isFlex && r.CostBasisMoney !== undefined ? Number(r.CostBasisMoney) : value - pnl;
-      const mult = isOption ? 100 : 1;
-      const mark = isFlex && r.MarkPrice !== undefined
-        ? Number(r.MarkPrice)
-        : (qty ? value / (qty * mult) : 0);
-      const avgCost = isFlex && r.CostBasisPrice !== undefined
-        ? Number(r.CostBasisPrice)
-        : (qty ? costBasis / (qty * mult) : 0);
-      const retPct = costBasis > 0 ? (pnl / costBasis) * 100 : 0;
+      if (rawClass === 'CASH') {
+        csvCashUsd += value;
+        continue;
+      }
+
+      const qty = Number(r.Quantity || 0);
+      const rawPnl = Number(isFlex ? r.FifoPnlUnrealized : (r.UnrealizedPnlUSD !== undefined ? r.UnrealizedPnlUSD : 0));
+      const pnl = (Number.isFinite(rawPnl) ? rawPnl : 0) * fxRate;
+
       const occ = parseOccOption(symbol);
-      const underlying = occ ? occ.underlying : symbol.split(/\s+/)[0];
+      const isOption = rawClass === 'OPT' || rawClass === 'FOP' || rawClass.includes('OPTION') || Boolean(occ);
+      const assetClass = isOption ? 'Options' : (rawClass === 'STK' ? 'Equities' : (rawClass || 'Equities'));
+      const rawCostBasis = isFlex && r.CostBasisMoney !== undefined && String(r.CostBasisMoney).trim() !== ''
+        ? Number(r.CostBasisMoney) * fxRate
+        : value - pnl;
+      const costBasis = Number.isFinite(rawCostBasis) ? rawCostBasis : value - pnl;
+      const rawMult = Number(r.Multiplier || 0);
+      const mult = Number.isFinite(rawMult) && rawMult > 0 ? rawMult : (isOption ? 100 : 1);
+      const mark = isFlex && r.MarkPrice !== undefined && String(r.MarkPrice).trim() !== ''
+        ? Number(r.MarkPrice)
+        : (qty ? rawVal / (qty * mult) : 0);
+      const avgCost = isFlex && r.CostBasisPrice !== undefined && String(r.CostBasisPrice).trim() !== ''
+        ? Number(r.CostBasisPrice)
+        : (qty ? (costBasis / fxRate) / (qty * mult) : 0);
+      const retPct = Math.abs(costBasis) > 0 ? (pnl / Math.abs(costBasis)) * 100 : 0;
+      const underlying = occ ? occ.underlying : (r.UnderlyingSymbol ? String(r.UnderlyingSymbol).trim().toUpperCase() : symbol.split(/\s+/)[0].toUpperCase());
+
+      const rawDelta = r.Delta !== undefined && String(r.Delta).trim() !== '' ? Number(r.Delta) : null;
+      const rawUndPx = r.UnderlyingPrice !== undefined && String(r.UnderlyingPrice).trim() !== '' ? Number(r.UnderlyingPrice) : null;
+      const rawRight = String(r.PutCall || r['Put/Call'] || r.OptionRight || '').trim().toUpperCase();
+      const isPut = rawRight.startsWith('P') || Boolean(occ && occ.right === 'Put');
 
       parsed.push({
         symbol,
         underlying,
+        currency: ccy,
+        fxRate,
         assetClass,
         isOption,
+        isPut,
         occ,
         qty,
-        mark,
-        avgCost,
+        mult,
+        mark: Number.isFinite(mark) ? mark : 0,
+        avgCost: Number.isFinite(avgCost) ? avgCost : 0,
         value,
         costBasis,
         pnl,
         retPct,
+        delta: rawDelta !== null && Number.isFinite(rawDelta) ? rawDelta : null,
+        underlyingPrice: rawUndPx !== null && Number.isFinite(rawUndPx) && rawUndPx > 0 ? rawUndPx : null,
       });
     }
-    const totalVal = parsed.reduce((acc, p) => acc + p.value, 0);
-    parsed.forEach((p) => {
-      p.weightPct = totalVal > 0 ? (p.value / totalVal) * 100 : 0;
-    });
+    parsed.csvCashUsd = csvCashUsd;
+    parsed.warnings = warnings;
     return parsed;
+  }
+
+  function _extractDirectiveText(mon, label) {
+    if (!mon) return '';
+    const md = String(mon.markdown || '');
+    const re = new RegExp(`${label}:\\s*(?:\\*\\*)?\`([^\`]+)\``, 'i');
+    const m = md.match(re);
+    return m ? m[1].trim() : '';
+  }
+
+  function computePortfolioAnalytics(positions, options = {}) {
+    const warnings = [...(positions.warnings || [])];
+    const cashInput = Number(options.cashUsd);
+    const hasManualCash = options.cashUsd !== undefined && options.cashUsd !== '' && Number.isFinite(cashInput);
+    const csvCash = Number(positions.csvCashUsd || 0);
+    const effectiveCashUsd = csvCash + (hasManualCash ? cashInput : 0);
+
+    const spotByUnd = new Map(
+      positions.filter((p) => !p.isOption && p.mark > 0).map((p) => [p.underlying, p.mark])
+    );
+
+    const enriched = positions.map((p) => {
+      let deltaExposure = p.value;
+      if (p.isOption) {
+        const undPx = p.underlyingPrice || spotByUnd.get(p.underlying) || null;
+        if (p.delta !== null && undPx !== null && undPx > 0) {
+          deltaExposure = p.qty * p.mult * p.delta * undPx * (p.fxRate || 1);
+        } else if (p.isPut || (p.occ && p.occ.right === 'Put')) {
+          // Long put has positive market value but negative directional delta exposure.
+          deltaExposure = -p.value;
+        } else {
+          deltaExposure = p.value;
+        }
+      }
+      return { ...p, deltaExposure };
+    });
+
+    const netMarketVal = enriched.reduce((a, p) => a + p.value, 0);
+    const longMktVal = enriched.filter((p) => p.value > 0).reduce((a, p) => a + p.value, 0);
+    const shortMktVal = enriched.filter((p) => p.value < 0).reduce((a, p) => a + p.value, 0);
+    const grossMktVal = longMktVal + Math.abs(shortMktVal);
+    const longOptPrem = enriched.filter((p) => p.isOption && p.value > 0).reduce((a, p) => a + p.value, 0);
+    const totalCost = enriched.reduce((a, p) => a + Math.abs(p.costBasis), 0);
+    const totalPnl = enriched.reduce((a, p) => a + p.pnl, 0);
+    const totalRet = totalCost > 0 ? (totalPnl / totalCost) * 100 : 0;
+
+    const deltaLong = enriched.filter((p) => p.deltaExposure > 0).reduce((a, p) => a + p.deltaExposure, 0);
+    const deltaShort = enriched.filter((p) => p.deltaExposure < 0).reduce((a, p) => a + p.deltaExposure, 0);
+    const deltaGross = deltaLong + Math.abs(deltaShort);
+    const deltaNet = deltaLong + deltaShort;
+
+    const nav = netMarketVal + effectiveCashUsd;
+    const navDenom = nav > 0 ? nav : (grossMktVal > 0 ? grossMktVal : 1);
+    if (nav <= 0) {
+      warnings.push('Net Liquidation Value (NAV) is non-positive — percentages fall back to Gross Market Value.');
+    }
+
+    enriched.forEach((p) => {
+      p.weightPct = navDenom > 0 ? (p.value / navDenom) * 100 : 0;
+      p.weightGrossPct = grossMktVal > 0 ? (Math.abs(p.value) / grossMktVal) * 100 : 0;
+    });
+
+    const undMap = new Map();
+    for (const p of enriched) {
+      undMap.set(p.underlying, (undMap.get(p.underlying) || 0) + p.deltaExposure);
+    }
+    const totalAbsUnd = [...undMap.values()].reduce((a, v) => a + Math.abs(v), 0);
+    const underlyings = [...undMap.entries()]
+      .map(([sym, val]) => ({
+        sym,
+        val,
+        pctOfNav: navDenom > 0 ? (val / navDenom) * 100 : 0,
+        pctOfGross: totalAbsUnd > 0 ? (Math.abs(val) / totalAbsUnd) * 100 : 0,
+      }))
+      .sort((a, b) => Math.abs(b.val) - Math.abs(a.val));
+
+    const rawHhi = totalAbsUnd > 0
+      ? underlyings.reduce((acc, u) => acc + Math.pow(Math.abs(u.val) / totalAbsUnd, 2), 0) * 10000
+      : 0;
+    const hhi = Math.min(10000, Math.max(0, rawHhi));
+    const effN = hhi > 0 ? Math.max(1.0, 10000 / hhi) : 0;
+
+    const eqVal = enriched.filter((p) => !p.isOption).reduce((a, p) => a + Math.abs(p.value), 0);
+    const optVal = enriched.filter((p) => p.isOption).reduce((a, p) => a + Math.abs(p.value), 0);
+    const grossPctNav = navDenom > 0 ? (grossMktVal / navDenom) * 100 : 0;
+    const netPctNav = navDenom > 0 ? (netMarketVal / navDenom) * 100 : 0;
+    const deltaGrossPctNav = navDenom > 0 ? (deltaGross / navDenom) * 100 : 0;
+    const deltaNetPctNav = navDenom > 0 ? (deltaNet / navDenom) * 100 : 0;
+    const cashPctNav = navDenom > 0 ? (effectiveCashUsd / navDenom) * 100 : 0;
+
+    // PM Policy Compliance Checks against live loaded monitor reports
+    const monitors = Array.isArray(options.monitors) ? options.monitors : [];
+    const monById = new Map(monitors.map((m) => [String(m.id || '').toLowerCase(), m]));
+    const compliance = [];
+
+    // Level 1: Positioning envelope (§3.1) + FedWatch -10pp Net overlay (§3.2)
+    const posMon = monById.get('positioning');
+    const posDir = _extractDirectiveText(posMon, 'PM Book Directive');
+    let envMaxGross = 125;
+    let envMaxNet = 95;
+    let envMinCash = 5;
+    let envLabel = 'Default (no positioning report)';
+    if (posDir) {
+      const up = posDir.toUpperCase();
+      if (up.includes('MAX DEFENSIVE') || up.includes('HOLD / VERIFY')) {
+        envMaxGross = 65; envMaxNet = 35; envMinCash = 35; envLabel = posDir;
+      } else if (up.includes('DEFENSIVE')) {
+        envMaxGross = 90; envMaxNet = 55; envMinCash = 20; envLabel = posDir;
+      } else if (up.includes('NEUTRAL')) {
+        envMaxGross = 110; envMaxNet = 75; envMinCash = 10; envLabel = posDir;
+      } else if (up.includes('CONSTRUCTIVE')) {
+        envMaxGross = 125; envMaxNet = 95; envMinCash = 5; envLabel = posDir;
+      } else if (up.includes('EXPAND')) {
+        envMaxGross = 140; envMaxNet = 115; envMinCash = 0; envLabel = posDir;
+      }
+    }
+    const fwMon = monById.get('fedwatch');
+    const fwRegime = _extractDirectiveText(fwMon, 'Rates Regime') || String(fwMon?.summary?.regime || '');
+    const fwTight = /REAL-RATE SHOCK|INFLATION UNANCHORING|RECESSIONARY FLIGHT-TO-SAFETY/i.test(fwRegime);
+    if (fwTight) {
+      envMaxNet = Math.max(10, envMaxNet - 10);
+    }
+    const l1Breach = deltaGrossPctNav > envMaxGross || deltaNetPctNav > envMaxNet || cashPctNav < envMinCash;
+    compliance.push({
+      id: 'level1',
+      title: 'Level 1 · Book Envelope',
+      status: l1Breach ? 'breach' : 'ok',
+      badge: l1Breach ? 'BREACH' : 'PASS',
+      detail: `Δ-Gross ${deltaGrossPctNav.toFixed(1)}% (≤${envMaxGross}%) · Δ-Net ${deltaNetPctNav.toFixed(1)}% (≤${envMaxNet}%${fwTight ? ' incl. -10pp rates' : ''}) · Cash ${cashPctNav.toFixed(1)}% (≥${envMinCash}%) — ${envLabel}`,
+    });
+
+    // Level 2: Single-name concentration (10% entry / 12% MTM trim cap)
+    const maxSingle = underlyings[0];
+    const maxSingleAbsPct = maxSingle ? Math.abs(maxSingle.pctOfNav) : 0;
+    compliance.push({
+      id: 'level2',
+      title: 'Level 2 · Single-Name Cap',
+      status: maxSingleAbsPct > 12 ? 'breach' : (maxSingleAbsPct > 10 ? 'warn' : 'ok'),
+      badge: maxSingleAbsPct > 12 ? 'TRIM >12%' : (maxSingleAbsPct > 10 ? 'WATCH >10%' : 'PASS'),
+      detail: maxSingle ? `Top: ${maxSingle.sym} ${maxSingle.pctOfNav.toFixed(1)}% NAV (10% entry / 12% trim)` : 'No positions',
+    });
+
+    // Level 3: AI Infra/Power cluster cap (§4.1)
+    const aiSet = new Set(['NBIS', 'BE', 'EROC', 'CRWV', 'ORCL', 'NVDA', 'AVGO', 'SMH', 'GRID']);
+    const aiClusterAbs = underlyings
+      .filter((u) => aiSet.has(u.sym))
+      .reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
+    const credMon = monById.get('ai-credit');
+    const credDir = _extractDirectiveText(credMon, 'PM Directive') || _extractDirectiveText(credMon, 'Desk Directive');
+    const transStage = _extractDirectiveText(credMon, 'Transmission Stage');
+    const stressReg = _extractDirectiveText(credMon, 'Stress Regime') || String(credMon?.summary?.regime || '');
+    let clusterCap = 30.0;
+    let credNote = '';
+    if (/DEFENSIVE \/ CUT/i.test(credDir) || /SYSTEMIC HYPERSCALER CONTAGION/i.test(transStage)) {
+      clusterCap = 7.5; credNote = ' (credit DEFENSIVE/contagion)';
+    } else if (/CAUTIOUS \/ NO NEW NEOCLOUD ADDS|HOLD \/ VERIFY/i.test(credDir) || (!credDir && /ELEVATED|ACUTE STRESS|HYPERSCALER/i.test(stressReg))) {
+      clusterCap = 15.0; credNote = ' (credit CAUTIOUS/elevated)';
+    } else if (/SELECTIVE/i.test(credDir)) {
+      clusterCap = 22.5; credNote = ' (credit SELECTIVE)';
+    }
+    compliance.push({
+      id: 'level3',
+      title: 'Level 3 · AI/Power Cluster Cap',
+      status: aiClusterAbs > clusterCap ? 'breach' : 'ok',
+      badge: aiClusterAbs > clusterCap ? 'BREACH' : 'PASS',
+      detail: `AI/Power Δ-abs ${aiClusterAbs.toFixed(1)}% vs max ${clusterCap.toFixed(1)}% NAV${credNote}`,
+    });
+
+    // INV-PM-7: Unhedged long option premium caps (<=2% single-name / <=10% book)
+    const longOptByUnd = new Map();
+    for (const p of enriched) {
+      if (p.isOption && p.value > 0) {
+        longOptByUnd.set(p.underlying, (longOptByUnd.get(p.underlying) || 0) + p.value);
+      }
+    }
+    const longOptBookPct = navDenom > 0 ? (longOptPrem / navDenom) * 100 : 0;
+    const overPremNames = [...longOptByUnd.entries()]
+      .map(([sym, val]) => ({ sym, pct: navDenom > 0 ? (val / navDenom) * 100 : 0 }))
+      .filter((x) => x.pct > 2.0);
+    const optPremBreach = longOptBookPct > 10.0 || overPremNames.length > 0;
+    compliance.push({
+      id: 'invpm7',
+      title: 'INV-PM-7 · Long Option Premium',
+      status: optPremBreach ? 'breach' : 'ok',
+      badge: optPremBreach ? 'BREACH' : 'PASS',
+      detail: `Book ${longOptBookPct.toFixed(1)}% (≤10%) · ${overPremNames.length ? `Over 2%: ${overPremNames.map((x) => `${x.sym} ${x.pct.toFixed(1)}%`).join(', ')}` : 'All names ≤2.0% NAV'}`,
+    });
+
+    // INV-PM-3/8: Held names with active NO NEW ADDS veto
+    const vetoedHeld = [];
+    for (const u of underlyings) {
+      if (u.val <= 0) continue;
+      const sm = monById.get(u.sym.toLowerCase());
+      const sd = _extractDirectiveText(sm, 'PM Sizing Directive');
+      if (sd && sd.toUpperCase().includes('NO NEW ADDS')) {
+        vetoedHeld.push(`${u.sym} (${sd})`);
+      }
+    }
+    compliance.push({
+      id: 'invpm8',
+      title: 'INV-PM-3/8 · No-New-Adds Vetoes',
+      status: vetoedHeld.length ? 'warn' : 'ok',
+      badge: vetoedHeld.length ? `${vetoedHeld.length} VETO` : 'CLEAR',
+      detail: vetoedHeld.length ? `Freeze adds: ${vetoedHeld.join(', ')}` : 'No held monitored names under NO NEW ADDS veto',
+    });
+
+    return {
+      positions: enriched,
+      warnings,
+      effectiveCashUsd,
+      csvCash,
+      netMarketVal,
+      longMktVal,
+      shortMktVal,
+      grossMktVal,
+      longOptPrem,
+      deltaLong,
+      deltaShort,
+      deltaGross,
+      deltaNet,
+      nav,
+      grossPctNav,
+      netPctNav,
+      deltaGrossPctNav,
+      deltaNetPctNav,
+      cashPctNav,
+      totalCost,
+      totalPnl,
+      totalRet,
+      underlyings,
+      hhi,
+      effN,
+      eqVal,
+      optVal,
+      compliance,
+      spotByUnd,
+    };
   }
 
   const fmtUsd = (n, signed = false) => {
@@ -742,80 +1018,98 @@
     if (!positions.length) return;
 
     document.getElementById('portfolioResults').classList.remove('hidden');
+    const cashEl = document.getElementById('cashUsdInput');
+    const cashVal = cashEl ? cashEl.value : '0';
+    const analytics = computePortfolioAnalytics(positions, {
+      cashUsd: cashVal,
+      monitors: state.monitors,
+    });
 
-    const totalVal = positions.reduce((a, p) => a + p.value, 0);
-    const totalCost = positions.reduce((a, p) => a + p.costBasis, 0);
-    const totalPnl = positions.reduce((a, p) => a + p.pnl, 0);
-    const totalRet = totalCost > 0 ? (totalPnl / totalCost) * 100 : 0;
-
-    // Group by underlying
-    const undMap = new Map();
-    for (const p of positions) {
-      undMap.set(p.underlying, (undMap.get(p.underlying) || 0) + p.value);
+    const warnEl = document.getElementById('portfolioWarnings');
+    if (warnEl) {
+      if (analytics.warnings.length) {
+        warnEl.innerHTML = analytics.warnings.map((w) => `<div>⚠ ${escapeHtml(w)}</div>`).join('');
+        warnEl.classList.remove('hidden');
+      } else {
+        warnEl.classList.add('hidden');
+        warnEl.innerHTML = '';
+      }
     }
-    const underlyings = [...undMap.entries()]
-      .map(([sym, val]) => ({ sym, val, pct: (val / totalVal) * 100 }))
-      .sort((a, b) => b.val - a.val);
 
-    const hhi = underlyings.reduce((acc, u) => acc + Math.pow(u.pct / 100, 2), 0) * 10000;
-    const effN = hhi > 0 ? 10000 / hhi : 0;
-
-    const eqVal = positions.filter((p) => !p.isOption).reduce((a, p) => a + p.value, 0);
-    const optVal = positions.filter((p) => p.isOption).reduce((a, p) => a + p.value, 0);
-    const winners = positions.filter((p) => p.pnl >= 0).length;
-
+    const winners = analytics.positions.filter((p) => p.pnl >= 0).length;
     document.getElementById('portfolioKpis').innerHTML = `
       <div class="kpi-card">
-        <div class="kpi-label">Total Market Value</div>
-        <div class="kpi-value">${fmtUsd(totalVal)}</div>
-        <div class="kpi-sub">${positions.length} positions · ${underlyings.length} underlyings</div>
+        <div class="kpi-label">NAV (Market + Cash)</div>
+        <div class="kpi-value">${fmtUsd(analytics.nav)}</div>
+        <div class="kpi-sub">Cash ${fmtUsd(analytics.effectiveCashUsd)} (${analytics.cashPctNav.toFixed(1)}%) · ${analytics.positions.length} legs</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Cost Basis</div>
-        <div class="kpi-value">${fmtUsd(totalCost)}</div>
-        <div class="kpi-sub">${winners} winners / ${positions.length - winners} losers</div>
+        <div class="kpi-label">Gross / Net Exposure</div>
+        <div class="kpi-value">${analytics.grossPctNav.toFixed(1)}% / ${analytics.netPctNav.toFixed(1)}%</div>
+        <div class="kpi-sub">Δ-Adj: ${analytics.deltaGrossPctNav.toFixed(1)}% gross / ${analytics.deltaNetPctNav.toFixed(1)}% net</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Unrealized P&amp;L</div>
-        <div class="kpi-value ${totalPnl >= 0 ? 'pos' : 'neg'}">${fmtUsd(totalPnl, true)}</div>
-        <div class="kpi-sub ${totalRet >= 0 ? 'pos' : 'neg'}">${totalRet >= 0 ? '+' : ''}${totalRet.toFixed(2)}% vs cost</div>
+        <div class="kpi-value ${analytics.totalPnl >= 0 ? 'pos' : 'neg'}">${fmtUsd(analytics.totalPnl, true)}</div>
+        <div class="kpi-sub ${analytics.totalRet >= 0 ? 'pos' : 'neg'}">${analytics.totalRet >= 0 ? '+' : ''}${analytics.totalRet.toFixed(2)}% vs |cost| · ${winners}/${analytics.positions.length} green</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Concentration (Underlying HHI)</div>
-        <div class="kpi-value">${Math.round(hhi).toLocaleString()}</div>
-        <div class="kpi-sub">Effective N = ${effN.toFixed(2)} · Top 1: ${underlyings[0]?.sym || '—'} (${underlyings[0]?.pct.toFixed(1) || 0}%)</div>
+        <div class="kpi-label">Underlying HHI (Δ-Adj)</div>
+        <div class="kpi-value">${Math.round(analytics.hhi).toLocaleString()}</div>
+        <div class="kpi-sub">Effective N = ${analytics.effN.toFixed(2)} · Top 1: ${escapeHtml(analytics.underlyings[0]?.sym || '—')} (${(analytics.underlyings[0]?.pctOfNav || 0).toFixed(1)}% NAV)</div>
       </div>
     `;
 
-    // Underlying bars
-    document.getElementById('underlyingBars').innerHTML = underlyings
-      .map(
-        (u) => `
+    const compEl = document.getElementById('pmComplianceBox');
+    if (compEl) {
+      compEl.classList.remove('hidden');
+      compEl.innerHTML = `
+        <h3>PM Framework Compliance Checks (Client-Side)</h3>
+        <div class="compliance-grid">
+          ${analytics.compliance.map((c) => `
+            <div class="compliance-item ${c.status}">
+              <div class="compliance-title">
+                <span>${escapeHtml(c.title)}</span>
+                <span class="${c.status === 'ok' ? 'pill-pos' : (c.status === 'warn' ? 'pill-neu' : 'pill-neg')}">${escapeHtml(c.badge)}</span>
+              </div>
+              <div class="muted small">${escapeHtml(c.detail)}</div>
+            </div>`).join('')}
+        </div>
+      `;
+    }
+
+    // Underlying delta-adjusted exposure bars (bounded widths, short hedges styled red)
+    document.getElementById('underlyingBars').innerHTML = analytics.underlyings
+      .map((u) => {
+        const isShort = u.val < 0;
+        const widthPct = Math.min(100, Math.abs(u.pctOfNav));
+        return `
         <div class="bar-row">
           <div class="bar-meta">
-            <strong>${escapeHtml(u.sym)}</strong>
-            <span>${fmtUsd(u.val)} (${u.pct.toFixed(2)}%)</span>
+            <strong>${escapeHtml(u.sym)}${isShort ? ' <span class="pill-neg">(SHORT)</span>' : ''}</strong>
+            <span>${fmtUsd(u.val, isShort)} (${u.pctOfNav.toFixed(2)}% NAV)</span>
           </div>
-          <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, u.pct)}%"></div></div>
-        </div>`
-      )
+          <div class="bar-track"><div class="bar-fill${isShort ? ' bar-fill-short' : ''}" style="width:${widthPct}%"></div></div>
+        </div>`;
+      })
       .join('');
 
     // Asset mix box
-    const top3Pct = underlyings.slice(0, 3).reduce((a, u) => a + u.pct, 0);
+    const top3AbsPct = analytics.underlyings.slice(0, 3).reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
     document.getElementById('assetMixBox').innerHTML = `
-      <div class="mix-item"><span>Equities</span><strong>${fmtUsd(eqVal)} (${((eqVal / totalVal) * 100).toFixed(1)}%)</strong></div>
-      <div class="mix-item"><span>Options</span><strong>${fmtUsd(optVal)} (${((optVal / totalVal) * 100).toFixed(1)}%)</strong></div>
-      <div class="mix-item"><span>Top 1 Underlying</span><strong>${escapeHtml(underlyings[0]?.sym || '—')} (${underlyings[0]?.pct.toFixed(1) || 0}%)</strong></div>
-      <div class="mix-item"><span>Top 3 Underlyings</span><strong>${top3Pct.toFixed(1)}%</strong></div>
+      <div class="mix-item"><span>Gross Equity (|MV|)</span><strong>${fmtUsd(analytics.eqVal)}</strong></div>
+      <div class="mix-item"><span>Long Option Premium</span><strong>${fmtUsd(analytics.longOptPrem)}</strong></div>
+      <div class="mix-item"><span>Gross Options (|MV|)</span><strong>${fmtUsd(analytics.optVal)}</strong></div>
+      <div class="mix-item"><span>Top 1 Underlying (% NAV)</span><strong>${escapeHtml(analytics.underlyings[0]?.sym || '—')} (${(analytics.underlyings[0]?.pctOfNav || 0).toFixed(1)}%)</strong></div>
+      <div class="mix-item"><span>Top 3 Underlyings (|Δ|% NAV)</span><strong>${top3AbsPct.toFixed(1)}%</strong></div>
     `;
 
     // Holdings table
-    const sorted = [...positions].sort((a, b) => {
+    const sorted = [...analytics.positions].sort((a, b) => {
       if (state.sortBy === 'pnl') return a.pnl - b.pnl;
       if (state.sortBy === 'ret') return a.retPct - b.retPct;
       if (state.sortBy === 'symbol') return a.symbol.localeCompare(b.symbol);
-      return b.value - a.value;
+      return Math.abs(b.value) - Math.abs(a.value);
     });
 
     const tbody = document.querySelector('#holdingsTable tbody');
@@ -823,7 +1117,7 @@
       .map(
         (p) => `
         <tr>
-          <td><strong>${escapeHtml(p.symbol)}</strong></td>
+          <td><strong>${escapeHtml(p.symbol)}</strong>${p.qty < 0 ? ' <span class="pill-neg">SHORT</span>' : ''}</td>
           <td>${escapeHtml(p.assetClass)}</td>
           <td class="num">${p.qty.toLocaleString()}</td>
           <td class="num">$${p.mark.toFixed(2)}</td>
@@ -836,29 +1130,35 @@
       )
       .join('');
 
-    // Options breakeven section
-    const opts = positions.filter((p) => p.isOption && p.occ);
+    // Options breakeven & signed delta-adjusted exposure section
+    const opts = analytics.positions.filter((p) => p.isOption && p.occ);
     const optSec = document.getElementById('optionsSection');
     if (opts.length) {
       optSec.classList.remove('hidden');
-      const spotByUnd = new Map(positions.filter((p) => !p.isOption).map((p) => [p.underlying, p.mark]));
       document.getElementById('optionsList').innerHTML = opts
         .map((o) => {
-          const spot = spotByUnd.get(o.underlying);
+          const isShort = o.qty < 0;
+          const sideLbl = isShort ? 'SHORT' : 'LONG';
+          const spot = o.underlyingPrice || analytics.spotByUnd.get(o.underlying);
           const curBe = o.occ.right === 'Call' ? o.occ.strike + o.mark : o.occ.strike - o.mark;
-          const entryBe = o.occ.right === 'Call' ? o.occ.strike + o.avgCost : o.occ.strike - o.avgCost;
-          const notionalShares = Math.abs(o.qty) * 100;
+          const entryBe = o.occ.right === 'Call' ? o.occ.strike + Math.abs(o.avgCost) : o.occ.strike - Math.abs(o.avgCost);
+          const notionalShares = Math.abs(o.qty) * o.mult;
+          const dirNote = isShort
+            ? (o.occ.right === 'Call' ? `Short Call — profit if ${o.occ.underlying} ≤ $${curBe.toFixed(2)}` : `Short Put — profit if ${o.occ.underlying} ≥ $${curBe.toFixed(2)}`)
+            : (o.occ.right === 'Call' ? `Long Call — profit if ${o.occ.underlying} ≥ $${curBe.toFixed(2)}` : `Long Put — profit if ${o.occ.underlying} ≤ $${curBe.toFixed(2)}`);
           const spotInfo = spot
-            ? `Spot $${spot.toFixed(2)} · To current breakeven: <strong>${(((curBe / spot) - 1) * 100).toFixed(1)}%</strong>`
+            ? `Spot $${spot.toFixed(2)} · To current BE: <strong>${(((curBe / spot) - 1) * 100).toFixed(1)}%</strong>`
             : '';
           return `
             <div class="option-card">
-              <div><strong>${escapeHtml(o.symbol)}</strong> — ${o.qty}x ${o.occ.underlying} ${o.occ.expiry} $${o.occ.strike} ${o.occ.right}</div>
+              <div><strong>${escapeHtml(o.symbol)}</strong> <span class="${isShort ? 'pill-neg' : 'pill-pos'}">${sideLbl}</span> — ${o.qty}x ${o.occ.underlying} ${o.occ.expiry} $${o.occ.strike} ${o.occ.right}</div>
               <div class="muted small" style="margin-top:0.35rem;">
+                Δ-Adj Exposure: <strong>${fmtUsd(o.deltaExposure, true)}</strong> ·
                 Notional: <strong>${notionalShares.toLocaleString()} shares</strong> ·
-                Current Breakeven: <strong>$${curBe.toFixed(2)}</strong> ·
-                Entry Breakeven: <strong>$${entryBe.toFixed(2)}</strong>
+                Current BE: <strong>$${curBe.toFixed(2)}</strong> ·
+                Entry BE: <strong>$${entryBe.toFixed(2)}</strong>
                 ${spotInfo ? ` · ${spotInfo}` : ''}
+                · ${escapeHtml(dirNote)}
               </div>
             </div>`;
         })
@@ -877,6 +1177,13 @@
     }
     state.positions = normalized;
     renderPortfolio();
+  }
+
+  const cashInputEl = document.getElementById('cashUsdInput');
+  if (cashInputEl) {
+    cashInputEl.addEventListener('input', () => {
+      if (state.positions.length) renderPortfolio();
+    });
   }
 
   document.getElementById('csvFileInput').addEventListener('change', (e) => {
@@ -910,15 +1217,22 @@
 
   document.getElementById('loadDemoBtn').addEventListener('click', () => {
     const sampleCsv = [
-      'Symbol,AssetClass,Quantity,MarkPrice,PositionValue,CostBasisPrice,CostBasisMoney,FifoPnlUnrealized',
-      'NVDA,STK,400,140.00,56000,115.00,46000,10000',
-      'MSFT,STK,120,440.00,52800,390.00,46800,6000',
-      'VOO,STK,60,545.00,32700,490.00,29400,3300',
-      'NVDA  271217C00180000,OPT,5,24.50,12250,31.00,15500,-3250',
-      'SGOV,STK,150,100.40,15060,100.20,15030,30',
+      'Symbol,AssetClass,Quantity,MarkPrice,PositionValue,CostBasisPrice,CostBasisMoney,FifoPnlUnrealized,CurrencyPrimary,FXRateToBase',
+      'NVDA,STK,400,140.00,56000,115.00,46000,10000,USD,1',
+      'MSFT,STK,120,440.00,52800,390.00,46800,6000,USD,1',
+      'VOO,STK,60,545.00,32700,490.00,29400,3300,USD,1',
+      'NVDA  271217C00180000,OPT,5,24.50,12250,31.00,15500,-3250,USD,1',
+      'SGOV,STK,150,100.40,15060,100.20,15030,30,USD,1',
     ].join('\n');
     handleCsvText(sampleCsv);
   });
+
+  globalThis.__ibkrPortfolioHelpers = {
+    parseCsv,
+    parseOccOption,
+    normalizePositions,
+    computePortfolioAnalytics,
+  };
 
   // --- Copy for Gemini Skills buttons ---
   document.querySelectorAll('.brief-copy-btn').forEach((btn) => {

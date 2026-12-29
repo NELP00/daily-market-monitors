@@ -82,10 +82,12 @@ Strict top-to-bottom precedence (in `build_markdown`, receives `eff_vix_ratio`, 
 | :---: | :--- | :--- |
 | **1** | `vix_ratio is not None and vix_ratio >= 1.00` | `FORCED SELLING` *(aligned with Scorecard `forced_unwind` & Regime `MECHANICAL FLUSH`)* |
 | **2a** | Exact roll-off mode (`delta_5d_pp is not None and rolloff_5d_rms is not None`): `delta_5d_pp >= 1.5` | `MECHANICAL BUYING` *(confirmed by actual rolling-off variance)* |
-| **2b** | Exact roll-off mode: `delta_5d_pp <= -1.5` | `FORCED SELLING` |
-| **2c** | Exact roll-off mode: `-1.5 < delta_5d_pp < 1.5` | `NEUTRAL` *(prevents false buying when trapped shocks do not roll off until `T+6..T+21`; appends `unlocks at T+<n>` when `next_shock_t_plus` exists)* |
+| **2b** | Exact roll-off mode: `delta_5d_pp <= -5.0` **AND** `high_vol_stress` (`rv_1w >= 16.0%` or `vix >= 18.0`) | `FORCED SELLING` *(trips `forced_unwind` circuit breaker)* |
+| **2c** | Exact roll-off mode: `delta_5d_pp <= -1.5` *(mild or low-vol trim)* | `MILD TRIMMING` *(Scorecard Signal 6 `-1`, does **not** trip `forced_unwind`)* |
+| **2d** | Exact roll-off mode: `-1.5 < delta_5d_pp < 1.5` | `NEUTRAL` *(prevents false buying when trapped shocks do not roll off until `T+6..T+21`; appends `unlocks at T+<n>` when `next_shock_t_plus` exists)* |
 | **3a** | Smooth fallback (`rv_1w > 0 and rv_1m > 0`): `rv_1w / rv_1m <= 0.85` | `MECHANICAL BUYING` |
-| **3b** | Smooth fallback: `rv_1w / rv_1m >= 1.15` | `FORCED SELLING` |
+| **3b** | Smooth fallback: `rv_1w / rv_1m >= 1.15` **AND** `high_vol_stress` | `FORCED SELLING` |
+| **3c** | Smooth fallback: `rv_1w / rv_1m >= 1.15` *(low-vol tape)* | `MILD TRIMMING` |
 | **4** | Otherwise | `NEUTRAL` |
 
 ---

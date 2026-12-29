@@ -156,4 +156,86 @@ public sealed class PortfolioAnalyzerTests
         Assert.True(report.CurrencyExposure.Count >= 4);
         Assert.Empty(report.Warnings);
     }
+
+    [Fact]
+    public void Analyze_LongPutReducesDeltaAdjustedNetAndGroupsUnderlyingHhi()
+    {
+        var snapshot = new PortfolioSnapshot
+        {
+            AccountId = "U2222222",
+            BaseCurrency = "USD",
+            NetLiquidation = 100_000m,
+            TotalCashValueBase = 20_000m,
+            Positions =
+            [
+                new RawPosition
+                {
+                    ConId = 1, Symbol = "SPY", SecType = "STK", Currency = "USD",
+                    Quantity = 100m, MarketPrice = 500m, MarketValueNative = 50_000m,
+                    StockType = "ETF", LongName = "SPDR S&P 500 ETF"
+                },
+                new RawPosition
+                {
+                    ConId = 2, Symbol = "SPY", LocalSymbol = "SPY   270115P00480000", SecType = "OPT", Currency = "USD",
+                    Quantity = 2m, MarketPrice = 10m, MarketValueNative = 2_000m,
+                    OptionRight = "P", Multiplier = 100m, Delta = -0.40m, UnderlyingPrice = 500m, UnderlyingSymbol = "SPY"
+                },
+                new RawPosition
+                {
+                    ConId = 3, Symbol = "QQQ", SecType = "STK", Currency = "USD",
+                    Quantity = 100m, MarketPrice = 300m, MarketValueNative = 30_000m,
+                    StockType = "ETF", LongName = "Invesco QQQ"
+                },
+                new RawPosition
+                {
+                    ConId = 4, Symbol = "MSFT", LocalSymbol = "MSFT  270115P00400000", SecType = "OPT", Currency = "USD",
+                    Quantity = 1m, MarketPrice = 15m, MarketValueNative = 1_500m
+                }
+            ]
+        };
+
+        PortfolioAnalysisReport report = _analyzer.Analyze(snapshot);
+
+        // Long put premium tracked separately; delta-adjusted exposure: SPY stk +50k, SPY put 2*100*(-0.40)*500 = -40k => SPY net +10k
+        // QQQ +30k; MSFT put (OCC fallback without Delta) => -1.5k
+        Assert.Equal(3_500m, report.LongOptionPremiumBase);
+        Assert.Equal(80_000m, report.DeltaAdjustedLongExposureBase);
+        Assert.Equal(-41_500m, report.DeltaAdjustedShortExposureBase);
+        Assert.Equal(38_500m, report.DeltaAdjustedNetExposureBase);
+
+        // Underlying HHI bounded in [0, 1] and groups SPY stock + SPY put together (3 underlyings, not 4 rows)
+        Assert.Equal(3, report.UnderlyingExposures.Count);
+        Assert.Equal(10_000m, report.UnderlyingExposures.Single(u => u.UnderlyingSymbol == "SPY").DeltaAdjustedExposureBase);
+        Assert.InRange(report.UnderlyingHerfindahlIndex, 0m, 1m);
+        Assert.True(report.EffectiveUnderlyingCount >= 1m);
+    }
+
+    [Fact]
+    public void Analyze_MultiCurrencyOptions_AppliesFxRateToDeltaAdjustedExposure()
+    {
+        var snapshot = new PortfolioSnapshot
+        {
+            AccountId = "U3333333",
+            BaseCurrency = "USD",
+            NetLiquidation = 0m,
+            FxRatesToBase = new Dictionary<string, decimal> { ["USD"] = 1m, ["EUR"] = 1.2m },
+            TotalCashValueBase = 10_000m,
+            Positions =
+            [
+                new RawPosition
+                {
+                    ConId = 1, Symbol = "ASML", LocalSymbol = "ASML  270115P00800000", SecType = "OPT", Currency = "EUR",
+                    Quantity = 1m, MarketPrice = 20m, MarketValueNative = 2_000m,
+                    Delta = -0.5m, UnderlyingPrice = 800m, Multiplier = 10m
+                }
+            ]
+        };
+
+        PortfolioAnalysisReport report = _analyzer.Analyze(snapshot);
+        // 1 * 10 * (-0.5) * 800 * 1.2 = -4,800 USD
+        Assert.Equal(-4_800m, report.DeltaAdjustedShortExposureBase);
+        Assert.Equal(2_400m, report.LongOptionPremiumBase);
+        Assert.Equal("ASML", report.Positions.Single().UnderlyingSymbol);
+        Assert.Equal(1m, report.UnderlyingHerfindahlIndex);
+    }
 }

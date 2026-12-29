@@ -76,11 +76,12 @@ All numeric thresholds **MUST** test `val is not None` explicitly. Missing (`Non
 
 | Priority | Canonical Regime Label | UI Pill (`web/app.js`) | Exact Condition |
 | :---: | :--- | :---: | :--- |
+| **0** | `DATA UNAVAILABLE` | `pill-neu` | All core vol/CTA/positioning inputs missing (`vix`, `eff_vr`, `vol_ctrl_alloc`, `es_pct`, `skew`, `vvix`, `vix9d_ratio`, `vol_ctrl_flow`, flags) and `cta_score == 0` *(fail-closed, `INV-PM-2`)* |
 | **1** | `MECHANICAL FLUSH` | `pill-neg` | `(eff_vr is not None and eff_vr >= 1.00)` **OR** (`vix9d_ratio >= 1.08` **AND** (`eff_vr >= 0.95` **OR** `vix >= 20.0`) *(v4.2)*) **OR** `(vix is not None and vix >= 25.0)` **OR** `(vix_live is not None and vix_live >= 25.0)` **OR** `cta_score <= -35` **OR** `vol_ctrl_flow == "FORCED SELLING"` |
 | **2** | `CROWDED / AIR-POCKET` | `pill-neg` | `(vix is not None and vix <= 13.0)` **AND** `(vol_ctrl_alloc is not None and vol_ctrl_alloc >= 115.0)` **AND** `cta_score >= 60` **AND** `(es_pct is not None and es_pct >= 80.0)` |
 | **3** | `FRAGILE / TRIGGER CLIFF` | `pill-neg` | (`(has_trigger_cliff or has_fresh_breach)` **AND** (`factor_stress` **OR** `correlation_pinch` **OR** `skew >= 145.0` **OR** `vvix >= 110.0`)) **OR** (`factor_stress` **AND** (`skew >= 145.0` **OR** `correlation_pinch`)) **OR** (`correlation_pinch` **AND** (`skew >= 145.0` **OR** `vvix >= 110.0`)) |
 | **4** | `ASYMMETRIC LONG` | `pill-pos` | `(eff_vr is not None and eff_vr <= 0.93)` **AND** `cta_score >= 10` **AND** `not has_fresh_breach` **AND** `not factor_stress` **AND** `not correlation_pinch` **AND** `(es_pct is not None and es_pct <= 40.0)` |
-| **5** | `STOCK-PICKER GRIND` | `pill-neu` | Default fallback when none of Priorities 1–4 match |
+| **5** | `STOCK-PICKER GRIND` | `pill-neu` | Default fallback when none of Priorities 0–4 match |
 
 ### 4.1 Dynamic Desk Stance Integrity (`FRAGILE / TRIGGER CLIFF`)
 When Priority 3 fires, `Desk Stance` dynamically joins **only** the active driver fragments that actually evaluated `True`:

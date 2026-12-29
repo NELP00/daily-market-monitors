@@ -1089,7 +1089,7 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         self.assertEqual(sig_sc["sizing_score"], -1)  # +1 pullback -1 cliff_breach -1 CRWV CDS, 0 thin_tape
         self.assertIn("NEOCLOUD CREDIT OVERHANG", joined_sig)
 
-        # INV-SC-4: MECHANICAL FLUSH caps at QUARTER WEIGHT; combined vetoes (score <= -7) return NO NEW ADDS
+        # INV-SC-4: MECHANICAL FLUSH enforces hard NO NEW ADDS veto; combined vetoes (score <= -7) also return NO NEW ADDS
         flush_sc = ms.evaluate_stock_scorecard(
             "NBIS",
             {"SMA50": "5.0%", "SMA200": "10.0%"},
@@ -1098,7 +1098,7 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
             {"positioning": {"regime": "MECHANICAL FLUSH", "pm_score": "-6"}},
             today,
         )
-        self.assertEqual(flush_sc["sizing_directive"], "QUARTER WEIGHT / DEFENSIVE (0.25x)")
+        self.assertEqual(flush_sc["sizing_directive"], "NO NEW ADDS / MACRO & EVENT VETO")
 
         veto_sc = ms.evaluate_stock_scorecard(
             "NBIS",
@@ -1112,11 +1112,11 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         self.assertLessEqual(veto_sc["sizing_score"], -7)
         self.assertEqual(veto_sc["sizing_directive"], "NO NEW ADDS / MACRO & EVENT VETO")
 
-        # INV-SC-5: All-missing boundary & clean uptrend FULL WEIGHT boundary
+        # INV-SC-5: All-missing boundary fails closed to NO NEW ADDS / DATA UNAVAILABLE & clean uptrend FULL WEIGHT boundary
         empty_sc = ms.evaluate_stock_scorecard("XYZ", {}, {}, [], {}, today)
         self.assertEqual(empty_sc["setup_trend"], "UNCLASSIFIED TREND")
         self.assertEqual(empty_sc["sizing_score"], 0)
-        self.assertEqual(empty_sc["sizing_directive"], "STANDARD WEIGHT (0.75x–1.0x)")
+        self.assertEqual(empty_sc["sizing_directive"], "NO NEW ADDS / DATA UNAVAILABLE")
 
         full_sc = ms.evaluate_stock_scorecard(
             "NBIS",
@@ -1495,7 +1495,8 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
             hedge,
         )
         self.assertIn("Cash delta only", ex_thin)
-        self.assertIn("Pair hedge: ~$291 `GRID`", ex_thin)
+        self.assertIn("Pair hedge: ~$150 `GRID`", ex_thin)
+        self.assertIn("capped 1.5x", ex_thin)
 
         ex_wide = ms.recommend_stock_trade_expression(
             {"sizing_directive": "STANDARD WEIGHT (0.75x–1.0x)"},
@@ -1585,7 +1586,8 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
             sec_xbrl={"fpi_annual_lag": False, "cash_runway_q": 4.2, "cash_conversion_pct": 52.3, "net_income": 521e6},
             factor_beta={"primary_etf": "GRID", "primary": {"idio_1d_pct": -8.4, "idio_z_1d": -2.6}},
         )
-        self.assertEqual(sc_xbrl_fresh["sizing_score"], -1)
+        self.assertEqual(sc_xbrl_fresh["sizing_score"], -2)
+        self.assertEqual(sc_xbrl_fresh["sizing_directive"], "NO NEW ADDS / MACRO & EVENT VETO")
         joined = " ".join(sc_xbrl_fresh["desk_alerts"])
         self.assertIn("SHORT CASH RUNWAY (4.2Q", joined)
         self.assertIn("Working-capital drag (XBRL OCF/NI 52%", joined)
@@ -2007,7 +2009,9 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
             today,
         )
         # +2 uptrend -1 real_10y (s7_deducted=1) -1 FRAGILE (NO extra -1 for pm_score <= -8!) = 0
+        # P0 cap_veto: pm_score <= -10 enforces NO NEW ADDS even when score is 0
         self.assertEqual(sc_dedup["sizing_score"], 0)
+        self.assertEqual(sc_dedup["sizing_directive"], "NO NEW ADDS / MACRO & EVENT VETO")
 
         sc_no_s7 = ms.evaluate_stock_scorecard(
             "BE",
@@ -2069,6 +2073,210 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         hook = ms.format_webhook_summary(md)
         self.assertIn("XBRL Multi-Q Trajectory", hook)
         self.assertIn("Execution Timing Flags", hook)
+
+    def test_p0_p1_vetoes_caps_greeks_hysteresis_and_history_score(self) -> None:
+        today = dt.date(2026, 12, 28)
+
+        # 1. _ols_beta_regression caps pair hedge at 150 while preserving raw hedge
+        b_pts = [(today - dt.timedelta(days=40 - i), 100.0 * (1.005 ** i) * (1.01 if i % 2 == 0 else 0.99)) for i in range(30)]
+        s_pts = [(today - dt.timedelta(days=40 - i), 100.0 * (1.012 ** i) * (1.022 if i % 2 == 0 else 0.978)) for i in range(30)]
+        reg = ms._ols_beta_regression(s_pts, b_pts)
+        self.assertIsNotNone(reg)
+        assert reg is not None
+        self.assertTrue(reg["hedge_capped"])
+        self.assertEqual(reg["hedge_per_100"], 150)
+        self.assertGreater(reg["hedge_per_100_raw"], 150)
+
+        # 2. parse_tauric_options_chain_greeks ignores zero-bid quotes
+        rows_zero_bid = {
+            "underlying": {"close": 100.0},
+            "data": [
+                {"contract": {"strike": 100, "right": "call"}, "implied_volatility": 0.60, "delta": 0.50, "gamma": 0.02, "open_interest": 1000, "book": {"bid": 0.0, "ask": 5.0}},
+                {"contract": {"strike": 100, "right": "put"}, "implied_volatility": 0.62, "delta": -0.50, "gamma": 0.02, "open_interest": 1000, "book": {"bid": 4.0, "ask": 4.4}},
+            ],
+        }
+        gr = ms.parse_tauric_options_chain_greeks(rows_zero_bid, spot_fallback=100.0)
+        # Only put has bid > 0; spread = (4.4-4.0)/4.2 = 9.52% (not polluted by zero-bid call's 200%)
+        self.assertIsNotNone(gr["atm_ba_pct"])
+        self.assertLess(gr["atm_ba_pct"], 12.0)
+
+        # 3. parse_tauric_options_positioning prefers ~30D next expiry for exec_atm_ba_pct
+        front_chain = {
+            "underlying": {"close": 100.0},
+            "data": [
+                {"contract": {"strike": 100, "right": "call"}, "implied_volatility": 0.60, "delta": 0.50, "gamma": 0.02, "open_interest": 500, "book": {"bid": 2.0, "ask": 3.0}},
+                {"contract": {"strike": 100, "right": "put"}, "implied_volatility": 0.60, "delta": -0.50, "gamma": 0.02, "open_interest": 500, "book": {"bid": 2.0, "ask": 3.0}},
+            ],
+        }
+        next_chain = {
+            "underlying": {"close": 100.0},
+            "data": [
+                {"contract": {"strike": 100, "right": "call"}, "implied_volatility": 0.55, "delta": 0.50, "gamma": 0.015, "open_interest": 800, "book": {"bid": 5.0, "ask": 5.2}},
+                {"contract": {"strike": 100, "right": "put"}, "implied_volatility": 0.55, "delta": -0.50, "gamma": 0.015, "open_interest": 800, "book": {"bid": 5.0, "ask": 5.2}},
+            ],
+        }
+        t_pos = ms.parse_tauric_options_positioning(
+            "BE",
+            {"data": [{"volume": {"call": 750, "put": 750}, "open_interest": {"call": 2500, "put": 2500}}]},
+            {
+                "underlying": {"close": 100.0},
+                "data": [
+                    {"expiry": "2027-01-02", "volume": {"call": 400, "put": 400}},
+                    {"expiry": "2027-01-30", "volume": {"call": 350, "put": 350}},
+                ],
+            },
+            {"data": []},
+            front_chain_payload=front_chain,
+            next_chain_payload=next_chain,
+        )
+        self.assertIsNotNone(t_pos["next_atm_ba_pct"])
+        self.assertEqual(t_pos["exec_atm_ba_pct"], t_pos["next_atm_ba_pct"])
+        self.assertGreater(t_pos["front_atm_ba_pct"], t_pos["exec_atm_ba_pct"])
+
+        # 4. recommend_stock_trade_expression: defensive no-calls + opt_unverified fail-closed
+        ex_def = ms.recommend_stock_trade_expression(
+            {"sizing_directive": "QUARTER WEIGHT / DEFENSIVE (0.25x)", "setup_trend": "DOWNTREND (<50D & <200D)"},
+            {"vrp": -12.0, "iv_30d": 55.0},
+            {"iv_rank": "10"},
+            {"exec_atm_ba_pct": 3.0},
+        )
+        self.assertNotIn("stock-replacement calls", ex_def.lower())
+        self.assertIn("defensive posture", ex_def.lower())
+        self.assertIn("protective put spreads", ex_def.lower())
+        self.assertIn("avoid naked call-spread chasing", ex_def.lower())
+
+        ex_unv = ms.recommend_stock_trade_expression(
+            {"sizing_directive": "STANDARD WEIGHT (0.75x–1.0x)"},
+            {"vrp": -12.0, "iv_30d": 55.0},
+            {"opt_unverified": "true", "iv_rank": "10"},
+            None,
+        )
+        self.assertIn("Cash delta only", ex_unv)
+        self.assertIn("options liquidity unverified", ex_unv)
+
+        # 5. compute_execution_metrics uses max(iv_30d, rv_1m) for 1σ weekly move
+        em_rv = ms.compute_execution_metrics(
+            100.0,
+            {"Price": "100.00", "Volatility": "4.0% 5.0%"},
+            {"iv_30d": "40.0", "opt_stale": "false"},
+            earnings_info={},
+        )
+        self.assertGreater(em_rv["rv_1m"], 40.0)
+        self.assertEqual(em_rv["wk_move_basis"], "RV")
+        self.assertAlmostEqual(em_rv["wk_move_pct"], round(em_rv["rv_1m"] / (52.0 ** 0.5), 1), places=1)
+
+        # 6. Fresh 20-F sets fpi_annual_lag=False while keeping is_fpi_20f=True
+        xbrl_20f = {
+            "facts": {
+                "us-gaap": {
+                    "CashAndCashEquivalentsAtCarryingValue": {
+                        "units": {"USD": [{"val": 500_000_000, "end": "2026-09-30", "form": "20-F", "filed": "2026-10-15"}]}
+                    },
+                    "Revenues": {
+                        "units": {"USD": [{"val": 400_000_000, "start": "2025-10-01", "end": "2026-09-30", "form": "20-F", "filed": "2026-10-15"}]}
+                    },
+                }
+            }
+        }
+        parsed_20f = ms.parse_sec_xbrl_fundamentals(xbrl_20f, ref_date=today)
+        self.assertIsNotNone(parsed_20f)
+        assert parsed_20f is not None
+        self.assertFalse(parsed_20f["fpi_annual_lag"])
+        self.assertTrue(parsed_20f["is_fpi_20f"])
+
+        # 7. 8-K Item 2.04 debt default (-3, cap_veto) & material dilution (cap_veto)
+        filings_default = [{"form": "8-K", "date": "2026-12-20", "items": ["2.04"], "description": "Item 2.04 Triggering Events"}]
+        ins_def = ms.extract_insider_signals(filings_default, today)
+        self.assertTrue(ins_def["debt_default_8k_30d"])
+        sc_def = ms.evaluate_stock_scorecard("BE", {"SMA50": "5.0%", "SMA200": "10.0%"}, {}, filings_default, {}, today)
+        self.assertEqual(sc_def["sizing_score"], -1)  # +2 uptrend - 3 Item 2.04
+        self.assertTrue(sc_def["cap_veto"])
+        self.assertEqual(sc_def["sizing_directive"], "NO NEW ADDS / MACRO & EVENT VETO")
+
+        filings_dil = [{"form": "424B5", "date": "2026-12-20", "description": "Equity offering"}]
+        sc_dil = ms.evaluate_stock_scorecard("BE", {"SMA50": "5.0%", "SMA200": "10.0%"}, {}, filings_dil, {}, today)
+        self.assertTrue(sc_dil["cap_veto"])
+        self.assertEqual(sc_dil["sizing_directive"], "NO NEW ADDS / MACRO & EVENT VETO")
+
+        # 8. Stale upstream CSV fails closed to NO NEW ADDS
+        sc_stale = ms.evaluate_stock_scorecard(
+            "BE",
+            {"SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            [],
+            {"fedwatch": {"_meta": {"stale": True, "age_days": 10}, "real_10y": "2.00"}},
+            today,
+        )
+        self.assertTrue(sc_stale["cap_veto"])
+        self.assertEqual(sc_stale["sizing_directive"], "NO NEW ADDS / MACRO & EVENT VETO")
+
+        # 9. ai_neocloud GPU impairment (-1, cap_half), systemic credit contagion (cap_quarter), CAUTIOUS neocloud (cap_veto)
+        sc_gpu = ms.evaluate_stock_scorecard(
+            "NBIS",
+            {"SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            [],
+            {"gpu": {"collateral_impairment": True, "worst_gpu_drift_pct": "-10.5", "worst_list_to_settle_pct": "-32.0"}},
+            today,
+        )
+        self.assertEqual(sc_gpu["sizing_score"], 1)  # +2 - 1
+        self.assertEqual(sc_gpu["sizing_directive"], "HALF WEIGHT / TACTICAL ONLY (0.5x)")
+
+        sc_sys = ms.evaluate_stock_scorecard(
+            "BE",
+            {"SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            [],
+            {"credit": {"hyperscaler_bond_5y_bp": "92.0", "transmission_stage": "SYSTEMIC HYPERSCALER CONTAGION"}},
+            today,
+        )
+        self.assertEqual(sc_sys["sizing_score"], 0)  # +2 - 2
+        self.assertEqual(sc_sys["sizing_directive"], "QUARTER WEIGHT / DEFENSIVE (0.25x)")
+
+        sc_caut = ms.evaluate_stock_scorecard(
+            "NBIS",
+            {"SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            [],
+            {"credit": {"desk_directive": "CAUTIOUS / NO NEW NEOCLOUD ADDS"}},
+            today,
+        )
+        self.assertTrue(sc_caut["cap_veto"])
+        self.assertEqual(sc_caut["sizing_directive"], "NO NEW ADDS / MACRO & EVENT VETO")
+
+        # 10. build_stock_history_row persists sizing_score & build_markdown renders hysteresis banner
+        hrow = ms.build_stock_history_row(
+            market_date=today,
+            ticker="BE",
+            quote={"price": 100.0},
+            positioning={"Price": "100.00"},
+            options_flow={},
+            exec_m={"price": 100.0},
+            tauric_analyst=None,
+            setup_trend="UPTREND (>50D & >200D)",
+            sizing_directive="STANDARD WEIGHT (0.75x–1.0x)",
+            sizing_score=2,
+        )
+        self.assertEqual(hrow["sizing_score"], 2)
+        self.assertIn("sizing_score", ms.STOCK_HISTORY_COLUMNS)
+
+        md_hy = ms.build_markdown(
+            {"price": 100.0, "change_pct": 1.0},
+            {"Price": "100.00", "SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            {},
+            [],
+            [],
+            dt.datetime(2026, 12, 28, 22, 0, tzinfo=dt.timezone.utc),
+            config=ms.StockConfig(ticker="BE", sec_cik="0001664703"),
+            prior_snapshot={
+                "recent_rows": [
+                    {"market_date": "2026-12-26", "sizing_directive": "HALF WEIGHT / TACTICAL ONLY (0.5x)", "sizing_score": "-2"},
+                    {"market_date": "2026-12-27", "sizing_directive": "HALF WEIGHT / TACTICAL ONLY (0.5x)", "sizing_score": "-1"},
+                ]
+            },
+        )
+        self.assertIn("> **Hysteresis / Confirmation:**", md_hy)
 
 
 if __name__ == "__main__":

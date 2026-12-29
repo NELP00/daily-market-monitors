@@ -98,6 +98,10 @@
           <p class="muted">Upload your IBKR Flex Query (<code>Holdings.csv</code>) or analyzer CSV export. Files are processed 100% locally in your browser and never leave your device.</p>
         </div>
         <div class="portfolio-actions">
+          <label class="cash-input-wrap" for="cashUsdInput" title="Included only in local browser NAV &amp; % calculations">
+            <span class="muted small">Cash ($ USD):</span>
+            <input id="cashUsdInput" type="number" step="100" value="0" placeholder="0" aria-label="Cash balance in USD (local only)" />
+          </label>
           <button id="loadDemoBtn" class="btn-secondary">Load Sample Portfolio</button>
           <label class="btn-primary file-btn">
             Upload IBKR CSV
@@ -115,11 +119,13 @@
       </div>
 
       <div id="portfolioResults" class="portfolio-results hidden">
+        <div id="portfolioWarnings" class="status-banner err hidden" role="alert"></div>
         <div id="portfolioKpis" class="kpi-grid"></div>
+        <div id="pmComplianceBox" class="panel hidden"></div>
 
         <div class="charts-row">
           <div class="panel">
-            <h3>Underlying Exposure (Stocks + Options Combined)</h3>
+            <h3>Underlying Exposure (Delta-Adjusted Net % NAV)</h3>
             <div id="underlyingBars" class="bar-chart"></div>
           </div>
           <div class="panel">

@@ -48,7 +48,7 @@ from scripts.common.http import run_parallel
 from scripts.common.parsing import fmt_num, safe_median
 from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.svg import render_svg_document
-from scripts.common.time_utils import HKT
+from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -707,9 +707,14 @@ def _within(rows: list[dict[str, str]], ref_date: dt.date, days: int) -> list[di
 # --------------------------------------------------------------------------------------
 # 5. Local cross-links
 # --------------------------------------------------------------------------------------
-def read_latest_macro_rates(fedwatch_csv: Path) -> dict[str, float | None]:
+def read_latest_macro_rates(
+    fedwatch_csv: Path,
+    *,
+    ref_date: dt.date | None = None,
+    max_age_days: int = 7,
+) -> dict[str, Any]:
     """Latest 10Y Nominal / Real Yield and ~4W change in real yield from data/fedwatch-history.csv."""
-    empty = {"us10y": None, "real_10y": None, "real_10y_chg_4w": None}
+    empty: dict[str, Any] = {"us10y": None, "real_10y": None, "real_10y_chg_4w": None}
     if not fedwatch_csv.exists():
         return empty
     try:
@@ -718,6 +723,11 @@ def read_latest_macro_rates(fedwatch_csv: Path) -> dict[str, float | None]:
         if not rows:
             return empty
         last = rows[-1]
+        r_date = (last.get("date") or "").strip()[:10]
+        if ref_date is not None and r_date:
+            age = iso_date_age_days(r_date, ref_date)
+            if age is not None and age > max_age_days:
+                return {"us10y": None, "real_10y": None, "real_10y_chg_4w": None, "date": r_date, "age_days": age, "stale": True}
         r10 = _parse_float(last.get("real_10y"))
         chg = None
         try:
@@ -727,12 +737,17 @@ def read_latest_macro_rates(fedwatch_csv: Path) -> dict[str, float | None]:
                 chg = round(r10 - float(_parse_float(base[-1]["real_10y"]) or 0.0), 2)
         except (KeyError, ValueError):
             chg = None
-        return {"us10y": _parse_float(last.get("us10y")), "real_10y": r10, "real_10y_chg_4w": chg}
+        return {"us10y": _parse_float(last.get("us10y")), "real_10y": r10, "real_10y_chg_4w": chg, "date": r_date, "stale": False}
     except Exception:
         return empty
 
 
-def read_latest_positioning(positioning_csv: Path) -> dict[str, Any]:
+def read_latest_positioning(
+    positioning_csv: Path,
+    *,
+    ref_date: dt.date | None = None,
+    max_age_days: int = 7,
+) -> dict[str, Any]:
     """Latest systematic positioning regime from data/positioning-history.csv (macro veto cross-link)."""
     if not positioning_csv.exists():
         return {}
@@ -741,7 +756,23 @@ def read_latest_positioning(positioning_csv: Path) -> dict[str, Any]:
             rows = list(csv.DictReader(f))
         for r in reversed(rows):
             if (r.get("regime") or "").strip():
-                return {"date": r.get("date", ""), "regime": r["regime"].strip(), "vix": _parse_float(r.get("vix")), "cta_score": _parse_float(r.get("cta_score"))}
+                r_date = (r.get("date") or "").strip()[:10]
+                if ref_date is not None and r_date:
+                    age = iso_date_age_days(r_date, ref_date)
+                    if age is not None and age > max_age_days:
+                        return {"date": r_date, "age_days": age, "stale": True, "regime": "", "vix": None, "cta_score": None, "pm_score": None, "pm_call": ""}
+                eff_cta = _parse_float(r.get("cta_weighted_score"))
+                if eff_cta is None:
+                    eff_cta = _parse_float(r.get("cta_score"))
+                return {
+                    "date": r_date,
+                    "stale": False,
+                    "regime": r["regime"].strip(),
+                    "vix": _parse_float(r.get("vix")),
+                    "cta_score": eff_cta,
+                    "pm_score": _parse_float(r.get("pm_score")),
+                    "pm_call": (r.get("pm_call") or "").strip(),
+                }
     except Exception:
         pass
     return {}
@@ -871,6 +902,11 @@ def classify_cyber_regime(
     if med_tgt_upside is not None:
         tape_bits.append(f"median name {med_tgt_upside:+.1f}% vs. consensus target")
     tape = f" ({'; '.join(tape_bits)})" if tape_bits else ""
+    if all(v is None for v in (cibr_1m, cibr_vs_igv_1m, cibr_sma200, med_ps, med_rsi, kev_velocity)):
+        return (
+            "DATA UNAVAILABLE",
+            "Primary cybersecurity ETF, universe, and threat feeds were unavailable — hold theme additions until feeds recover.",
+        )
     if (
         (cibr_1m is not None and cibr_1m >= 20.0)
         or (cibr_sma200 is not None and cibr_sma200 >= 20.0)
@@ -969,20 +1005,33 @@ def build_pm_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
     add("Estimate Revisions (proxy)", live, sc, "Revisions drive multiple sustainability")
 
     r10, r10c, pos = ctx.get("real_10y"), ctx.get("real_10y_chg_4w"), str(ctx.get("positioning_regime") or "")
+    pos_pm_sc = ctx.get("positioning_pm_score")
+    pos_pm_call = str(ctx.get("positioning_pm_call") or "")
+    macro_stale = bool(ctx.get("macro_stale"))
+    pos_stale = bool(ctx.get("positioning_stale"))
     sc = 0
     if r10 is not None and r10 >= 2.5:
         sc -= 1
     if r10c is not None and r10c >= 0.20:
         sc -= 1
-    if re.search(r"FRAGILE|CLIFF|RISK-OFF|DELEVER|LIQUIDATION", pos, re.I):
+    if (
+        re.search(r"MECHANICAL|FLUSH|CROWDED|AIR-POCKET|FRAGILE|CLIFF|RISK-OFF|DELEVER|LIQUIDATION|MAX DEFENSIVE", pos, re.I)
+        or (pos_pm_sc is not None and pos_pm_sc <= -10)
+        or "MAX DEFENSIVE" in pos_pm_call.upper()
+    ):
         sc -= 1
     if r10 is not None and r10 < 1.75 and (r10c or 0) < 0:
         sc += 1
     sc = max(-2, min(2, sc))
-    add("Macro Discount Rate & Positioning", f"10Y Real {_f(r10, '.2f', '%')} ({_f(r10c, '+.2f', 'pp')} 4W) · Positioning `{pos or 'n/a'}`", sc, "Long-duration equity sensitivity / macro veto")
+    pos_disp = "STALE >7d" if pos_stale else (pos or "n/a")
+    r10_disp = "STALE >7d" if macro_stale else _f(r10, ".2f", "%")
+    add("Macro Discount Rate & Positioning", f"10Y Real {r10_disp} ({_f(r10c, '+.2f', 'pp')} 4W) · Positioning `{pos_disp}`", sc, "Long-duration equity sensitivity / macro veto")
 
     total = sum(r[2] for r in rows)
-    if total >= 5:
+    core_missing = all(v is None for v in (vs_igv, s200, b50, r40, eg, rsi))
+    if core_missing:
+        call = "HOLD / VERIFY CYBER FEEDS"
+    elif total >= 5:
         call = "OVERWEIGHT / PRESS"
     elif total >= 2:
         call = "CONSTRUCTIVE / HOLD CORE, ADD ON DIPS"
@@ -990,6 +1039,12 @@ def build_pm_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         call = "NEUTRAL / NO NEW GROSS — TRIM EXTENDED"
     else:
         call = "UNDERWEIGHT / DE-GROSS"
+
+    if not core_missing and call != "UNDERWEIGHT / DE-GROSS":
+        if ctx.get("regime") == "PARABOLIC / CROWDED BREAKOUT" and ("OVERWEIGHT" in call or "CONSTRUCTIVE" in call):
+            call = "NEUTRAL / NO NEW GROSS — TRIM EXTENDED"
+        elif (macro_stale or pos_stale) and ("OVERWEIGHT" in call or "CONSTRUCTIVE" in call):
+            call = "NEUTRAL / NO NEW GROSS — STALE MACRO CSV"
     return {"rows": rows, "total": total, "max": 14, "call": call}
 
 
@@ -1506,6 +1561,11 @@ def build_markdown(
             "med_rsi": med_rsi, "pct_rsi_70": u["pct_rsi_70"], "kev_cluster_velocity": kev_adj,
             "ransom_velocity": (ransomware or {}).get("velocity"), "med_rev_chg": med_rev, "real_10y": real_10y,
             "real_10y_chg_4w": real_chg, "positioning_regime": positioning.get("regime"),
+            "positioning_pm_score": positioning.get("pm_score"),
+            "positioning_pm_call": positioning.get("pm_call"),
+            "macro_stale": bool(macro_rates.get("stale")),
+            "positioning_stale": bool(positioning.get("stale")),
+            "regime": regime,
         }
     )
 
@@ -1580,6 +1640,7 @@ def main() -> int:
 
     now_utc = dt.datetime.now(dt.timezone.utc)
     hkt_today = (now_utc + dt.timedelta(hours=8)).date()
+    mkt_date = us_market_date(now_utc)
 
     fetched = run_parallel(
         {
@@ -1598,8 +1659,8 @@ def main() -> int:
     ransomware = fetched["ransomware"]
     sec = fetched["sec"]
     news = fetched["news"]
-    macro_rates = read_latest_macro_rates(Path(args.fedwatch_csv))
-    positioning = read_latest_positioning(Path(args.positioning_csv))
+    macro_rates = read_latest_macro_rates(Path(args.fedwatch_csv), ref_date=mkt_date)
+    positioning = read_latest_positioning(Path(args.positioning_csv), ref_date=mkt_date)
 
     revisions: dict[str, dict[str, Any]] = {}
     if args.comps_history and stocks:

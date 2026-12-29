@@ -36,4 +36,12 @@ public sealed record RawPosition
     public string Sector { get; init; } = string.Empty;
     public string Industry { get; init; } = string.Empty;
     public string Subcategory { get; init; } = string.Empty;
+
+    // Optional derivatives metadata for delta-adjusted exposure & underlying grouping
+    public string OptionRight { get; init; } = string.Empty;
+    public decimal? Strike { get; init; }
+    public decimal? Multiplier { get; init; }
+    public decimal? Delta { get; init; }
+    public string UnderlyingSymbol { get; init; } = string.Empty;
+    public decimal? UnderlyingPrice { get; init; }
 }

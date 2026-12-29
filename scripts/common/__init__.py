@@ -5,6 +5,7 @@ from __future__ import annotations
 from scripts.common.analytics import (
     compute_ohlcv_core,
     compute_percentile,
+    evaluate_hysteresis,
     parse_tauric_credit_ladder,
     parse_tauric_move_bars,
 )
@@ -70,6 +71,7 @@ __all__ = [
     "close_http_client",
     "compute_ohlcv_core",
     "compute_percentile",
+    "evaluate_hysteresis",
     "extract_finviz_snapshot_cells",
     "extract_html_tables",
     "extract_jsonld_scripts",

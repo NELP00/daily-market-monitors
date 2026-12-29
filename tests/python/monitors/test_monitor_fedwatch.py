@@ -27,6 +27,21 @@ class TestMonitorFedwatch(unittest.TestCase):
         r4, _ = mf.classify_rates_regime(4.10, 1.80, 2.30, 2.28, -10.0, 2.0)
         self.assertEqual(r4, "GOLDILOCKS / CONSTRUCTIVE")
 
+        r_unavail, _ = mf.classify_rates_regime(None, None, None, None, None, None)
+        self.assertEqual(r_unavail, "DATA UNAVAILABLE")
+
+        r_no_real, _ = mf.classify_rates_regime(4.10, None, None, None, -10.0, 2.0)
+        self.assertNotEqual(r_no_real, "GOLDILOCKS / CONSTRUCTIVE")
+
+        r_rec_move, _ = mf.classify_rates_regime(3.90, 1.70, 2.10, 2.10, -75.0, -25.0, move_spot=120.0)
+        self.assertEqual(r_rec_move, "EASING / RECESSIONARY FLIGHT-TO-SAFETY")
+
+        r_rec_be, _ = mf.classify_rates_regime(3.75, 1.85, 1.90, 1.95, -75.0, -45.0)
+        self.assertEqual(r_rec_be, "EASING / RECESSIONARY FLIGHT-TO-SAFETY")
+
+        r_rec_cred, _ = mf.classify_rates_regime(4.00, 1.80, 2.20, 2.20, -60.0, -10.0, credit_stress=True)
+        self.assertEqual(r_rec_cred, "EASING / RECESSIONARY FLIGHT-TO-SAFETY")
+
     def test_parse_polymarket_fomc_payload_and_divergence(self):
         sample_payload = {
             "events": [

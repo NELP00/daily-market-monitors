@@ -284,7 +284,7 @@ HISTORY_FIELDS = [
     "stress_regime",
     "credit_stress_score",
     "desk_directive",
-    # Append-safe v4 columns (39..46)
+    # Append-safe v4 columns (39..47)
     "eqix_bond_5y_bp",
     "dlr_bond_5y_bp",
     "ceg_bond_5y_bp",
@@ -293,6 +293,7 @@ HISTORY_FIELDS = [
     "obdc_bond_5y_bp",
     "arcc_bond_5y_bp",
     "tauric_aa_oas_bp",
+    "transmission_stage",
 ]
 
 PEER_NAME_MAP = {
@@ -1504,8 +1505,11 @@ def fetch_sec_debt_filings(
     window_days: int = 30,
     pace_sec: float = 0.15,
     feed_states: Optional[Dict[str, Dict[str, Any]]] = None,
-) -> List[Dict[str, Any]]:
-    """Fetch free T+0 SEC EDGAR debt/financing filings for ORCL and CRWV with per-issuer fault isolation."""
+) -> Optional[List[Dict[str, Any]]]:
+    """Fetch free T+0 SEC EDGAR debt/financing filings for ORCL and CRWV with per-issuer fault isolation.
+
+    Returns None (fail-closed) when every issuer request fails so Signal 8 does not score an outage as clean.
+    """
     all_filings: List[Dict[str, Any]] = []
     errors: List[Tuple[str, str, bool]] = []
     ok_count = 0
@@ -1559,6 +1563,8 @@ def fetch_sec_debt_filings(
                 as_of=all_filings[0]["date"] if all_filings else f"{window_days}d window",
                 detail=f"{len(all_filings)} debt/financing filings ({window_days}d)",
             )
+    if ok_count == 0:
+        return None
     return all_filings
 
 
@@ -2159,19 +2165,23 @@ def load_upstream_macro_context(
                 b200_drift = _pct_drift(rows[:-1], lat_d, "settle_b200", s_b200)
                 b300_drift = _pct_drift(rows[:-1], lat_d, "settle_b300", s_b300)
 
+                idx_rows: List[Tuple[dt.date, str, Dict[str, str]]] = []
                 idx_h100_drift: Optional[float] = None
                 idx_b200_drift: Optional[float] = None
                 idx_b300_drift: Optional[float] = None
                 idx_date = ""
-                if h100_drift is None and b200_drift is None and gpu_index_csv:
+                idx_row_latest: Optional[Dict[str, str]] = None
+                if gpu_index_csv:
                     idx_rows, _idx_err = _load_dated_csv_rows(gpu_index_csv)
-                    if len(idx_rows) >= 2:
+                    if idx_rows:
                         id_d, idx_date, id_row = idx_rows[-1]
                         idx_age = _csv_row_age_days(idx_date, ref_date)
                         if idx_age is None or idx_age <= 45:
-                            idx_h100_drift = _pct_drift(idx_rows[:-1], id_d, "h100_idx", parse_float(id_row.get("h100_idx")), min_d=14, max_d=65, target_d=30)
-                            idx_b200_drift = _pct_drift(idx_rows[:-1], id_d, "b200_idx", parse_float(id_row.get("b200_idx")), min_d=14, max_d=65, target_d=30)
-                            idx_b300_drift = _pct_drift(idx_rows[:-1], id_d, "b300_idx", parse_float(id_row.get("b300_idx")), min_d=14, max_d=65, target_d=30)
+                            idx_row_latest = id_row
+                            if h100_drift is None and b200_drift is None and b300_drift is None and len(idx_rows) >= 2:
+                                idx_h100_drift = _pct_drift(idx_rows[:-1], id_d, "h100_idx", parse_float(id_row.get("h100_idx")), min_d=14, max_d=65, target_d=30)
+                                idx_b200_drift = _pct_drift(idx_rows[:-1], id_d, "b200_idx", parse_float(id_row.get("b200_idx")), min_d=14, max_d=65, target_d=30)
+                                idx_b300_drift = _pct_drift(idx_rows[:-1], id_d, "b300_idx", parse_float(id_row.get("b300_idx")), min_d=14, max_d=65, target_d=30)
 
                 if any(v is not None for v in (h100_drift, b200_drift, b300_drift)):
                     drift_source = "daily_settle"
@@ -2181,17 +2191,29 @@ def load_upstream_macro_context(
                     drift_source = "none"
                 has_drift = drift_source != "none"
 
+                lts_vals: List[float] = []
+                if idx_row_latest is not None:
+                    for s_val, i_col in ((s_b300, "b300_idx"), (s_b200, "b200_idx"), (s_h100, "h100_idx")):
+                        i_val = parse_float(idx_row_latest.get(i_col))
+                        if s_val is not None and s_val > 0 and i_val is not None and i_val > 0:
+                            lts_vals.append(round(((s_val / i_val) - 1.0) * 100.0, 1))
+                worst_lts_pct: Optional[float] = min(lts_vals) if lts_vals else None
+                list_to_settle_impairment = any(d <= -30.0 for d in lts_vals)
+
                 crwv_h100_prem = (
                     round(((c_h100 / s_h100) - 1.0) * 100.0, 1)
                     if (c_h100 is not None and s_h100 and s_h100 > 0)
                     else None
                 )
                 active_drifts = (
-                    (h100_drift, b200_drift)
+                    (h100_drift, b200_drift, b300_drift)
                     if drift_source == "daily_settle"
-                    else (idx_h100_drift, idx_b200_drift)
+                    else (idx_h100_drift, idx_b200_drift, idx_b300_drift)
                 )
-                impairment = bool(any(d is not None and d <= -8.0 for d in active_drifts))
+                impairment = bool(
+                    any(d is not None and d <= -8.0 for d in active_drifts)
+                    or list_to_settle_impairment
+                )
                 ctx["gpu"] = {
                     "date": lat_iso,
                     "settle_h100": s_h100,
@@ -2210,6 +2232,8 @@ def load_upstream_macro_context(
                     "index_date": idx_date,
                     "drift_source": drift_source,
                     "has_drift": has_drift,
+                    "worst_list_to_settle_pct": worst_lts_pct,
+                    "list_to_settle_impairment": list_to_settle_impairment,
                     "crwv_h100_prem_pct": crwv_h100_prem,
                     "collateral_impairment": impairment,
                     "_meta": {"date": lat_iso, "age_days": age, "stale": False, "missing": False},
@@ -2616,6 +2640,11 @@ def classify_regime(
             "ELEVATED",
             "Credit spreads remain elevated vs. 2025 norms (ORCL 300–400 bp / CRWV 1,000–1,300 bp); watch for break < 300 / < 1,000 bp.",
         )
+    if orcl_bp is None or crwv_bp is None:
+        return (
+            "PARTIAL DATA / VERIFY CDS",
+            "One primary 5Y CDS barometer (`ORCL` or `CRWV`) was unavailable — refusing to infer normalizing credit conditions.",
+        )
     return (
         "NORMALIZING",
         "AI credit spreads have cooled below key stress thresholds (ORCL < 300 bp and CRWV < 1,000 bp) — constructive for AI infrastructure multiples.",
@@ -2740,10 +2769,14 @@ def evaluate_credit_scorecard(
     # 1. Core 5Y CDS Regime & Momentum (-3..+2)
     if orcl_bp is not None or crwv_bp is not None:
         active += 1
-        if (orcl_bp is not None and orcl_bp >= 400.0) or (crwv_bp is not None and crwv_bp >= 1300.0):
+        if (
+            (orcl_bp is not None and orcl_bp >= 400.0)
+            or (crwv_bp is not None and crwv_bp >= 1300.0)
+            or regime in ("ACUTE STRESS", "HYPERSCALER CONTAGION")
+        ):
             d1 = -3
-            desc1 = f"Acute CDS stress (ORCL {fmt_bp(orcl_bp)} / CRWV {fmt_bp(crwv_bp)})"
-            alerts.append(f"**ACUTE CDS STRESS:** `ORCL` {fmt_bp(orcl_bp)} / `CRWV` {fmt_bp(crwv_bp)} breached crisis thresholds.")
+            desc1 = f"Acute CDS / contagion stress ({regime}; ORCL {fmt_bp(orcl_bp)} / CRWV {fmt_bp(crwv_bp)})"
+            alerts.append(f"**ACUTE CDS STRESS:** `ORCL` {fmt_bp(orcl_bp)} / `CRWV` {fmt_bp(crwv_bp)} ({regime}).")
         elif regime == "ELEVATED (WIDENING)":
             d1 = -2
             desc1 = f"Elevated & widening WoW (ORCL {fmt_bp(orcl_bp)} / CRWV {fmt_bp(crwv_bp)})"
@@ -2754,6 +2787,9 @@ def evaluate_credit_scorecard(
         elif regime == "ELEVATED (TIGHTENING)":
             d1 = 0
             desc1 = f"Elevated but tightening WoW (ORCL {fmt_bp(orcl_bp)} / CRWV {fmt_bp(crwv_bp)})"
+        elif regime == "PARTIAL DATA / VERIFY CDS" or orcl_bp is None or crwv_bp is None:
+            d1 = 0
+            desc1 = f"Partial CDS coverage — neutral pending missing barometer (ORCL {fmt_bp(orcl_bp)} / CRWV {fmt_bp(crwv_bp)})"
         else:
             d1 = 2
             desc1 = f"Normalized below stress thresholds (ORCL {fmt_bp(orcl_bp)} / CRWV {fmt_bp(crwv_bp)})"
@@ -2878,8 +2914,9 @@ def evaluate_credit_scorecard(
     fw = uctx.get("fedwatch") or {}
     gpu = uctx.get("gpu") or {}
     fw_fresh = not (fw.get("_meta") or {}).get("stale") and (fw.get("us10y") is not None or fw.get("real_10y") is not None)
-    gpu_fresh = not (gpu.get("_meta") or {}).get("stale") and (gpu.get("settle_h100") is not None or gpu.get("settle_b200") is not None)
+    gpu_fresh = not (gpu.get("_meta") or {}).get("stale") and (gpu.get("settle_h100") is not None or gpu.get("settle_b200") is not None or gpu.get("settle_b300") is not None)
     gpu_has_drift = bool(gpu.get("has_drift", True))
+    gpu_lts_impair = bool(gpu.get("list_to_settle_impairment"))
     if fw_fresh or gpu_fresh:
         active += 1
         d7 = 0
@@ -2888,14 +2925,33 @@ def evaluate_credit_scorecard(
             d7 -= 1
             notes7.append(f"Real-rate squeeze (10Y {fw.get('us10y', 0):.2f}% / Real {fw.get('real_10y', 0):.2f}%)")
             alerts.append("**ALL-IN REFI SQUEEZE:** Elevated UST/real yields compounding AI credit spreads.")
-        if gpu_fresh and gpu_has_drift and gpu.get("collateral_impairment"):
+        if gpu_fresh and ((gpu_has_drift and gpu.get("collateral_impairment")) or gpu_lts_impair):
             d7 -= 1
-            notes7.append("GPU rental drift <= -8% (collateral impairment)")
-            alerts.append("**GPU COLLATERAL IMPAIRMENT:** Clearing/index rental rate dropped >= 8% over ~30d.")
+            if gpu_lts_impair:
+                worst_lts = gpu.get("worst_list_to_settle_pct")
+                lts_s = f"{worst_lts:+.1f}%" if worst_lts is not None else "<=-30%"
+                notes7.append(f"GPU List→Settle discount {lts_s} (collateral impairment)")
+                alerts.append(f"**GPU COLLATERAL IMPAIRMENT:** List→Settle discount hit {lts_s} (<= -30%).")
+            else:
+                notes7.append("GPU rental drift <= -8% (collateral impairment)")
+                alerts.append("**GPU COLLATERAL IMPAIRMENT:** Clearing/index rental rate dropped >= 8% over ~30d.")
         if gpu_fresh and not gpu_has_drift:
             notes7.append("GPU drift N/A (<5d history — no bonus/penalty)")
+        drift_vals_7 = (
+            gpu.get("settle_h100_drift_pct"), gpu.get("settle_b200_drift_pct"), gpu.get("settle_b300_drift_pct"),
+            gpu.get("index_h100_drift_pct"), gpu.get("index_b200_drift_pct"), gpu.get("index_b300_drift_pct"),
+        )
+        soft_gpu_drift = any(v is not None and v <= -5.0 for v in drift_vals_7)
         if d7 == 0:
-            if fw_fresh and gpu_fresh and gpu_has_drift:
+            if (
+                fw_fresh
+                and gpu_fresh
+                and gpu_has_drift
+                and not soft_gpu_drift
+                and not gpu_lts_impair
+                and (fw.get("us10y") is None or fw["us10y"] < 4.50)
+                and (fw.get("real_10y") is None or fw["real_10y"] < 2.25)
+            ):
                 d7 = 1
                 notes7.append("Rates contained & GPU rental trend stable")
             elif not notes7:
@@ -2942,7 +2998,7 @@ def evaluate_credit_scorecard(
     raw_score = sum(c[1] for c in components)
     score = max(-10, min(5, raw_score))
 
-    if regime == "DATA UNAVAILABLE" or active < 2:
+    if regime in ("DATA UNAVAILABLE", "PARTIAL DATA / VERIFY CDS") or active < 2:
         directive = "HOLD / VERIFY CREDIT FEEDS"
     elif score <= -6 or regime in ("HYPERSCALER CONTAGION", "ACUTE STRESS"):
         directive = "DEFENSIVE / CUT LEVERAGED AI BETA"
@@ -4370,7 +4426,11 @@ def _render_aic_upstream_and_tail(
                 g_bits.append(f"Settle H100 **${gpu_snap['settle_h100']:.2f}/hr**{dr}")
             if gpu_snap.get("coreweave_h100") is not None and gpu_snap.get("crwv_h100_prem_pct") is not None:
                 g_bits.append(f"CRWV H100 **${gpu_snap['coreweave_h100']:.2f}** ({gpu_snap['crwv_h100_prem_pct']:+.0f}% vs settle)")
-            if not has_dr:
+            if gpu_snap.get("list_to_settle_impairment"):
+                worst_lts = gpu_snap.get("worst_list_to_settle_pct")
+                lts_s = f"{worst_lts:+.1f}%" if worst_lts is not None else "<=-30%"
+                g_bits.append(f"⚠️ **COLLATERAL IMPAIRMENT RISK (List→Settle {lts_s} <= -30%)**")
+            elif not has_dr:
                 g_bits.append("Drift N/A (<5d settle history) — collateral trend unconfirmed")
             elif gpu_snap.get("collateral_impairment"):
                 g_bits.append("⚠️ **COLLATERAL IMPAIRMENT RISK (rental drift <= -8%)**")
@@ -5074,6 +5134,7 @@ def main() -> int:
         if summary_meta.get("score") is not None:
             rows[latest_row_d]["credit_stress_score"] = str(summary_meta["score"])
         rows[latest_row_d]["desk_directive"] = str(summary_meta.get("directive") or "")
+        rows[latest_row_d]["transmission_stage"] = str(summary_meta.get("transmission_stage") or "")
 
     ordered_history = save_history(cfg.history_path, rows)
     generate_svg_chart(ordered_history, cfg.chart_path)

@@ -75,7 +75,7 @@ Every signal is clamped to `[-2, +2]` via `max(-2, min(2, score))`.
 | **3** | **Dealer Vol-of-Vol & Tail Skew** | `[-2, +1]` | If `skew is None and vvix is None` → `0` (missing).<br>Else if `vvix is not None and vvix >= 125.0` → `-2` *(acute vol-of-vol panic even as SKEW compresses)*.<br>Otherwise start `sc = 0`:<br>• `skew is not None and skew >= 150.0` → `sc -= 1`<br>• `vvix is not None and vvix >= 110.0` → `sc -= 1`<br>• If `sc == 0` AND `skew is not None and skew < 135.0` AND (`vvix is None or vvix < 92.0`) → `sc = +1` |
 | **4** | **Options Sentiment Split** | `[-1, +2]` | *(v4.2: evaluates 5D smoothed `equity_pc_5d` / `spx_pc_5d` when available, falling back to spot)*<br>1. `eq_eval is None` → `0` (missing)<br>2. `eq_eval <= 0.48` AND `spx_eval is not None and spx_eval >= 0.78` → `-1`<br>3. `eq_eval >= 0.80` → `+2` *(contrarian capitulation)*<br>4. `spx_eval is not None and spx_eval >= 1.10` → `-1` *(heavy institutional index put hedging)*<br>5. `0.55 <= eq_eval <= 0.72` → `+1`<br>6. Otherwise → `0` |
 | **5** | **CTA Trend vs. Cliff Convexity** | `[-2, +1]` | 1. `weighted_cta is None` → `0` (missing)<br>2. `weighted_cta <= -40` OR (`(has_cliff or has_fresh_breach)` AND `shock_down15_delta is not None and shock_down15_delta <= -20`) → `-2`<br>3. `has_cliff` OR `has_fresh_breach` OR `weighted_cta <= -15` → `-1`<br>4. `15 <= weighted_cta <= 65` AND `not has_cliff` AND `not has_fresh_breach` → `+1`<br>5. Otherwise → `0` |
-| **6** | **Vol-Control Marginal Flow** | `[-2, +2]` | 1. `vol_ctrl_flow == "FORCED SELLING"` → `-2`<br>2. `vol_ctrl_flow == "MECHANICAL BUYING"` → `+2` iff (`vol_ctrl_delta_5d is not None and vol_ctrl_delta_5d >= 4.0` AND `(vol_ctrl_alloc is None or vol_ctrl_alloc < 125.0)`) else `+1`<br>3. Otherwise → `0` *(if `not vol_ctrl_flow`, missing)* |
+| **6** | **Vol-Control Marginal Flow** | `[-2, +2]` | 1. `vol_ctrl_flow == "FORCED SELLING"` → `-2`<br>2. `vol_ctrl_flow == "MILD TRIMMING"` → `-1` *(no `forced_unwind` circuit breaker)*<br>3. `vol_ctrl_flow == "MECHANICAL BUYING"` → `+2` iff (`vol_ctrl_delta_5d is not None and vol_ctrl_delta_5d >= 4.0` AND `(vol_ctrl_alloc is None or vol_ctrl_alloc < 125.0)`) else `+1`<br>4. Otherwise → `0` *(if `not vol_ctrl_flow`, missing)* |
 | **7** | **Factor, Breadth & Pod Tape** | `[-2, +2]` | 1. (`smh_sma200 <= -10.0`) OR (`mtum_sma200 <= -5.0`) → `-2` if (`sphb_splv_1w < -1.5`) else `-1`<br>2. *(v4.2 1M-confirmed)* (`sphb_splv_1m <= -5.0`) OR (`sphb_splv_1w <= -4.5` AND (`sphb_splv_1m is None` or `sphb_splv_1m < 0.0`)) → `-1`<br>3. `smh_sma200 > 0` AND `mtum_sma200 > 0` AND `rsp_spy_1m >= -0.5` → `+2`<br>4. Otherwise → `0` *(if `smh_sma200 is None and mtum_sma200 is None`, missing; `sphb_splv_1w <= -3.5` when Signal 7 >= 0 emits a `Tactical Execution Timing` wobble flag)* |
 | **8** | **CFTC Fast-Money & Carry COT** | `[-2, +1]` | If `cot_stale` OR (`es_cot_pct is None and rty_cot_pct is None and vix_cot_pct is None`) → `0` (missing). Otherwise start `sc = 0`:<br>• `vix_cot_pct <= 20.0` → `sc -= 1` *(crowded short VIX)*<br>• `rty_trap = rty_cot_pct >= 90.0 or (rty_cot_pct >= 85.0 and (iwm_sma200 is None or iwm_sma200 < 0.0))`<br>• `jpy_squeeze = jpy_cot_pct <= 15.0 and fxy_1w >= 1.5`<br>• If `rty_trap or jpy_squeeze` → `sc -= 1`<br>• `elif es_cot_pct <= 25.0` → `sc += 1` |
 | **9** | **Liquidity, Real-Rate & Credit Veto** | `[-2, 0]` | Start `sc = 0`:<br>• **Rates / Bond-Vol / Risk-Parity Veto (`-1`):** `real_10y >= 2.50` OR `move_spot >= 105.0` OR (`move_spot is None and vxtlt >= 15.5`) OR `bool(rp_stress)`<br>• **Credit Stress Veto (`-1`):** `orcl_cds >= 250.0` OR `crwv_cds >= 800.0` OR `ccc_oas_bp >= 1000.0`<br>• **Thin-Tape Execution Flag (`v4.2`, `0` pts):** `spy_rel_vol < 0.65` emits a `Tactical Execution Timing` limit-orders-only flag (no sizing deduction). |
@@ -95,17 +95,20 @@ When `forced_unwind` is `True`, the directive **MUST** immediately override any 
 
 | Condition | PM Book Directive (`call`) |
 | :--- | :--- |
+| `data_unavailable` (all core vol/CTA/flow signals missing) and not `forced_unwind` | `HOLD / VERIFY POSITIONING FEEDS` *(fail-closed, `INV-PM-2`)* |
 | `forced_unwind` **OR** `total <= -10` | `MAX DEFENSIVE / DE-GROSS — FORCED LIQUIDATION GUARD` |
 | `-9 <= total <= -3` (and not `forced_unwind`) | `DEFENSIVE / HEDGED — TRIM HIGH-BETA GROSS, TIGHT NET, OWN CHEAP INDEX PUTS` |
 | `-2 <= total <= +1` (and not `forced_unwind`) | `NEUTRAL / SELECTIVE — CAP GROSS, TIGHT NET, OWN INDEX HEDGES` |
 | `+2 <= total <= +4` (and not `forced_unwind`) | `CONSTRUCTIVE — HOLD CORE GROSS, ADD ON 20D PULLBACKS` |
 | `total >= +5` (and not `forced_unwind`) | `EXPAND GROSS & NET (+15-25% BETA) — PRESS BREAKOUTS` |
 
+*(Reports also render `> **Hysteresis / Confirmation:** ...` computed via `scripts.common.analytics.evaluate_hysteresis` across prior `positioning-history.csv` rows with `date < session_date`, where `session_date` takes the max valid ISO date across `vix_date`, newer `vix_live_date`, and `spy_ohlcv["as_of"]`, clamped `<= us_market_date(now_utc)`.)*
+
 ---
 
 ## 5. Return Schema & Mandatory Audit Invariants
 
-`build_pm_positioning_scorecard(ctx)` returns `{rows, total, min_score: -17, max_score: 12, max: 12, forced_unwind, forced_unwind_reasons, missing_signals, call}` (`max` retained as a backward-compatible alias for `max_score`).
+`build_pm_positioning_scorecard(ctx)` returns `{rows, total, min_score: -17, max_score: 12, max: 12, forced_unwind, forced_unwind_reasons, missing_signals, active_signals, data_unavailable, call}` (`max` retained as a backward-compatible alias for `max_score`).
 
 | ID | Invariant | Enforcing Unit Test (`tests/python/monitors/test_monitor_positioning.py`) |
 | :--- | :--- | :--- |

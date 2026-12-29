@@ -34,7 +34,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.analytics import compute_ohlcv_core, compute_percentile
+from scripts.common.analytics import compute_ohlcv_core, compute_percentile, evaluate_hysteresis
 from scripts.common.csv_history import write_csv_rows
 from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
@@ -300,6 +300,7 @@ STOCK_HISTORY_COLUMNS: list[str] = [
     "xbrl_cash_m",
     "xbrl_rpo_m",
     "xbrl_fcf_m",
+    "sizing_score",
 ]
 
 
@@ -1217,7 +1218,7 @@ def parse_sec_xbrl_fundamentals(
     if ref_date is not None:
         try:
             age_days = max(0, (ref_date - dt.date.fromisoformat(bs_end)).days)
-            fpi_annual_lag = age_days > 180 or eff_form.startswith("20-F")
+            fpi_annual_lag = age_days > 180
         except ValueError:
             pass
 
@@ -1228,6 +1229,7 @@ def parse_sec_xbrl_fundamentals(
         "period_days": eff_days,
         "age_days": age_days,
         "fpi_annual_lag": fpi_annual_lag,
+        "is_fpi_20f": eff_form.startswith("20-F"),
         "cash": total_cash,
         "total_debt": total_debt,
         "conv_debt": conv_debt,
@@ -1618,6 +1620,7 @@ def extract_insider_signals(
 
     material_dilution: list[str] = []
     routine_equity: list[str] = []
+    debt_default_filings: list[str] = []
 
     for idx, f in enumerate(filings):
         form_up = (f.get("form") or "").strip().upper()
@@ -1704,6 +1707,11 @@ def extract_insider_signals(
                 material_dilution.append(f.get("form", form_up))
             elif form_up in ROUTINE_EQUITY_FORMS:
                 routine_equity.append(f.get("form", form_up))
+            if form_up in ("8-K", "8-K/A"):
+                raw_items = (meta.get("items") or []) if meta else []
+                item_hit = any("2.04" in str(it) for it in raw_items)
+                if item_hit or re.search(r"\bItem\s+2\.04\b|Triggering Debt Acceleration", desc, re.I):
+                    debt_default_filings.append(f"{f.get('form', form_up)} ({f_date})")
 
     cluster_discretionary = (len(discretionary_sellers) >= 2) or (
         sale_filings_count >= 3 and len(discretionary_sellers) >= 1
@@ -1748,6 +1756,8 @@ def extract_insider_signals(
         "cluster_10b5_1_only": cluster_10b5_1_only,
         "material_dilution_forms": sorted(set(material_dilution)),
         "routine_equity_forms": sorted(set(routine_equity)),
+        "debt_default_8k_30d": bool(debt_default_filings),
+        "debt_default_filings": sorted(set(debt_default_filings)),
         "sale_filings_90d": sale_filings_90d,
         "discretionary_sellers_90d": sorted(discretionary_sellers_90d),
         "plan_10b5_1_sellers_90d": sorted(plan_10b5_1_sellers_90d),
@@ -2713,6 +2723,10 @@ def _ols_beta_regression(
         if (idio_5d_sum is not None and sigma_idio > 1e-9)
         else None
     )
+    max_hedge_per_100 = 150
+    hedge_raw = round(beta * 100.0) if (r2 >= 0.25 and beta > 0) else None
+    hedge_capped = bool(hedge_raw is not None and hedge_raw > max_hedge_per_100)
+    hedge_per_100 = min(max_hedge_per_100, hedge_raw) if hedge_raw is not None else None
     return {
         "n_obs": n,
         "as_of": common[-1],
@@ -2724,7 +2738,9 @@ def _ols_beta_regression(
         "idio_z_1d": idio_z_1d,
         "idio_5d_pct": idio_5d_pct,
         "idio_z_5d": idio_z_5d,
-        "hedge_per_100": round(beta * 100.0) if (r2 >= 0.25 and beta > 0) else None,
+        "hedge_per_100": hedge_per_100,
+        "hedge_per_100_raw": hedge_raw,
+        "hedge_capped": hedge_capped,
     }
 
 
@@ -2949,6 +2965,7 @@ def compute_execution_metrics(
     if iv_30d is not None:
         out["iv_30d"] = iv_30d
         out["iv_source"] = iv_src
+    out["iv_stale"] = (iv_src == "OptionCharts (stale)")
     if iv_30d is not None and out.get("rv_1m") is not None:
         vrp = round(iv_30d - out["rv_1m"], 1)
         out["vrp"] = vrp
@@ -2958,12 +2975,14 @@ def compute_execution_metrics(
             else ("Options rich vs RV" if vrp >= 10.0 else "Fairly priced vs RV")
         )
 
-    eff_vol = iv_30d if iv_30d is not None else out.get("rv_1m")
+    rv_1m_val = out.get("rv_1m")
+    eff_vol_cands = [v for v in (iv_30d, rv_1m_val) if v is not None and v > 0]
+    eff_vol = max(eff_vol_cands) if eff_vol_cands else None
     if eff_vol is not None and eff_vol > 0:
         wk_pct = eff_vol / math.sqrt(52.0)
         out["wk_move_pct"] = round(wk_pct, 1)
         out["wk_move_usd"] = round(px * (wk_pct / 100.0), 2)
-        out["wk_move_basis"] = "IV" if iv_30d is not None else "RV"
+        out["wk_move_basis"] = "RV" if (rv_1m_val is not None and eff_vol == rv_1m_val and (iv_30d is None or rv_1m_val > iv_30d)) else "IV"
 
     out["earnings_inside_window"] = bool(earnings_info and earnings_info.get("upcoming_binary"))
 
@@ -3005,34 +3024,55 @@ def recommend_stock_trade_expression(
     Normative spec: docs/specs/stock/execution-vol-options.md §6.
     """
     directive = scorecard.get("sizing_directive") or ""
+    setup_trend = scorecard.get("setup_trend") or ""
     iv30 = exec_m.get("iv_30d")
     vrp = exec_m.get("vrp")
+    iv_stale = bool(exec_m.get("iv_stale"))
     iv_rank = _parse_float(options_flow.get("iv_rank", ""))
     opt_illiquid = options_flow.get("opt_illiquid") == "true"
-    ba_pct = (tauric_options or {}).get("front_atm_ba_pct")
-    skew = (tauric_options or {}).get("skew_25d_pts")
+    opt_unverified = options_flow.get("opt_unverified") == "true"
+    t_opt = tauric_options or {}
+    ba_pct = t_opt.get("exec_atm_ba_pct") if t_opt.get("exec_atm_ba_pct") is not None else t_opt.get("front_atm_ba_pct")
+    skew = t_opt.get("skew_25d_pts")
     si = _parse_float((positioning or {}).get("Short Float", ""))
     binary = bool(exec_m.get("earnings_inside_window"))
 
-    # Pair-hedge snippet if factor R^2 >= 0.25
+    # Pair-hedge snippet if factor R^2 >= 0.25 (capped at 1.50x notional)
     hedge_bit = ""
     if isinstance(factor_beta, dict) and factor_beta.get("primary"):
         p = factor_beta["primary"]
         p_etf = factor_beta.get("primary_etf") or "SPY"
         if p.get("hedge_per_100") is not None:
-            hedge_bit = f" · Pair hedge: ~${p['hedge_per_100']} `{p_etf}` per $100 notional (β={p['beta']:.2f}, R²={p['r2_pct']:.0f}%)"
+            raw_h = p.get("hedge_per_100_raw")
+            cap_h = min(150, int(p["hedge_per_100"]))
+            is_capped = bool(p.get("hedge_capped") or (raw_h is not None and raw_h > 150) or p["hedge_per_100"] > 150)
+            cap_tag = ", capped 1.5x" if is_capped else ""
+            hedge_bit = f" · Pair hedge: ~${cap_h} `{p_etf}` per $100 notional (β={p['beta']:.2f}, R²={p['r2_pct']:.0f}%{cap_tag})"
 
-    # Liquidity veto on options execution
+    # Liquidity / unverified options veto on multi-leg options execution
     if opt_illiquid or (ba_pct is not None and ba_pct >= 12.0):
         why = f"wide ATM spread {ba_pct:.0f}%" if (ba_pct is not None and ba_pct >= 12.0) else "thin options tape <1k"
         return f"Cash delta only ({why} — avoid multi-leg options slippage){hedge_bit}"
+    if (opt_unverified or iv_stale) and ba_pct is None:
+        why = "options liquidity unverified" if opt_unverified else "stale options IV (>5d)"
+        return f"Cash delta only ({why} — verify live chain before options execution){hedge_bit}"
 
     if "NO NEW ADDS" in directive:
-        if vrp is not None and vrp <= -5.0 and (iv_rank is None or iv_rank <= 30.0):
+        if vrp is not None and vrp <= -5.0 and (iv_rank is None or iv_rank <= 30.0) and (iv30 is None or iv30 < 100.0):
             return f"No new cash adds; if holding core, protective puts / put spreads are cheap (VRP {vrp:+.1f}%){hedge_bit}"
+        if vrp is not None and vrp <= -5.0 and (iv30 is not None and iv30 >= 100.0):
+            return f"No new cash adds; extreme vol ({iv30:.0f}% IV) — use defined-risk put spreads if hedging core, avoid naked high-IV options{hedge_bit}"
         if vrp is not None and vrp >= 10.0:
             return f"No new cash adds; collar existing longs or overwrite OTM calls into rich vol (VRP {vrp:+.1f}%){hedge_bit}"
         return f"No new cash adds; hold reduced/hedged exposure until macro/trend veto clears{hedge_bit}"
+
+    is_defensive = ("QUARTER WEIGHT" in directive) or ("DOWNTREND" in setup_trend) or ("COUNTER-TREND" in setup_trend)
+    if is_defensive:
+        if iv30 is not None and iv30 >= 100.0:
+            return f"Defensive posture ({setup_trend or directive}) + extreme vol ({iv30:.0f}% IV) — reduced cash delta or defined-risk put spreads/collars only; no speculative calls{hedge_bit}"
+        if vrp is not None and vrp >= 10.0:
+            return f"Defensive posture — collar longs or overwrite OTM calls into rich vol (VRP {vrp:+.1f}%); no breakout calls{hedge_bit}"
+        return f"Defensive posture — reduced cash delta, protective put spreads or collar; avoid naked call-spread chasing against trend{hedge_bit}"
 
     if binary:
         return f"Binary earnings (<14d) — defined-risk vertical spreads only; avoid naked short vol or oversized cash delta{hedge_bit}"
@@ -3894,6 +3934,71 @@ def load_cross_monitor_context(
             eff_cta = snap.get("cta_weighted_score") or snap.get("cta_score") or ""
             if eff_cta:
                 snap["cta_score_effective"] = eff_cta
+        elif link == "gpu" and not meta.get("stale") and not meta.get("missing"):
+            gpu_csv = root / "data" / "gpu-rent-history.csv"
+            gpu_idx_csv = root / "data" / "gpu-market-index.csv"
+            gpu_drifts: list[float] = []
+            lts_vals: list[float] = []
+            try:
+                g_rows: list[tuple[dt.date, dict[str, str]]] = []
+                if gpu_csv.exists():
+                    with gpu_csv.open("r", encoding="utf-8", newline="") as f:
+                        for rec in csv.DictReader(f):
+                            ds = (rec.get("date") or "").strip()[:10]
+                            try:
+                                g_rows.append((dt.date.fromisoformat(ds), rec))
+                            except ValueError:
+                                continue
+                g_rows.sort(key=lambda x: x[0])
+                if g_rows:
+                    lat_d, lat_r = g_rows[-1]
+                    for col in ("settle_h100", "settle_b200", "settle_b300"):
+                        cur_v = _parse_float(lat_r.get(col, ""))
+                        if cur_v is None or cur_v <= 0:
+                            continue
+                        priors = [(abs((lat_d - d0).days - 28), _parse_float(r0.get(col, ""))) for d0, r0 in g_rows[:-1] if 5 <= (lat_d - d0).days <= 35]
+                        priors = [(gap, pv) for gap, pv in priors if pv is not None and pv > 0]
+                        if priors:
+                            prev_v = min(priors, key=lambda x: x[0])[1]
+                            if prev_v is not None and prev_v > 0:
+                                gpu_drifts.append(round(((cur_v / prev_v) - 1.0) * 100.0, 1))
+                idx_rows: list[tuple[dt.date, dict[str, str]]] = []
+                if gpu_idx_csv.exists():
+                    with gpu_idx_csv.open("r", encoding="utf-8", newline="") as f:
+                        for rec in csv.DictReader(f):
+                            ds = (rec.get("date") or "").strip()[:10]
+                            try:
+                                idx_rows.append((dt.date.fromisoformat(ds), rec))
+                            except ValueError:
+                                continue
+                idx_rows.sort(key=lambda x: x[0])
+                if idx_rows:
+                    id_d, id_r = idx_rows[-1]
+                    id_age = iso_date_age_days(id_d.isoformat(), ref_date) if ref_date else 0
+                    if id_age is None or id_age <= 45:
+                        if not gpu_drifts and len(idx_rows) >= 2:
+                            for icol in ("h100_idx", "b200_idx", "b300_idx"):
+                                cur_i = _parse_float(id_r.get(icol, ""))
+                                if cur_i is None or cur_i <= 0:
+                                    continue
+                                priors_i = [(abs((id_d - d0).days - 30), _parse_float(r0.get(icol, ""))) for d0, r0 in idx_rows[:-1] if 14 <= (id_d - d0).days <= 65]
+                                priors_i = [(gap, pv) for gap, pv in priors_i if pv is not None and pv > 0]
+                                if priors_i:
+                                    prev_i = min(priors_i, key=lambda x: x[0])[1]
+                                    if prev_i is not None and prev_i > 0:
+                                        gpu_drifts.append(round(((cur_i / prev_i) - 1.0) * 100.0, 1))
+                        for scol, icol in (("settle_b300", "b300_idx"), ("settle_b200", "b200_idx"), ("settle_h100", "h100_idx")):
+                            sv = _parse_float(snap.get(scol, ""))
+                            iv = _parse_float(id_r.get(icol, ""))
+                            if sv is not None and sv > 0 and iv is not None and iv > 0:
+                                lts_vals.append(round(((sv / iv) - 1.0) * 100.0, 1))
+            except Exception:
+                pass
+            if gpu_drifts:
+                snap["worst_gpu_drift_pct"] = f"{min(gpu_drifts):.1f}"
+            if lts_vals:
+                snap["worst_list_to_settle_pct"] = f"{min(lts_vals):.1f}"
+            snap["collateral_impairment"] = any(d <= -8.0 for d in gpu_drifts) or any(d <= -30.0 for d in lts_vals)
         ctx[link] = snap
         if meta.get("stale"):
             stale_names.append(f"{link} ({meta.get('date', '?')}, {meta.get('age_days')}d)")
@@ -3982,9 +4087,12 @@ def evaluate_stock_scorecard(
     execution_flags: list[str] = []
     cap_quarter = False
     cap_half = False
+    cap_veto = False
+    has_any_signal = False
 
     # Signal 1: Trend regime (+2 / +1 / -1 / -2 / 0)
     if sma50 is not None and sma200 is not None:
+        has_any_signal = True
         if sma50 > 0 and sma200 > 0:
             trend = "UPTREND (>50D & >200D)"
             score += 2
@@ -4000,19 +4108,23 @@ def evaluate_stock_scorecard(
     else:
         trend = "UNCLASSIFIED TREND"
 
-    # Signal 2: Volatility & VRP (never award +1 constructive VRP carry during extreme >=85% IV chaos)
+    # Signal 2: Volatility & VRP (never award +1 constructive VRP carry during extreme >=85% IV chaos or stale IV)
+    if iv30 is not None:
+        has_any_signal = True
     if iv30 is not None and iv30 >= 100.0:
         score -= 2
         cap_half = True
         risk_flags.append(f"**EXTREME VOL (`30d IV {iv30:.0f}%`) — size half-weight**")
     if vrp is not None:
-        if vrp <= -5.0 and (iv30 is None or iv30 < 85.0):
+        has_any_signal = True
+        if vrp <= -5.0 and (iv30 is None or iv30 < 85.0) and not em.get("iv_stale"):
             score += 1
         elif vrp >= 15.0:
             score -= 1
 
     # Signal 3: Binary earnings event (0 <= delta <= 14d)
     if ea.get("upcoming_binary"):
+        has_any_signal = True
         score -= 2
         cap_half = True
         d_to = ea.get("days_to_earnings")
@@ -4024,6 +4136,8 @@ def evaluate_stock_scorecard(
             risk_flags.append("**BINARY EARNINGS (<14d) — size for gap risk**")
 
     # Signal 4: Short crowding
+    if si is not None:
+        has_any_signal = True
     if si is not None and si >= 30.0:
         score -= 2
         risk_flags.append(f"**EXTREME SHORT CROWDING ({si:.1f}% SI)** — high squeeze/gap risk")
@@ -4031,8 +4145,17 @@ def evaluate_stock_scorecard(
         score -= 1
         risk_flags.append(f"**HEAVY SHORT INTEREST ({si:.1f}% SI)** — elevated battleground tape")
 
-    # Signal 5: SEC insider activity (14d + 90d), tiered dilution, XBRL trajectory & 1M/3M revisions
+    # Signal 5: SEC insider activity (14d + 90d), debt default 8-K Item 2.04, tiered dilution, XBRL trajectory & 1M/3M revisions
     # (INV-SC-1: routine S-8 never penalized)
+    if filings:
+        has_any_signal = True
+    if ins.get("debt_default_8k_30d"):
+        has_any_signal = True
+        score -= 3
+        cap_veto = True
+        defs = ", ".join(ins.get("debt_default_filings") or ["8-K Item 2.04"])
+        risk_flags.append(f"**DEBT ACCELERATION / DEFAULT TRIGGER (`{defs}`)**")
+
     if ins.get("cluster_discretionary"):
         score -= 2
         n_sales = ins.get("sale_filings_count", 0)
@@ -4052,8 +4175,9 @@ def evaluate_stock_scorecard(
 
     mat_dil = ins.get("material_dilution_forms") or []
     if mat_dil:
+        has_any_signal = True
         score -= 2
-        cap_half = True
+        cap_veto = True
         risk_flags.append(f"**MATERIAL DILUTION / OFFERING (`{', '.join(mat_dil)}` in 30d)**")
 
     buy_14d = ins.get("buy_insiders") or []
@@ -4066,9 +4190,11 @@ def evaluate_stock_scorecard(
             info_notes.append(f"Insider open-market buying ({len(buy_90d)} buyer(s) in 90d)")
 
     if isinstance(sec_xbrl, dict) and not sec_xbrl.get("fpi_annual_lag"):
+        has_any_signal = True
         runway_q = sec_xbrl.get("cash_runway_q")
         if runway_q is not None and runway_q < 6.0:
-            score -= 1
+            score -= 2
+            cap_veto = True
             risk_flags.append(f"**SHORT CASH RUNWAY ({runway_q:.1f}Q at XBRL FCF burn)** — financing risk")
         cc_pct = sec_xbrl.get("cash_conversion_pct")
         ni_val = sec_xbrl.get("net_income") or 0.0
@@ -4094,6 +4220,7 @@ def evaluate_stock_scorecard(
     revs = (consensus or {}).get("revisions") or {}
     rev_h_key = "1m" if isinstance(revs.get("1m"), dict) else ("3m" if isinstance(revs.get("3m"), dict) else "")
     if rev_h_key:
+        has_any_signal = True
         r_data = revs[rev_h_key]
         t_pct = r_data.get("tgt_pct")
         e_pct = r_data.get("fwd_eps_pct")
@@ -4117,6 +4244,7 @@ def evaluate_stock_scorecard(
 
     # Signal 6: Execution trigger cliffs & decoupled tactical timing flags (0 pt penalty on thin tape)
     if em.get("cliff_breach"):
+        has_any_signal = True
         score -= 1
         risk_flags.append(f"**TRIGGER CLIFF BREACH ({', '.join(em['cliff_breach'])})**")
     elif em.get("cliff_support"):
@@ -4138,12 +4266,24 @@ def evaluate_stock_scorecard(
             execution_flags.append(msg)
             info_notes.append(msg)
 
-    # Signal 7: Rates & sector credit cross-winds (fresh <=7d CSVs only; covers BOTH neocloud_crwv & dc_offtaker)
+    # Signal 7: Rates, GPU collateral & sector credit cross-winds (fresh <=7d CSVs only; stale CSV fails closed)
     s7_deducted = 0
+    stale_links: list[str] = []
+    for lnk_name in ("fedwatch", "credit", "positioning", "gpu"):
+        lnk_obj = ctx.get(lnk_name)
+        if isinstance(lnk_obj, dict) and (lnk_obj.get("_meta") or {}).get("stale"):
+            stale_links.append(lnk_name)
+    if stale_links:
+        has_any_signal = True
+        cap_veto = True
+        risk_flags.append(f"**STALE UPSTREAM CSV (>7d: `{', '.join(stale_links)}`) — fail-closed no new adds**")
+
     fw = ctx.get("fedwatch") or {}
     if not (fw.get("_meta") or {}).get("stale"):
         us10y = _parse_float(fw.get("us10y", ""))
         real10 = _parse_float(fw.get("real_10y", ""))
+        if us10y is not None or real10 is not None:
+            has_any_signal = True
         rate_sens = eff_profile.get("rate_sensitivity", "real_10y")
         if rate_sens == "nominal_10y_mortgage" and us10y is not None and us10y >= 4.75:
             score -= 2
@@ -4157,49 +4297,93 @@ def evaluate_stock_scorecard(
     credit = ctx.get("credit") or {}
     if not (credit.get("_meta") or {}).get("stale"):
         credit_exp = eff_profile.get("credit_exposure", "none")
+        hyp5 = _parse_float(credit.get("hyperscaler_bond_5y_bp", ""))
+        trans_stage = (credit.get("transmission_stage") or "").upper()
+        st_reg = (credit.get("stress_regime") or "").upper()
+        c_dir = (credit.get("desk_directive") or "").upper()
+        if any(credit.get(k) for k in ("crwv_5y_bp", "orcl_5y_bp", "hyperscaler_bond_5y_bp", "stress_regime", "desk_directive")):
+            has_any_signal = True
+        cred_ded = 0
         if credit_exp == "neocloud_crwv":
             crwv_cds = _parse_float(credit.get("crwv_5y_bp", ""))
             if crwv_cds is not None and crwv_cds >= 1300.0:
-                score -= 2
-                s7_deducted += 2
+                cred_ded = max(cred_ded, 2)
                 risk_flags.append(f"**NEOCLOUD CREDIT ACUTE STRESS (`CRWV CDS {crwv_cds:,.0f} bp`)**")
             elif crwv_cds is not None and crwv_cds >= 1000.0:
-                score -= 1
-                s7_deducted += 1
+                cred_ded = max(cred_ded, 1)
                 risk_flags.append(f"**NEOCLOUD CREDIT OVERHANG (`CRWV CDS {crwv_cds:,.0f} bp`)**")
+            if "CAUTIOUS / NO NEW NEOCLOUD ADDS" in c_dir:
+                cap_veto = True
+                risk_flags.append("**CREDIT DIRECTIVE: `CAUTIOUS / NO NEW NEOCLOUD ADDS`**")
         elif credit_exp == "dc_offtaker":
             orcl_cds = _parse_float(credit.get("orcl_5y_bp", ""))
             if orcl_cds is not None and orcl_cds >= 400.0:
-                score -= 2
-                s7_deducted += 2
+                cred_ded = max(cred_ded, 2)
                 risk_flags.append(f"**OFFTAKER CREDIT ACUTE STRESS (`ORCL CDS {orcl_cds:,.0f} bp`)**")
             elif orcl_cds is not None and orcl_cds >= 250.0:
-                score -= 1
-                s7_deducted += 1
+                cred_ded = max(cred_ded, 1)
                 risk_flags.append(f"**OFFTAKER CREDIT OVERHANG (`ORCL CDS {orcl_cds:,.0f} bp`)**")
+
+        if (
+            (hyp5 is not None and hyp5 >= 85.0)
+            or "SYSTEMIC HYPERSCALER CONTAGION" in trans_stage
+            or st_reg == "HYPERSCALER CONTAGION"
+            or "DEFENSIVE / CUT" in c_dir
+        ):
+            cred_ded = max(cred_ded, 2)
+            cap_quarter = True
+            risk_flags.append("**SYSTEMIC AI CREDIT CONTAGION / DEFENSIVE DIRECTIVE — quarter-weight cap**")
+        if cred_ded > 0:
+            score -= cred_ded
+            s7_deducted += cred_ded
+
+    gpu = ctx.get("gpu") or {}
+    if not (gpu.get("_meta") or {}).get("stale") and eff_profile.get("theme") == "ai_neocloud":
+        if gpu.get("collateral_impairment"):
+            has_any_signal = True
+            score -= 1
+            s7_deducted += 1
+            cap_half = True
+            g_det = []
+            if gpu.get("worst_gpu_drift_pct"):
+                g_det.append(f"drift {gpu['worst_gpu_drift_pct']}%")
+            if gpu.get("worst_list_to_settle_pct"):
+                g_det.append(f"List→Settle {gpu['worst_list_to_settle_pct']}%")
+            suffix = f" ({', '.join(g_det)})" if g_det else ""
+            risk_flags.append(f"**GPU COLLATERAL IMPAIRMENT{suffix} — half-weight cap**")
 
     # Signal 8: Systematic macro positioning gate (fresh <=7d CSV only; de-duplicated vs Signal 7)
     pos_m = ctx.get("positioning") or {}
     if not (pos_m.get("_meta") or {}).get("stale"):
         pm_reg = pos_m.get("regime") or ""
         pm_sc = _parse_float(pos_m.get("pm_score", ""))
+        pm_call = str(pos_m.get("pm_call") or "")
+        if pm_reg or pm_sc is not None or pm_call:
+            has_any_signal = True
         pm_suffix = f" · PM {int(pm_sc)}" if pm_sc is not None else ""
         if pm_reg == "MECHANICAL FLUSH":
             score -= 2
-            cap_quarter = True
+            cap_veto = True
             risk_flags.append(f"**MACRO FLOWS: `MECHANICAL FLUSH`{pm_suffix}**")
         elif pm_reg in ("FRAGILE / TRIGGER CLIFF", "CROWDED / AIR-POCKET"):
             score -= 1
             risk_flags.append(f"**MACRO FLOWS: `{pm_reg}`{pm_suffix}**")
         elif pm_reg == "ASYMMETRIC LONG":
             score += 1
+        if (pm_sc is not None and pm_sc <= -10.0) or "MAX DEFENSIVE" in pm_call.upper():
+            cap_veto = True
+            if pm_reg != "MECHANICAL FLUSH":
+                risk_flags.append(f"**MACRO FLOWS: `MAX DEFENSIVE`{pm_suffix} — no new adds**")
         if pm_sc is not None and pm_sc <= -8.0 and s7_deducted == 0 and pm_reg != "MECHANICAL FLUSH":
             score -= 1
 
     score = max(-12, min(7, score))
+    data_unavailable = not has_any_signal
 
-    # 5 Canonical PM Sizing Directive bands (with hard caps)
-    if score <= -7:
+    # 5 Canonical PM Sizing Directive bands (with hard vetoes & fail-closed guard)
+    if data_unavailable:
+        directive = "NO NEW ADDS / DATA UNAVAILABLE"
+    elif score <= -7 or cap_veto:
         directive = "NO NEW ADDS / MACRO & EVENT VETO"
     elif score <= -4 or cap_quarter:
         directive = "QUARTER WEIGHT / DEFENSIVE (0.25x)"
@@ -4211,13 +4395,17 @@ def evaluate_stock_scorecard(
         directive = "STANDARD WEIGHT (0.75x–1.0x)"
 
     desk_alerts = list(risk_flags) + list(info_notes)
-    if not desk_alerts:
+    if data_unavailable:
+        desk_alerts = ["Primary technical, options, filing, and macro signals unavailable — fail-closed no new adds"]
+    elif not desk_alerts:
         desk_alerts = ["No acute filing, short-crowding, liquidity, or macro-veto flags triggered"]
 
     return {
         "setup_trend": trend,
         "sizing_directive": directive,
         "sizing_score": score,
+        "cap_veto": cap_veto,
+        "data_unavailable": data_unavailable,
         "risk_flags": risk_flags,
         "info_notes": info_notes,
         "execution_flags": execution_flags,
@@ -4432,7 +4620,7 @@ def parse_tauric_options_chain_greeks(
             bk = r.get("book") if isinstance(r.get("book"), dict) else {}
             bid = _parse_float(bk.get("bid"))
             ask = _parse_float(bk.get("ask"))
-            if bid is not None and ask is not None and ask > 0 and ask >= bid:
+            if bid is not None and bid > 0 and ask is not None and ask > 0 and ask >= bid:
                 mid = 0.5 * (bid + ask)
                 ba = ((ask - bid) / mid) * 100.0 if mid > 0 else None
                 return mid, ba
@@ -4555,6 +4743,8 @@ def parse_tauric_options_positioning(
     skew_25d = g_next.get("skew_25d_pts") if g_next.get("skew_25d_pts") is not None else g_front.get("skew_25d_pts")
     gex_parts = [x for x in (g_front.get("oi_gex_m"), g_next.get("oi_gex_m")) if x is not None]
     oi_gex_m = round(sum(gex_parts), 2) if gex_parts else None
+    next_atm_ba_pct = g_next.get("atm_ba_pct")
+    exec_atm_ba_pct = next_atm_ba_pct if next_atm_ba_pct is not None else g_front.get("atm_ba_pct")
 
     # Wall / Max-Pain pin proximity within 3% of spot
     pin_notes: list[str] = []
@@ -4586,6 +4776,8 @@ def parse_tauric_options_positioning(
         "oi_gex_m": oi_gex_m,
         "front_straddle_pct": g_front.get("straddle_pct"),
         "front_atm_ba_pct": g_front.get("atm_ba_pct"),
+        "next_atm_ba_pct": next_atm_ba_pct,
+        "exec_atm_ba_pct": exec_atm_ba_pct,
         "pin_notes": pin_notes,
     }
 
@@ -5366,6 +5558,7 @@ def load_prior_stock_snapshot(
         return out
     rows.sort(key=lambda x: x[0])
     out["prev"] = rows[-1][1]
+    out["recent_rows"] = [r for _, r in rows[-5:]]
     wow_cands = [r for d_obj, r in rows if (cur_d - d_obj).days >= 5]
     if wow_cands:
         out["wow"] = wow_cands[-1]
@@ -5414,6 +5607,7 @@ def build_stock_history_row(
     factor_beta: dict[str, Any] | None = None,
     tauric_options: dict[str, Any] | None = None,
     sec_xbrl: dict[str, Any] | None = None,
+    sizing_score: int | None = None,
 ) -> dict[str, Any]:
     """Build a normalized STOCK_HISTORY_COLUMNS dict for daily snapshot persistence."""
     spot_px = exec_m.get("price") or (quote.get("price") if quote else None) or _parse_float(positioning.get("Price", ""))
@@ -5484,6 +5678,7 @@ def build_stock_history_row(
         "xbrl_cash_m": round(xb["cash"] / 1e6, 1) if xb.get("cash") is not None else "",
         "xbrl_rpo_m": round(xb["rpo"] / 1e6, 1) if xb.get("rpo") is not None else "",
         "xbrl_fcf_m": round(xb["fcf"] / 1e6, 1) if xb.get("fcf") is not None else "",
+        "sizing_score": sizing_score if sizing_score is not None else "",
     }
 
 
@@ -5736,6 +5931,24 @@ def _build_stock_feed_states(
     return states
 
 
+def _stock_directive_rank(directive: str) -> int | None:
+    """Map canonical stock PM Sizing Directive strings to ordinal risk-on ranks for hysteresis."""
+    d = (directive or "").upper()
+    if "DATA UNAVAILABLE" in d:
+        return None
+    if "NO NEW ADDS" in d:
+        return 0
+    if "QUARTER WEIGHT" in d:
+        return 1
+    if "HALF WEIGHT" in d:
+        return 2
+    if "STANDARD WEIGHT" in d:
+        return 3
+    if "FULL WEIGHT" in d:
+        return 4
+    return None
+
+
 def _compute_stock_analytics_bundle(
     quote: dict[str, Any] | None,
     positioning: dict[str, str],
@@ -5754,7 +5967,7 @@ def _compute_stock_analytics_bundle(
     tauric_options: dict[str, Any] | None = None,
     sec_xbrl: dict[str, Any] | None = None,
     factor_beta: dict[str, Any] | None = None,
-    prior_snapshot: dict[str, dict[str, str]] | None = None,
+    prior_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Single-pass computation of all stock execution, fundamental, relative-value, factor & scorecard analytics."""
     cfg = config or _default_config()
@@ -5763,6 +5976,16 @@ def _compute_stock_analytics_bundle(
     mkt_date = us_market_date(now_utc)
 
     opt_flow = annotate_options_flow(options_flow, ref_date=mkt_date) if options_flow else {}
+    has_verified_opt = bool(opt_flow.get("opt_volume")) or bool(
+        isinstance(tauric_options, dict)
+        and (
+            tauric_options.get("exec_atm_ba_pct") is not None
+            or tauric_options.get("front_atm_ba_pct") is not None
+            or (tauric_options.get("total_vol") or 0) >= 1000
+        )
+    )
+    if not has_verified_opt:
+        opt_flow = {**opt_flow, "opt_unverified": "true"}
     earnings_info = resolve_earnings_event(tauric_calendar, positioning, mkt_date)
     spot_px = quote["price"] if (quote and quote.get("price")) else _parse_float(positioning.get("Price", ""))
     if spot_px is None and isinstance(tauric_ohlcv, dict):
@@ -5826,6 +6049,37 @@ def _compute_stock_analytics_bundle(
         factor_beta=factor_beta,
         positioning=positioning,
     )
+    hysteresis_note = ""
+    if isinstance(prior_snapshot, dict) and prior_snapshot.get("recent_rows"):
+        entries: list[tuple[str, int, float | None]] = []
+        mkt_iso = mkt_date.isoformat()
+        for r in prior_snapshot["recent_rows"]:
+            if not isinstance(r, dict):
+                continue
+            rd = str(r.get("date") or "").strip()[:10]
+            if not rd or rd >= mkt_iso:
+                continue
+            rk = _stock_directive_rank(str(r.get("sizing_directive") or ""))
+            if rk is None:
+                continue
+            entries.append((rd, rk, _parse_float(r.get("sizing_score", ""))))
+        entries.sort(key=lambda x: x[0])
+        cur_rk = _stock_directive_rank(scorecard["sizing_directive"])
+        if cur_rk is not None:
+            band_cut = {4: 3.0, 3: 0.0, 2: -3.0, 1: -6.0}.get(cur_rk)
+            hy = evaluate_hysteresis(
+                entries,
+                cur_rk,
+                float(scorecard["sizing_score"]),
+                band_cutoff=band_cut,
+                fast_derisk=bool(scorecard.get("cap_veto") or scorecard.get("data_unavailable")),
+                confirm_sessions=2,
+            )
+            hysteresis_note = f"`{hy['status']}`"
+            if hy.get("freeze_adds") and not scorecard.get("cap_veto"):
+                hysteresis_note += " (no net-new adds until confirmed)"
+        elif scorecard.get("data_unavailable"):
+            hysteresis_note = "`FAST DE-RISK (T+0)` (feeds unavailable — freeze adds)"
     return {
         "cfg": cfg,
         "profile": profile,
@@ -5841,6 +6095,7 @@ def _compute_stock_analytics_bundle(
         "consensus": consensus,
         "scorecard": scorecard,
         "trade_expression": trade_expr,
+        "hysteresis_note": hysteresis_note,
     }
 
 
@@ -6813,7 +7068,7 @@ def _render_stock_filings_news_and_tail(
             ohlcv_source=(tauric_ohlcv.get("source") or "") if isinstance(tauric_ohlcv, dict) else "",
             tauric_options_active=bool(tauric_options),
             tauric_analyst_active=bool(tauric_analyst or tauric_calendar),
-            xbrl_fpi_lag=bool(isinstance(sec_xbrl, dict) and sec_xbrl.get("fpi_annual_lag")),
+            xbrl_fpi_lag=bool(isinstance(sec_xbrl, dict) and (sec_xbrl.get("fpi_annual_lag") or sec_xbrl.get("is_fpi_20f"))),
         )
     )
     lines.append("")
@@ -6898,6 +7153,8 @@ def build_markdown(
         f"> **Desk Alerts:** {' · '.join(scorecard['desk_alerts'])}",
         f"> **Trade Expression:** {trade_expr}",
     ]
+    if bundle.get("hysteresis_note"):
+        lines.append(f"> **Hysteresis / Confirmation:** {bundle['hysteresis_note']}")
     if scorecard.get("execution_flags"):
         lines.append(f"> **Execution Timing Flags:** {' · '.join(scorecard['execution_flags'])}")
     lines.append("")
@@ -7370,6 +7627,7 @@ def run_stock_monitor(
             factor_beta=feeds["factor_beta"],
             tauric_options=feeds["tauric_options"],
             sec_xbrl=feeds["sec_xbrl"],
+            sizing_score=analytics["scorecard"]["sizing_score"],
         )
         update_stocks_history_csv(Path(history_csv), hist_row)
 

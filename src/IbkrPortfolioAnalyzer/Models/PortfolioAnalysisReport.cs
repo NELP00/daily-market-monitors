@@ -17,13 +17,23 @@ public sealed record PortfolioAnalysisReport
     public decimal GrossLeverage => NetLiquidation > 0m ? GrossExposureBase / NetLiquidation : 0m;
     public decimal NetExposurePercent => NetLiquidation > 0m ? (NetExposureBase / NetLiquidation) * 100m : 0m;
 
+    // Delta-adjusted exposure & long option premium metrics (in BaseCurrency)
+    public decimal DeltaAdjustedLongExposureBase { get; init; }
+    public decimal DeltaAdjustedShortExposureBase { get; init; }
+    public decimal DeltaAdjustedGrossExposureBase => DeltaAdjustedLongExposureBase + Math.Abs(DeltaAdjustedShortExposureBase);
+    public decimal DeltaAdjustedNetExposureBase => DeltaAdjustedLongExposureBase + DeltaAdjustedShortExposureBase;
+    public decimal LongOptionPremiumBase { get; init; }
+
     // Concentration metrics (based on absolute invested position weights)
     public decimal Top5ConcentrationPercent { get; init; }
     public decimal Top10ConcentrationPercent { get; init; }
     public decimal HerfindahlIndex { get; init; }
     public decimal EffectivePositionCount => HerfindahlIndex > 0m ? 1m / HerfindahlIndex : 0m;
+    public decimal UnderlyingHerfindahlIndex { get; init; }
+    public decimal EffectiveUnderlyingCount => UnderlyingHerfindahlIndex > 0m ? 1m / UnderlyingHerfindahlIndex : 0m;
 
     public IReadOnlyList<AnalyzedPosition> Positions { get; init; } = [];
+    public IReadOnlyList<UnderlyingExposureBucket> UnderlyingExposures { get; init; } = [];
     public IReadOnlyList<AllocationBucket> AssetClassAllocation { get; init; } = [];
     public IReadOnlyList<AllocationBucket> SectorAllocation { get; init; } = [];
     public IReadOnlyList<CurrencyExposureBucket> CurrencyExposure { get; init; } = [];
@@ -34,6 +44,7 @@ public sealed record AnalyzedPosition
 {
     public required string Symbol { get; init; }
     public required string DisplayName { get; init; }
+    public string UnderlyingSymbol { get; init; } = string.Empty;
     public required string SecType { get; init; }
     public required string AssetClass { get; init; }
     public required string Sector { get; init; }
@@ -44,9 +55,20 @@ public sealed record AnalyzedPosition
     public decimal MarketValueNative { get; init; }
     public decimal FxRateToBase { get; init; }
     public decimal MarketValueBase { get; init; }
+    public decimal DeltaAdjustedExposureBase { get; init; }
     public decimal UnrealizedPnlBase { get; init; }
     public decimal WeightOfNavPercent { get; init; }
     public decimal WeightOfGrossPercent { get; init; }
+}
+
+public sealed record UnderlyingExposureBucket
+{
+    public required string UnderlyingSymbol { get; init; }
+    public decimal DeltaAdjustedExposureBase { get; init; }
+    public decimal MarketValueBase { get; init; }
+    public decimal WeightOfNavPercent { get; init; }
+    public decimal WeightOfGrossPercent { get; init; }
+    public int PositionCount { get; init; }
 }
 
 public sealed record AllocationBucket

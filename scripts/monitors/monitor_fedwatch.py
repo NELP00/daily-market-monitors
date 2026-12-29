@@ -952,8 +952,16 @@ def classify_rates_regime(
     fwd5y5y: float | None,
     peak_cum_bps: float | None,
     y2_mom_bp: float | None,
+    *,
+    move_spot: float | None = None,
+    credit_stress: bool = False,
 ) -> tuple[str, str]:
     """Classify the institutional US rates regime and equity/mortgage stance."""
+    if all(v is None for v in (us10y, real10y, be10y, fwd5y5y, peak_cum_bps, y2_mom_bp)):
+        return (
+            "DATA UNAVAILABLE",
+            "Primary Treasury curve and Fed-path feeds were unavailable — hold duration/rate-sensitive adds until feeds recover.",
+        )
     if (be10y is not None and be10y >= 2.60) or (fwd5y5y is not None and fwd5y5y >= 2.65):
         return (
             "INFLATION UNANCHORING",
@@ -970,11 +978,26 @@ def classify_rates_regime(
             "Front-end pricing active Fed hikes — headwind for housing/rate-sensitive equities (`RKT`) and multiple expansion.",
         )
     if peak_cum_bps is not None and peak_cum_bps <= -50.0:
+        recession_cut = (
+            credit_stress
+            or (move_spot is not None and move_spot >= 115.0)
+            or (y2_mom_bp is not None and y2_mom_bp <= -40.0 and be10y is not None and be10y < 2.00)
+        )
+        if recession_cut:
+            return (
+                "EASING / RECESSIONARY FLIGHT-TO-SAFETY",
+                "Market pricing >= 50 bps of cuts alongside falling breakevens or bond/credit stress — mortgage rates may fall, but credit spreads and growth risk weigh on cyclical/high-beta equity (`RKT`, `NBIS`, `BE`).",
+            )
         return (
             "EASING / CUT CYCLE",
             "Market pricing >= 50 bps of Fed cuts — major tailwind for `RKT` mortgage refi volumes if driven by disinflation rather than credit recession.",
         )
-    if (us10y is not None and us10y < 4.40) and (real10y is None or real10y < 2.00):
+    if (
+        (us10y is not None and us10y < 4.40)
+        and (real10y is not None and real10y < 2.00)
+        and not credit_stress
+        and (move_spot is None or move_spot < 110.0)
+    ):
         return (
             "GOLDILOCKS / CONSTRUCTIVE",
             "Contained real yields (< 2.0%) and anchored breakevens — supportive discount-rate backdrop for `NBIS`, `BE`, and `RKT`.",
@@ -1600,7 +1623,10 @@ def build_markdown(
     fwd5y5y = treasury.get("fwd_5y5y") if treasury else None
     y2_mom = treasury["yields"]["2 Yr"]["mom_bps"] if treasury else None
 
-    regime, stance = classify_rates_regime(y10, real10, be10, fwd5y5y, peak_cum_bps, y2_mom)
+    regime, stance = classify_rates_regime(
+        y10, real10, be10, fwd5y5y, peak_cum_bps, y2_mom,
+        move_spot=(move_data or {}).get("spot"),
+    )
 
     lines: list[str] = []
     lines.extend(
