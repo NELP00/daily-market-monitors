@@ -7,6 +7,15 @@
     fetchedAt: null,
     positions: [],
     sortBy: 'value',
+    ornnOcpi: {
+      status: 'idle', // 'idle' | 'loading' | 'ready' | 'error'
+      data: null,
+      error: null,
+      range: 90,
+      tier: 'core',
+      showNebius: true,
+      hiddenKeys: new Set(),
+    },
   };
 
   // --- Navigation ---
@@ -140,6 +149,12 @@
         }
         html += '</ul>';
         out.push(html);
+        continue;
+      }
+
+      if (line.startsWith('> ')) {
+        out.push(`<blockquote>${formatInline(line.slice(2))}</blockquote>`);
+        i++;
         continue;
       }
 
@@ -297,6 +312,442 @@
     });
   }
 
+  function extractNebiusRates(markdown) {
+    const rates = {};
+    if (!markdown) return rates;
+    for (const gpu of ['B300', 'B200', 'H200 SXM', 'H100 SXM']) {
+      const escGpu = gpu.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const m = markdown.match(new RegExp(`\\|\\s*\\*\\*${escGpu}\\*\\*\\s*\\|\\s*\\*\\*\\$([\\d.]+)\\*\\*`));
+      if (m) {
+        const v = Number(m[1]);
+        if (Number.isFinite(v) && v > 0) rates[gpu] = v;
+      }
+    }
+    return rates;
+  }
+
+  function fmtOrnnPct(val) {
+    if (val == null || !Number.isFinite(val)) return '—';
+    return `${val >= 0 ? '+' : ''}${val.toFixed(1)}%`;
+  }
+
+  function ornnDeltaClass(val) {
+    if (val == null || !Number.isFinite(val)) return 'ornn-delta-na';
+    if (val <= -8) return 'ornn-delta-neg';
+    if (val < 0) return 'ornn-delta-warn';
+    return 'ornn-delta-pos';
+  }
+
+  function fmtOrnnShortDate(iso) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const parts = String(iso || '').split('-');
+    if (parts.length !== 3) return iso;
+    const mo = parseInt(parts[1], 10);
+    const day = parseInt(parts[2], 10);
+    return `${months[mo - 1] || parts[1]} ${day}`;
+  }
+
+  async function fetchOrnnOcpiTrend(force = false) {
+    if (state.ornnOcpi.status === 'loading' && !force) return;
+    state.ornnOcpi.status = 'loading';
+    state.ornnOcpi.error = null;
+    const gpuMonitor = state.monitors.find((x) => x.id === 'gpu-rent');
+    if (!state.ornnOcpi.data && state.selectedMonitorId === 'gpu-rent' && gpuMonitor) {
+      renderOrnnOcpiWidget(gpuMonitor);
+    }
+    try {
+      const headers = {};
+      const token = getSavedToken();
+      if (token) headers['X-GitHub-Token'] = token;
+      const res = await fetch(`/api/ornn-ocpi-trend${force ? '?refresh=1' : ''}`, { headers });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.error || `HTTP ${res.status}`);
+      }
+      state.ornnOcpi.data = await res.json();
+      state.ornnOcpi.status = 'ready';
+    } catch (err) {
+      state.ornnOcpi.error = err.message || 'Unable to load Ornn OCPI trend';
+      state.ornnOcpi.status = state.ornnOcpi.data ? 'ready' : 'error';
+    }
+    const activeGpu = state.monitors.find((x) => x.id === 'gpu-rent');
+    if (state.selectedMonitorId === 'gpu-rent' && activeGpu) {
+      renderOrnnOcpiWidget(activeGpu);
+    }
+  }
+
+  function renderOrnnOcpiWidget(monitor) {
+    const host = document.getElementById('ornnOcpiWidget');
+    if (!host) return;
+    host.innerHTML = '';
+
+    const ocpi = state.ornnOcpi;
+    if (ocpi.status === 'loading' && !ocpi.data) {
+      host.innerHTML = '<div class="ornn-status-bar"><span>Loading live Ornn OCPI 90-day clearing trend…</span></div>';
+      return;
+    }
+    if (ocpi.status === 'error' && !ocpi.data) {
+      const bar = document.createElement('div');
+      bar.className = 'ornn-status-bar';
+      const msg = document.createElement('span');
+      msg.textContent = `Ornn OCPI live trend unavailable (${ocpi.error || 'network error'}).`;
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'btn-secondary btn-sm';
+      retryBtn.textContent = 'Retry';
+      retryBtn.addEventListener('click', () => fetchOrnnOcpiTrend(true));
+      bar.appendChild(msg);
+      bar.appendChild(retryBtn);
+      host.appendChild(bar);
+      return;
+    }
+    if (!ocpi.data || !Array.isArray(ocpi.data.series) || !ocpi.data.series.length) {
+      return;
+    }
+
+    const nebiusRates = extractNebiusRates(monitor?.markdown || '');
+    const hasNebius = Object.keys(nebiusRates).length > 0;
+    const tierSeries = ocpi.data.series.filter((s) => ocpi.tier === 'all' || s.core);
+    const visibleSeries = tierSeries.filter((s) => !ocpi.hiddenKeys.has(s.key));
+
+    // Control header
+    const head = document.createElement('div');
+    head.className = 'ornn-chart-head';
+
+    const titleWrap = document.createElement('div');
+    const title = document.createElement('div');
+    title.className = 'ornn-chart-title';
+    title.textContent = 'Ornn OCPI Clearing Trend';
+    const sub = document.createElement('div');
+    sub.className = 'ornn-chart-sub';
+    sub.textContent = `Settled transacted neocloud trades ($/GPU-hr) · as of ${ocpi.data.asOf || 'latest'}${ocpi.data.stale ? ' (cached)' : ''}`;
+    titleWrap.appendChild(title);
+    titleWrap.appendChild(sub);
+
+    const controls = document.createElement('div');
+    controls.className = 'ornn-chart-controls';
+
+    const rangeGroup = document.createElement('div');
+    rangeGroup.className = 'ornn-seg-group';
+    rangeGroup.setAttribute('role', 'group');
+    rangeGroup.setAttribute('aria-label', 'Date range');
+    for (const [label, days] of [['1W', 7], ['1M', 30], ['3M', 90]]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ornn-seg-btn${ocpi.range === days ? ' active' : ''}`;
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        ocpi.range = days;
+        renderOrnnOcpiWidget(monitor);
+      });
+      rangeGroup.appendChild(btn);
+    }
+    controls.appendChild(rangeGroup);
+
+    const tierGroup = document.createElement('div');
+    tierGroup.className = 'ornn-seg-group';
+    tierGroup.setAttribute('role', 'group');
+    tierGroup.setAttribute('aria-label', 'GPU tiers');
+    for (const [label, tierKey] of [['Core 4', 'core'], ['All 6', 'all']]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ornn-seg-btn${ocpi.tier === tierKey ? ' active' : ''}`;
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        ocpi.tier = tierKey;
+        renderOrnnOcpiWidget(monitor);
+      });
+      tierGroup.appendChild(btn);
+    }
+    controls.appendChild(tierGroup);
+
+    if (hasNebius) {
+      const lbl = document.createElement('label');
+      lbl.className = 'ornn-check-toggle';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = ocpi.showNebius;
+      cb.addEventListener('change', () => {
+        ocpi.showNebius = cb.checked;
+        renderOrnnOcpiWidget(monitor);
+      });
+      const span = document.createElement('span');
+      span.textContent = 'Nebius OD';
+      lbl.appendChild(cb);
+      lbl.appendChild(span);
+      controls.appendChild(lbl);
+    }
+
+    head.appendChild(titleWrap);
+    head.appendChild(controls);
+    host.appendChild(head);
+
+    // SVG plot
+    const svgWrap = document.createElement('div');
+    svgWrap.className = 'ornn-svg-wrap';
+    host.appendChild(svgWrap);
+
+    if (!visibleSeries.length) {
+      const empty = document.createElement('div');
+      empty.className = 'ornn-empty-msg';
+      empty.textContent = 'Click a GPU below to show its series.';
+      svgWrap.appendChild(empty);
+    } else {
+      const SVG_NS = 'http://www.w3.org/2000/svg';
+      const W = 760;
+      const H = 275;
+      const PL = 48;
+      const PR = 24;
+      const PT = 14;
+      const PB = 32;
+      const PW = W - PL - PR;
+      const PH = H - PT - PB;
+      const count = ocpi.range === 7 ? 8 : ocpi.range === 30 ? 31 : 90;
+
+      const slicedMaps = new Map();
+      const dateSet = new Set();
+      let rawMax = 0;
+      let rawMin = Infinity;
+
+      for (const s of visibleSeries) {
+        const arr = (s.pts || []).slice(-count);
+        const byDate = new Map();
+        for (const [ds, val] of arr) {
+          byDate.set(ds, val);
+          dateSet.add(ds);
+          if (val > rawMax) rawMax = val;
+          if (val < rawMin) rawMin = val;
+        }
+        if (ocpi.showNebius && hasNebius && nebiusRates[s.key] != null) {
+          const nbVal = nebiusRates[s.key];
+          if (nbVal > rawMax) rawMax = nbVal;
+          if (nbVal < rawMin) rawMin = nbVal;
+        }
+        slicedMaps.set(s.key, byDate);
+      }
+
+      const dates = [...dateSet].sort().slice(-count);
+      const n = dates.length;
+      if (rawMax <= 0) rawMax = 4;
+      if (!Number.isFinite(rawMin)) rawMin = 0;
+      const yMin = ocpi.range === 90 ? 0 : Math.max(0, Math.floor(rawMin - 0.5));
+      const yMax = Math.max(yMin + 2, Math.ceil(rawMax + (rawMax - yMin) * 0.08));
+      const xPos = (i) => PL + (n <= 1 ? PW / 2 : (i / (n - 1)) * PW);
+      const yPos = (v) => PT + PH - ((v - yMin) / (yMax - yMin)) * PH;
+
+      const svgEl = (tag, attrs = {}) => {
+        const node = document.createElementNS(SVG_NS, tag);
+        for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+        return node;
+      };
+
+      const svg = svgEl('svg', {
+        class: 'ornn-svg',
+        viewBox: `0 0 ${W} ${H}`,
+        role: 'img',
+        'aria-label': 'Interactive Ornn OCPI GPU rental clearing trend chart',
+      });
+
+      const steps = 4;
+      for (let st = 0; st <= steps; st++) {
+        const val = yMin + ((yMax - yMin) * st) / steps;
+        const y = yPos(val);
+        svg.appendChild(svgEl('line', {
+          x1: PL,
+          y1: y.toFixed(1),
+          x2: PL + PW,
+          y2: y.toFixed(1),
+          stroke: st === 0 ? '#334155' : '#1e293b',
+          'stroke-width': st === 0 ? '1.2' : '1',
+          ...(st === 0 ? {} : { 'stroke-dasharray': '3,4' }),
+        }));
+        const lbl = svgEl('text', {
+          x: PL - 8,
+          y: (y + 4).toFixed(1),
+          fill: '#94a3b8',
+          'font-size': '11',
+          'text-anchor': 'end',
+        });
+        lbl.textContent = `$${val % 1 === 0 ? val.toFixed(0) : val.toFixed(1)}`;
+        svg.appendChild(lbl);
+      }
+
+      const tickCount = Math.min(5, n);
+      const tickIdxs = [...new Set(Array.from({ length: tickCount }, (_, i) =>
+        Math.round((i * (n - 1)) / Math.max(tickCount - 1, 1))
+      ))];
+      for (const idx of tickIdxs) {
+        const x = xPos(idx);
+        svg.appendChild(svgEl('line', {
+          x1: x.toFixed(1),
+          y1: PT + PH,
+          x2: x.toFixed(1),
+          y2: PT + PH + 5,
+          stroke: '#475569',
+          'stroke-width': '1',
+        }));
+        const t = svgEl('text', {
+          x: x.toFixed(1),
+          y: PT + PH + 19,
+          fill: '#94a3b8',
+          'font-size': '11',
+          'text-anchor': idx === 0 ? 'start' : idx === n - 1 ? 'end' : 'middle',
+        });
+        t.textContent = fmtOrnnShortDate(dates[idx]);
+        svg.appendChild(t);
+      }
+
+      for (const s of visibleSeries) {
+        const byDate = slicedMaps.get(s.key);
+        const coords = [];
+        let lastCoord = null;
+        for (let i = 0; i < n; i++) {
+          const val = byDate.get(dates[i]);
+          if (val != null) {
+            const c = [xPos(i), yPos(val)];
+            coords.push(`${c[0].toFixed(1)},${c[1].toFixed(1)}`);
+            lastCoord = c;
+          }
+        }
+        if (coords.length >= 2) {
+          svg.appendChild(svgEl('polyline', {
+            fill: 'none',
+            stroke: s.color,
+            'stroke-width': '2.3',
+            'stroke-linejoin': 'round',
+            'stroke-linecap': 'round',
+            points: coords.join(' '),
+          }));
+        }
+        if (lastCoord) {
+          svg.appendChild(svgEl('circle', {
+            cx: lastCoord[0].toFixed(1),
+            cy: lastCoord[1].toFixed(1),
+            r: '3.8',
+            fill: s.color,
+            stroke: '#0f172a',
+            'stroke-width': '1.2',
+          }));
+        }
+        if (ocpi.showNebius && hasNebius && nebiusRates[s.key] != null) {
+          const lx = xPos(n - 1);
+          const ny = yPos(nebiusRates[s.key]);
+          svg.appendChild(svgEl('polygon', {
+            points: `${lx.toFixed(1)},${(ny - 4.5).toFixed(1)} ${(lx + 4.5).toFixed(1)},${ny.toFixed(1)} ${lx.toFixed(1)},${(ny + 4.5).toFixed(1)} ${(lx - 4.5).toFixed(1)},${ny.toFixed(1)}`,
+            fill: '#0f172a',
+            stroke: s.color,
+            'stroke-width': '1.8',
+          }));
+        }
+      }
+
+      const cross = svgEl('line', {
+        x1: PL,
+        y1: PT,
+        x2: PL,
+        y2: PT + PH,
+        stroke: '#64748b',
+        'stroke-width': '1',
+        'stroke-dasharray': '2,3',
+        visibility: 'hidden',
+      });
+      svg.appendChild(cross);
+      const hit = svgEl('rect', {
+        x: PL,
+        y: PT,
+        width: PW,
+        height: PH,
+        fill: 'transparent',
+        style: 'cursor:crosshair',
+      });
+      svg.appendChild(hit);
+
+      const tooltip = document.createElement('div');
+      tooltip.className = 'ornn-tooltip hidden';
+
+      const showAt = (clientX) => {
+        if (n < 1) return;
+        const rect = svg.getBoundingClientRect();
+        if (!rect.width) return;
+        const relX = ((clientX - rect.left) / rect.width) * W;
+        const frac = Math.max(0, Math.min(1, (relX - PL) / PW));
+        const idx = Math.round(frac * (n - 1));
+        const cx = xPos(idx);
+        cross.setAttribute('x1', cx.toFixed(1));
+        cross.setAttribute('x2', cx.toFixed(1));
+        cross.setAttribute('visibility', 'visible');
+
+        const ds = dates[idx];
+        let rowsHtml = `<div class="ornn-tooltip-date">${escapeHtml(ds)}</div>`;
+        for (const s of visibleSeries) {
+          const val = slicedMaps.get(s.key)?.get(ds);
+          if (val == null) continue;
+          const nbTag = ocpi.showNebius && hasNebius && nebiusRates[s.key] != null
+            ? ` <span class="ornn-tooltip-nb">(NBIS $${nebiusRates[s.key].toFixed(2)})</span>`
+            : '';
+          rowsHtml += `<div class="ornn-tooltip-row"><span class="ornn-tooltip-label"><span class="ornn-swatch" style="background:${escapeHtml(s.color)}"></span>${escapeHtml(s.key)}</span><span class="ornn-tooltip-val">$${val.toFixed(2)}${nbTag}</span></div>`;
+        }
+        tooltip.innerHTML = rowsHtml;
+        tooltip.classList.remove('hidden');
+
+        const wrapW = svgWrap.clientWidth || rect.width;
+        const pxLeft = (cx / W) * wrapW;
+        if (pxLeft > wrapW * 0.56) {
+          tooltip.style.left = 'auto';
+          tooltip.style.right = `${Math.max(wrapW - pxLeft + 10, 4)}px`;
+        } else {
+          tooltip.style.right = 'auto';
+          tooltip.style.left = `${Math.min(pxLeft + 10, Math.max(wrapW - 195, 4))}px`;
+        }
+      };
+
+      const hideTip = () => {
+        cross.setAttribute('visibility', 'hidden');
+        tooltip.classList.add('hidden');
+      };
+
+      hit.addEventListener('pointermove', (e) => showAt(e.clientX));
+      hit.addEventListener('pointerdown', (e) => showAt(e.clientX));
+      hit.addEventListener('pointerleave', hideTip);
+
+      svgWrap.appendChild(svg);
+      svgWrap.appendChild(tooltip);
+    }
+
+    // Clickable legend & delta strip
+    const legend = document.createElement('div');
+    legend.className = 'ornn-legend-grid';
+    for (const s of tierSeries) {
+      const hidden = ocpi.hiddenKeys.has(s.key);
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = `ornn-legend-item${hidden ? ' is-hidden' : ''}`;
+      item.setAttribute('aria-pressed', String(!hidden));
+      item.addEventListener('click', () => {
+        if (ocpi.hiddenKeys.has(s.key)) {
+          ocpi.hiddenKeys.delete(s.key);
+        } else {
+          ocpi.hiddenKeys.add(s.key);
+        }
+        renderOrnnOcpiWidget(monitor);
+      });
+      item.innerHTML = `
+        <div class="ornn-legend-top">
+          <span class="ornn-legend-name"><span class="ornn-swatch" style="background:${escapeHtml(s.color)}"></span>${escapeHtml(s.key)}</span>
+          <span class="ornn-price">$${Number(s.settle).toFixed(2)}</span>
+        </div>
+        <div class="ornn-deltas">
+          1D <span class="${ornnDeltaClass(s.d1)}">${fmtOrnnPct(s.d1)}</span> ·
+          1W <span class="${ornnDeltaClass(s.d7)}">${fmtOrnnPct(s.d7)}</span> ·
+          1M <span class="${ornnDeltaClass(s.d30)}">${fmtOrnnPct(s.d30)}</span> ·
+          3M <span class="${ornnDeltaClass(s.d90)}">${fmtOrnnPct(s.d90)}</span>
+        </div>
+      `;
+      legend.appendChild(item);
+    }
+    host.appendChild(legend);
+  }
+
   function renderMonitorDetail() {
     const el = document.getElementById('monitorDetail');
     const m = state.monitors.find((x) => x.id === state.selectedMonitorId) || state.monitors[0];
@@ -304,6 +755,10 @@
       el.innerHTML = '<p class="muted">No monitors loaded yet.</p>';
       return;
     }
+
+    const ornnSlot = m.id === 'gpu-rent'
+      ? '<div id="ornnOcpiWidget" class="ornn-chart-panel"></div>'
+      : '';
 
     let chartBanner = '';
     if (m.id === 'gpu-rent' && !m.markdown.includes('gpu-rent-trend.svg')) {
@@ -324,10 +779,18 @@
         <a href="${escapeHtml(m.issueUrl)}" target="_blank" rel="noopener noreferrer">Open History Thread (#${m.issueNumber}) ↗</a>
       </div>
       <div class="md-content">
+        ${ornnSlot}
         ${chartBanner}
         ${m.error ? `<p class="neg">Error loading briefing: ${escapeHtml(m.error)}</p>` : renderMarkdown(m.markdown)}
       </div>
     `;
+
+    if (m.id === 'gpu-rent') {
+      renderOrnnOcpiWidget(m);
+      if (state.ornnOcpi.status === 'idle') {
+        fetchOrnnOcpiTrend(false);
+      }
+    }
   }
 
   async function fetchMonitors(force = false) {
@@ -336,6 +799,9 @@
     const badge = document.getElementById('monitorCountBadge');
     btn.disabled = true;
     btn.textContent = '↻ Loading...';
+    if (force && (state.selectedMonitorId === 'gpu-rent' || state.ornnOcpi.status === 'ready')) {
+      fetchOrnnOcpiTrend(true);
+    }
     try {
       const headers = {};
       const token = getSavedToken();

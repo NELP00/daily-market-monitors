@@ -41,7 +41,7 @@ jobs:
         with:
           monitor-id: gpu-rent
           issue-title: GPU Rental Pricing Daily Monitor
-          issue-body: "Automated daily briefing thread for **Cloud GPU Rental Pricing** (B300, B200, H200, H100, A100, L40S across Nebius AI Cloud, CoreWeave, Lambda, RunPod, and Vast.ai spot) with daily trend chart. Runs daily at 06:20 AM HKT."
+          issue-body: "Automated daily briefing thread for **Cloud GPU Rental Pricing** (Ornn OCPI & OTPI, Gloom GPU Index & Daily Settle, Nebius AI Cloud, and CoreWeave OD/Spot/NVL72) with daily trend chart. Runs daily at 06:20 AM HKT."
           digest-file: gpu-rent-digest.md
           repo: ${{ github.repository }}
           gh-token: ${{ github.token }}

@@ -108,6 +108,19 @@ let fedwatchSvgCache = { fetchedAt: 0, body: null };
 let cybersecuritySvgCache = { fetchedAt: 0, body: null };
 let secTickersCache = { fetchedAt: 0, map: new Map() };
 
+const ORNN_API_BASE = 'https://api.ornnai.com';
+const ORNN_OCPI_TTL_MS = 15 * 60 * 1000; // 15 min (Ornn OCPI settles once daily)
+const ORNN_OCPI_GPUS = [
+  { key: 'B300', apiName: 'B300', color: '#a78bfa', core: true },
+  { key: 'B200', apiName: 'B200', color: '#38bdf8', core: true },
+  { key: 'H200 SXM', apiName: 'H200', color: '#34d399', core: true },
+  { key: 'H100 SXM', apiName: 'H100 SXM', color: '#fbbf24', core: true },
+  { key: 'RTX PRO 6000 WS', apiName: 'RTX PRO 6000 WS', color: '#fb7185', core: false },
+  { key: 'A100 SXM4', apiName: 'A100 SXM4', color: '#94a3b8', core: false },
+];
+let ornnOcpiCache = { fetchedAt: 0, payload: null };
+let ornnOcpiInflight = null;
+
 function githubHeaders(token = '') {
   const headers = {
     'User-Agent': 'ibkr-portfolio-analyzer-web/1.0',
@@ -397,6 +410,7 @@ async function loadMonitorsData(forceRefresh = false, token = '') {
     positioningSvgCache = { fetchedAt: 0, body: null };
     fedwatchSvgCache = { fetchedAt: 0, body: null };
     cybersecuritySvgCache = { fetchedAt: 0, body: null };
+    ornnOcpiCache = { fetchedAt: 0, payload: null };
   }
   if (!canBypassCache && monitorsCache.payload && now - monitorsCache.fetchedAt < CACHE_TTL_MS) {
     return monitorsCache.payload;
@@ -586,6 +600,138 @@ async function loadCybersecuritySvg(forceRefresh = false, token = '') {
   );
   cybersecuritySvgCache = { fetchedAt: now, body };
   return body;
+}
+
+function computeSeriesPctChg(pts, lookbackDays) {
+  if (!Array.isArray(pts) || pts.length < 2) return null;
+  const latVal = pts[pts.length - 1][1];
+  if (!Number.isFinite(latVal) || latVal <= 0) return null;
+  if (lookbackDays === 1) {
+    const prev = pts[pts.length - 2][1];
+    return Number.isFinite(prev) && prev > 0 ? Math.round(((latVal / prev) - 1) * 1000) / 10 : null;
+  }
+  const latMs = Date.parse(`${pts[pts.length - 1][0]}T00:00:00Z`);
+  if (Number.isNaN(latMs)) return null;
+  const minAge = lookbackDays <= 10 ? Math.max(lookbackDays - 2, 1) : Math.max(lookbackDays - 5, 1);
+  const maxAge = lookbackDays <= 10 ? lookbackDays + 5 : lookbackDays + 15;
+  let bestDiff = Infinity;
+  let bestPrev = null;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ds, val] = pts[i];
+    if (!Number.isFinite(val) || val <= 0) continue;
+    const dMs = Date.parse(`${ds}T00:00:00Z`);
+    if (Number.isNaN(dMs)) continue;
+    const ageDays = Math.round((latMs - dMs) / 86400000);
+    if (ageDays >= minAge && ageDays <= maxAge) {
+      const diff = Math.abs(ageDays - lookbackDays);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestPrev = val;
+      }
+    }
+  }
+  if (bestPrev === null || bestPrev <= 0) return null;
+  return Math.round(((latVal / bestPrev) - 1) * 1000) / 10;
+}
+
+async function fetchOrnnJson(pathName) {
+  const res = await fetch(`${ORNN_API_BASE}${pathName}`, {
+    headers: { 'User-Agent': 'ibkr-portfolio-analyzer-web/1.0', Accept: 'application/json' },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) {
+    throw new Error(`Ornn HTTP ${res.status} for ${pathName}`);
+  }
+  return res.json();
+}
+
+async function loadOrnnOcpiTrend(forceRefresh = false, token = '') {
+  const now = Date.now();
+  const canBypassCache =
+    forceRefresh && (Boolean(token) || now - ornnOcpiCache.fetchedAt >= UNAUTH_REFRESH_COOLDOWN_MS);
+  if (!canBypassCache && ornnOcpiCache.payload && now - ornnOcpiCache.fetchedAt < ORNN_OCPI_TTL_MS) {
+    return ornnOcpiCache.payload;
+  }
+  if (ornnOcpiInflight) {
+    return ornnOcpiInflight;
+  }
+  ornnOcpiInflight = (async () => {
+    try {
+      const dailyMap = new Map();
+      try {
+        const dailyJson = await fetchOrnnJson('/api/daily-index/all');
+        for (const row of dailyJson?.data || []) {
+          const name = String(row?.gpu_type || '').trim();
+          const val = Number(row?.index_value);
+          const ds = String(row?.date || dailyJson?.date || '').slice(0, 10);
+          if (name && Number.isFinite(val) && val > 0) {
+            dailyMap.set(name, { settle: Math.round(val * 100) / 100, date: ds });
+          }
+        }
+      } catch (err) {
+        console.error('[warn] Ornn daily index fetch failed:', err.message);
+      }
+
+      const series = [];
+      let latestAsOf = '';
+      // Sequential fetches keep anonymous requests polite to Ornn's 60 req/min/IP limit.
+      for (const g of ORNN_OCPI_GPUS) {
+        try {
+          const histJson = await fetchOrnnJson(
+            `/api/gpu/${encodeURIComponent(g.apiName)}/index-history`
+          );
+          const byDate = new Map();
+          for (const entry of histJson?.data || []) {
+            const ds = String(entry?.timestamp || '').slice(0, 10);
+            const val = Number(entry?.index_value);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(ds) && Number.isFinite(val) && val > 0) {
+              byDate.set(ds, Math.round(val * 100) / 100);
+            }
+          }
+          const pts = [...byDate.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+          if (pts.length < 2) continue;
+          const dailyInfo = dailyMap.get(g.apiName);
+          const lastDate = pts[pts.length - 1][0];
+          if (lastDate > latestAsOf) latestAsOf = lastDate;
+          if (dailyInfo?.date && dailyInfo.date > latestAsOf) latestAsOf = dailyInfo.date;
+          series.push({
+            key: g.key,
+            color: g.color,
+            core: g.core,
+            settle: dailyInfo ? dailyInfo.settle : pts[pts.length - 1][1],
+            d1: computeSeriesPctChg(pts, 1),
+            d7: computeSeriesPctChg(pts, 7),
+            d30: computeSeriesPctChg(pts, 30),
+            d90: computeSeriesPctChg(pts, 90),
+            pts,
+          });
+        } catch (err) {
+          console.error(`[warn] Ornn OCPI history failed for ${g.key}:`, err.message);
+        }
+      }
+
+      if (series.length === 0) {
+        throw new Error('No Ornn OCPI history available');
+      }
+
+      const payload = {
+        asOf: latestAsOf,
+        fetchedAt: new Date(now).toISOString(),
+        series,
+      };
+      ornnOcpiCache = { fetchedAt: now, payload };
+      return payload;
+    } catch (err) {
+      if (ornnOcpiCache.payload) {
+        console.error('[warn] Serving stale Ornn OCPI cache after error:', err.message);
+        return { ...ornnOcpiCache.payload, stale: true };
+      }
+      throw err;
+    } finally {
+      ornnOcpiInflight = null;
+    }
+  })();
+  return ornnOcpiInflight;
 }
 
 function sendJson(res, status, data) {
@@ -852,6 +998,22 @@ const server = http.createServer(async (req, res) => {
       } catch (err) {
         res.writeHead(502, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Cybersecurity trend chart temporarily unavailable');
+      }
+      return;
+    }
+
+    if (pathname === '/api/ornn-ocpi-trend' && req.method === 'GET') {
+      const force = reqUrl.searchParams.get('refresh') === '1';
+      try {
+        const payload = await loadOrnnOcpiTrend(force, reqToken);
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=300',
+        });
+        res.end(JSON.stringify(payload));
+      } catch (err) {
+        sendJson(res, 502, { error: 'Ornn OCPI trend temporarily unavailable' });
       }
       return;
     }

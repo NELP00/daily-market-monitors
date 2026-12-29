@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Daily Cloud GPU Rental Pricing Monitor (Nebius AI Cloud, RunPod, Vast.ai).
+"""Daily Cloud GPU Rental Pricing Monitor (Ornn OCPI/OTPI, Gloom Index, Nebius, CoreWeave).
 
 Uses locked Python 3.12 runtime dependencies via `scripts/common/` (`httpx`, `tenacity`, `beautifulsoup4`, `jinja2`).
-Tracks hourly $/GPU-hr rates for B300, B200, H200, H100, A100, and L40S across
-Nebius AI Cloud (direct), RunPod (Secure & Community), and Vast.ai (live spot marketplace),
+Tracks hourly $/GPU-hr rates across Ornn OCPI (transacted neocloud settles), Ornn OTPI (volume-weighted inference
+output pricing across Closed vs. Open weight classes and 4 frontier labs), Gloom Data GPU Index & Daily Settle
+(13–20+ cloud list benchmark), Nebius AI Cloud (direct holding `NBIS`), and CoreWeave (credit-stress peer `CRWV`),
 persists daily history to CSV, and generates a vector SVG trend chart.
 """
 
@@ -11,14 +12,12 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import email.utils
 import json
 import os
 import re
 import statistics
 import sys
 import urllib.parse
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +41,32 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
-FEED_PROVENANCE_ORDER = ("gloom_index", "nebius", "coreweave", "lambda", "runpod", "vast", "gpu_news")
+FEED_PROVENANCE_ORDER = ("ornn", "ornn_otpi", "gloom_index", "nebius", "coreweave")
+
+ORNN_API_BASE = "https://api.ornnai.com"
+ORNN_CORE_GPUS = (
+    ("B300", "B300", ""),
+    ("B200", "B200", "ORNNB200"),
+    ("H200 SXM", "H200", ""),
+    ("H100 SXM", "H100 SXM", "ORNNH100"),
+)
+ORNN_EXTRA_GPUS = (
+    ("A100 SXM4", "A100 SXM4", ""),
+    ("RTX PRO 6000 WS", "RTX PRO 6000 WS", ""),
+)
+ORNN_ALL_GPUS = ORNN_CORE_GPUS + ORNN_EXTRA_GPUS
+ORNN_API_TO_CANON = {api_name: canon for canon, api_name, _bbg in ORNN_ALL_GPUS}
+
+ORNN_OTPI_CLASSES = (
+    ("closed", "Closed Composite", "3 closed labs"),
+    ("open", "Open Composite", "8 open-weight labs"),
+)
+ORNN_OTPI_LABS = (
+    ("anthropic", "Anthropic", "Closed frontier"),
+    ("google", "Google", "Closed frontier"),
+    ("openai", "OpenAI", "Closed frontier"),
+    ("deepseek", "DeepSeek", "Open-weight"),
+)
 
 HISTORY_COLUMNS = [
     "date",
@@ -54,21 +78,16 @@ HISTORY_COLUMNS = [
     "coreweave_b200",
     "coreweave_h200",
     "coreweave_h100",
-    "lambda_b300",
-    "lambda_b200",
-    "lambda_h100",
-    "runpod_b300",
-    "runpod_b200",
-    "runpod_h200",
-    "runpod_h100",
-    "vast_b300",
-    "vast_b200",
-    "vast_h200",
-    "vast_h100",
     "settle_b300",
     "settle_b200",
     "settle_h200",
     "settle_h100",
+    "ornn_b300",
+    "ornn_b200",
+    "ornn_h200",
+    "ornn_h100",
+    "otpi_closed",
+    "otpi_open",
 ]
 
 MARKET_INDEX_COLUMNS = [
@@ -155,167 +174,6 @@ def fetch_nebius_prices(*, feed_states: dict[str, dict[str, Any]] | None = None)
     return out
 
 
-def fetch_runpod_prices(*, feed_states: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, float | None]]:
-    """Fetch live Secure & Community GPU pricing from RunPod public GraphQL API."""
-    out: dict[str, dict[str, float | None]] = {}
-    name_map = {
-        "B300": "B300",
-        "B200": "B200",
-        "H200 SXM": "H200 SXM",
-        "H100 SXM": "H100 SXM",
-        "H100 PCIe": "H100 PCIe",
-        "A100 SXM": "A100 SXM",
-        "L40S": "L40S",
-    }
-    try:
-        payload = json.dumps(
-            {"query": "{ gpuTypes { displayName memoryInGb securePrice communityPrice } }"}
-        ).encode("utf-8")
-        raw = http_request(
-            "https://api.runpod.io/graphql",
-            data=payload,
-            headers={"Content-Type": "application/json"},
-        )
-        data = json.loads(raw.decode("utf-8"))
-        for g in data.get("data", {}).get("gpuTypes", []):
-            disp = (g.get("displayName") or "").strip()
-            if disp in name_map:
-                sec = g.get("securePrice")
-                com = g.get("communityPrice")
-                out[name_map[disp]] = {
-                    "secure": float(sec) if sec and float(sec) > 0 else None,
-                    "community": float(com) if com and float(com) > 0 else None,
-                    "vram_gb": g.get("memoryInGb"),
-                }
-        if feed_states is not None:
-            feed_states["runpod"] = make_feed_state(
-                "RunPod (`GraphQL`)",
-                "ok" if out else "degraded",
-                detail=f"{len(out)} GPU types" if out else "",
-                reason="" if out else "empty_gpu_types",
-                retryable=False,
-            )
-    except Exception as exc:
-        print(f"[warn] RunPod pricing unavailable: {exc}", file=sys.stderr)
-        if feed_states is not None:
-            reason, retryable = classify_fetch_error(exc)
-            feed_states["runpod"] = make_feed_state("RunPod (`GraphQL`)", "unavailable", reason=reason, retryable=retryable)
-    return out
-
-
-def fetch_vast_spot_prices(*, feed_states: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
-    """Fetch live verified GPU rental offers from Vast.ai public marketplace API."""
-    out: dict[str, dict[str, Any]] = {}
-    gpu_groups = {
-        "B300": ["B300"],
-        "B200": ["B200"],
-        "H200 SXM": ["H200", "H200 SXM"],
-        "H100 SXM": ["H100 SXM"],
-        "H100 PCIe": ["H100 PCIE"],
-        "A100 SXM": ["A100 SXM4", "A100 SXM"],
-        "L40S": ["L40S"],
-    }
-    all_names = [n for names in gpu_groups.values() for n in names]
-    try:
-        payload = json.dumps(
-            {
-                "limit": 500,
-                "verified": {"eq": True},
-                "rentable": {"eq": True},
-                "gpu_name": {"in": all_names},
-            }
-        ).encode("utf-8")
-        raw = http_request(
-            "https://console.vast.ai/api/v0/bundles/",
-            data=payload,
-            headers={"Content-Type": "application/json"},
-        )
-        offers = json.loads(raw.decode("utf-8")).get("offers", [])
-        per_key_prices: dict[str, list[float]] = {k: [] for k in gpu_groups}
-        per_key_gpus: dict[str, int] = {k: 0 for k in gpu_groups}
-
-        for offer in offers:
-            gname = (offer.get("gpu_name") or "").strip()
-            num_gpus = int(offer.get("num_gpus") or 0)
-            dph = offer.get("dph_total")
-            if num_gpus <= 0 or dph is None or float(dph) <= 0:
-                continue
-            per_gpu = float(dph) / num_gpus
-            if per_gpu < 0.20 or per_gpu > 25.0:
-                continue
-            for key, aliases in gpu_groups.items():
-                if gname in aliases:
-                    per_key_prices[key].append(per_gpu)
-                    per_key_gpus[key] += num_gpus
-                    break
-
-        for key, prices in per_key_prices.items():
-            if prices:
-                out[key] = {
-                    "min": min(prices),
-                    "median": statistics.median(prices),
-                    "offers": len(prices),
-                    "avail_gpus": per_key_gpus[key],
-                }
-        if feed_states is not None:
-            feed_states["vast"] = make_feed_state(
-                "Vast.ai (`Spot Bundles`)",
-                "ok" if out else "degraded",
-                detail=f"{len(out)} GPU groups ({sum(per_key_gpus.values()):,} GPUs)" if out else "",
-                reason="" if out else "no_offers",
-                retryable=False,
-            )
-    except Exception as exc:
-        print(f"[warn] Vast.ai spot pricing unavailable: {exc}", file=sys.stderr)
-        if feed_states is not None:
-            reason, retryable = classify_fetch_error(exc)
-            feed_states["vast"] = make_feed_state("Vast.ai (`Spot Bundles`)", "unavailable", reason=reason, retryable=retryable)
-    return out
-
-
-def fetch_gpu_pricing_news(limit: int = 5, *, feed_states: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    query = '("GPU rental" OR "H100 price" OR "H200" OR "B200" OR "neocloud") (pricing OR rent OR cloud OR compute) when:3d'
-    url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=en-US&gl=US&ceid=US:en"
-    items: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    try:
-        root = ET.fromstring(http_request(url))
-        for item in root.findall(".//item"):
-            title = (item.findtext("title") or "").strip()
-            link = (item.findtext("link") or "").strip()
-            pub_raw = (item.findtext("pubDate") or "").strip()
-            source_el = item.find("source")
-            source = source_el.text.strip() if source_el is not None and source_el.text else "Google News"
-            pub_dt = None
-            if pub_raw:
-                try:
-                    parsed = email.utils.parsedate_to_datetime(pub_raw)
-                    pub_dt = parsed.astimezone(dt.timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
-                except Exception:
-                    pub_dt = None
-            norm = re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()[:55]
-            if title and link and norm not in seen:
-                seen.add(norm)
-                items.append({"title": title, "link": link, "source": source, "published": pub_dt})
-        if feed_states is not None:
-            feed_states["gpu_news"] = make_feed_state(
-                "Google News RSS (`GPU Pricing`)",
-                "ok" if items else "degraded",
-                as_of="3d rolling",
-                detail=f"{min(len(items), limit)} headlines" if items else "",
-                reason="" if items else "no_matching_headlines",
-                retryable=False,
-            )
-    except Exception as exc:
-        print(f"[warn] GPU rental news unavailable: {exc}", file=sys.stderr)
-        if feed_states is not None:
-            reason, retryable = classify_fetch_error(exc)
-            feed_states["gpu_news"] = make_feed_state("Google News RSS (`GPU Pricing`)", "unavailable", reason=reason, retryable=retryable)
-
-    items.sort(key=lambda x: x["published"] or dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc), reverse=True)
-    return items[:limit]
-
-
 def _parse_price(raw: str | None) -> float | None:
     if not raw:
         return None
@@ -375,116 +233,291 @@ def fetch_coreweave_prices(*, feed_states: dict[str, dict[str, Any]] | None = No
     return out
 
 
-def fetch_lambda_prices(*, feed_states: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Parse on-demand & reserved cluster GPU pricing from https://lambda.ai/pricing."""
-    on_demand: dict[str, float] = {}
-    reserved: dict[str, list[dict[str, str]]] = {}
+def _compute_series_pct_chg(series: list[tuple[str, float]], lookback_days: int) -> float | None:
+    """Compute % change from nearest point within a tight tolerance window around `lookback_days`."""
+    if len(series) < 2:
+        return None
     try:
-        raw_html = http_request("https://lambda.ai/pricing", timeout=18).decode("utf-8", errors="ignore")
-        for tb in extract_html_tables(raw_html):
-            if len(tb) < 2:
+        lat_d = dt.date.fromisoformat(series[-1][0])
+    except ValueError:
+        return None
+    lat_v = series[-1][1]
+    if lat_v <= 0:
+        return None
+    if lookback_days == 1:
+        prev_v = series[-2][1]
+        return ((lat_v / prev_v) - 1.0) * 100.0 if prev_v > 0 else None
+    min_age = max(lookback_days - 2, 1) if lookback_days <= 10 else max(lookback_days - 5, 1)
+    max_age = lookback_days + 5 if lookback_days <= 10 else lookback_days + 15
+    cands: list[tuple[int, float]] = []
+    for ds, val in series[:-1]:
+        if val <= 0:
+            continue
+        try:
+            age = (lat_d - dt.date.fromisoformat(ds)).days
+        except ValueError:
+            continue
+        if min_age <= age <= max_age:
+            cands.append((abs(age - lookback_days), val))
+    if not cands:
+        return None
+    _, prev_v = min(cands, key=lambda x: x[0])
+    return ((lat_v / prev_v) - 1.0) * 100.0 if prev_v > 0 else None
+
+
+def fetch_ornn_ocpi(*, feed_states: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
+    """Fetch Ornn Compute Price Index (OCPI) settled prices & 90d history (zero-key public API)."""
+    out: dict[str, dict[str, Any]] = {}
+    errors: list[tuple[str, bool]] = []
+    try:
+        raw = http_request(f"{ORNN_API_BASE}/api/daily-index/all", timeout=15)
+        payload = json.loads(raw.decode("utf-8"))
+        for row in payload.get("data") or []:
+            api_name = str(row.get("gpu_type") or "").strip()
+            canon = ORNN_API_TO_CANON.get(api_name)
+            val = parse_float(row.get("index_value"))
+            if not canon or val is None or val <= 0:
                 continue
-            hdr = [c.lower() for c in tb[0]]
-            # Reserved cluster tables: ['plan', 'duration', 'gpu count', 'price/gpu/hr*', ...]
-            if len(hdr) >= 4 and "duration" in hdr[1] and "gpu count" in hdr[2]:
-                for row in tb[1:]:
-                    if len(row) < 4:
-                        continue
-                    px = _parse_price(row[3])
-                    if px is None:
-                        continue
-                    plan = row[0].strip()
-                    key = "B200" if "B200" in plan else ("H100 SXM" if "H100" in plan else plan)
-                    reserved.setdefault(key, []).append(
-                        {"duration": row[1].strip(), "gpus": row[2].strip(), "price": f"${px:.2f}"}
-                    )
-            # On-demand tables: ['plan', 'vram/gpu', ..., 'price/gpu/hr*']
-            elif len(hdr) >= 6 and "vram" in hdr[1]:
-                for row in tb[1:]:
-                    if len(row) < 6:
-                        continue
-                    plan = row[0].strip()
-                    vram = row[1].strip()
-                    px = _parse_price(row[5])
-                    if px is None:
-                        continue
-                    target = None
-                    if "B300" in plan:
-                        target = "B300"
-                    elif "HGX B200" in plan or "B200 SXM" in plan:
-                        target = "B200"
-                    elif "HGX H200" in plan or "H200 SXM" in plan:
-                        target = "H200 SXM"
-                    elif "HGX H100" in plan or "H100 SXM" in plan:
-                        target = "H100 SXM"
-                    elif "H100 PCIe" in plan:
-                        target = "H100 PCIe"
-                    elif "HGX A100" in plan and "80" in vram:
-                        target = "A100 SXM"
-                    if target and (target not in on_demand or px < on_demand[target]):
-                        on_demand[target] = px
-        if feed_states is not None:
-            feed_states["lambda"] = make_feed_state(
-                "Lambda (`lambda.ai/pricing`)",
-                "ok" if (on_demand or reserved) else "degraded",
-                detail=f"{len(on_demand)} OD / {len(reserved)} reserved" if (on_demand or reserved) else "",
-                reason="" if (on_demand or reserved) else "no_matching_tiers",
-                retryable=False,
-            )
+            settle_date = str(row.get("date") or payload.get("date") or "")[:10]
+            bbg = next((b for c, _a, b in ORNN_ALL_GPUS if c == canon), "")
+            out[canon] = {
+                "api_name": api_name,
+                "settle": val,
+                "date": settle_date,
+                "bloomberg": bbg,
+                "history": [],
+                "chg_1d": None,
+                "chg_7d": None,
+                "chg_30d": None,
+                "chg_90d": None,
+            }
     except Exception as exc:
-        print(f"[warn] Lambda pricing unavailable: {exc}", file=sys.stderr)
+        print(f"[warn] Ornn OCPI daily index unavailable: {exc}", file=sys.stderr)
+        errors.append(classify_fetch_error(exc))
+
+    def _fetch_hist(item: tuple[str, str, str]) -> tuple[str, list[tuple[str, float]]]:
+        canon, api_name, _bbg = item
+        url = f"{ORNN_API_BASE}/api/gpu/{urllib.parse.quote(api_name, safe='')}/index-history"
+        raw_h = http_request(url, timeout=15)
+        data_h = json.loads(raw_h.decode("utf-8"))
+        pts: list[tuple[str, float]] = []
+        for entry in data_h.get("data") or []:
+            ts = str(entry.get("timestamp") or "")[:10]
+            v = parse_float(entry.get("index_value"))
+            if ts and v is not None and v > 0:
+                pts.append((ts, v))
+        pts.sort(key=lambda x: x[0])
+        return canon, pts
+
+    if out:
+        hist_errors = 0
+        # Sequential across all 6 institutional GPUs to stay polite to anonymous per-IP rate limits.
+        for canon, api_name, bbg in ORNN_ALL_GPUS:
+            if canon not in out:
+                continue
+            try:
+                _c, pts = _fetch_hist((canon, api_name, bbg))
+                if pts:
+                    out[canon]["history"] = pts
+                    out[canon]["chg_1d"] = _compute_series_pct_chg(pts, 1)
+                    out[canon]["chg_7d"] = _compute_series_pct_chg(pts, 7)
+                    out[canon]["chg_30d"] = _compute_series_pct_chg(pts, 30)
+                    out[canon]["chg_90d"] = _compute_series_pct_chg(pts, 90)
+            except Exception as exc:
+                hist_errors += 1
+                print(f"[warn] Ornn OCPI history unavailable for {canon}: {exc}", file=sys.stderr)
+                errors.append(classify_fetch_error(exc))
+
         if feed_states is not None:
-            reason, retryable = classify_fetch_error(exc)
-            feed_states["lambda"] = make_feed_state("Lambda (`lambda.ai/pricing`)", "unavailable", reason=reason, retryable=retryable)
-    return {"on_demand": on_demand, "reserved": reserved}
+            core_loaded = sum(1 for c, _a, _b in ORNN_CORE_GPUS if c in out)
+            as_of = next((v["date"] for v in out.values() if v.get("date")), "")
+            status = "ok" if core_loaded == len(ORNN_CORE_GPUS) and hist_errors == 0 else "degraded"
+            detail = f"{len(out)} GPUs settled" + (f" ({hist_errors} hist err)" if hist_errors else "")
+            feed_states["ornn"] = make_feed_state(
+                "Ornn OCPI (`api.ornnai.com`)",
+                status,
+                as_of=as_of,
+                detail=detail,
+                reason=errors[0][0] if errors else "",
+                retryable=any(r for _, r in errors),
+            )
+    elif feed_states is not None:
+        feed_states["ornn"] = make_feed_state(
+            "Ornn OCPI (`api.ornnai.com`)",
+            "unavailable",
+            reason=errors[0][0] if errors else "empty_index",
+            retryable=any(r for _, r in errors) if errors else True,
+        )
+    return out
 
 
-def fetch_gloom_overview() -> list[dict[str, Any]]:
-    """Parse broader GPU yearly/current index table from https://gloom.sh/gpu-prices."""
-    rows: list[dict[str, Any]] = []
-    label_map = {
-        "a100": ("A100 (80GB SXM)", "NVIDIA Ampere"),
-        "mi300x": ("MI300X (192GB OAM)", "AMD Instinct"),
-        "l40s": ("L40S (48GB PCIe)", "NVIDIA Inference"),
-        "pro 6000": ("RTX PRO 6000 (96GB)", "NVIDIA Workstation/Inf"),
+def _ornn_smoothed_pct_chg(
+    series: list[tuple[str, float]],
+    target_days: int,
+    *,
+    window: int = 5,
+) -> float | None:
+    """Compute 5D-median-smoothed % change over `target_days` to damp single-day model-mix spikes."""
+    dated: list[tuple[dt.date, float]] = []
+    for ds, val in series:
+        if val <= 0:
+            continue
+        try:
+            dated.append((dt.date.fromisoformat(ds[:10]), float(val)))
+        except ValueError:
+            continue
+    dated.sort(key=lambda x: x[0])
+    if len(dated) < 2:
+        return None
+    lat_d = dated[-1][0]
+    min_age = max(target_days - 2, 1) if target_days <= 10 else max(target_days - 5, 1)
+    max_age = target_days + 5 if target_days <= 10 else target_days + 15
+    cands = [
+        (abs((lat_d - d).days - target_days), i)
+        for i, (d, _v) in enumerate(dated[:-1])
+        if min_age <= (lat_d - d).days <= max_age
+    ]
+    if not cands:
+        return None
+    _, idx = min(cands, key=lambda x: x[0])
+    if len(dated) >= window * 2:
+        cur_med = statistics.median(v for _, v in dated[-window:])
+        if idx >= window - 1:
+            prev_slice = dated[idx - window + 1 : idx + 1]
+        else:
+            prev_slice = dated[0 : min(len(dated), window)]
+        prev_med = statistics.median(v for _, v in prev_slice)
+        if prev_med <= 0:
+            return None
+        return round(((cur_med / prev_med) - 1.0) * 100.0, 1)
+    prev_v = dated[idx][1]
+    if prev_v <= 0:
+        return None
+    return round(((dated[-1][1] / prev_v) - 1.0) * 100.0, 1)
+
+
+def _summarize_otpi_series(
+    pts_by_date: dict[str, float],
+    *,
+    labs_priced: int | None = None,
+) -> dict[str, Any] | None:
+    if not pts_by_date:
+        return None
+    pts = sorted(pts_by_date.items(), key=lambda x: x[0])
+    entry: dict[str, Any] = {
+        "latest": pts[-1][1],
+        "date": pts[-1][0],
+        "med_5d": statistics.median(v for _, v in pts[-5:]),
+        "chg_7d": _ornn_smoothed_pct_chg(pts, 7, window=5),
+        "chg_30d": _ornn_smoothed_pct_chg(pts, 30, window=5),
+        "chg_90d": _ornn_smoothed_pct_chg(pts, 90, window=5),
+        "history": pts,
     }
+    if labs_priced is not None:
+        entry["labs_priced"] = labs_priced
+    return entry
+
+
+def fetch_ornn_otpi(
+    *,
+    now_utc: dt.datetime | None = None,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Fetch Ornn Token Price Index (OTPI) weight-class composites and 4 free frontier labs (90D trailing)."""
+    ref_date = (now_utc or dt.datetime.now(dt.timezone.utc)).date()
+    # delta=95 clamps cleanly to the free 91-day trailing window on api.ornnai.com, guaranteeing exact 90D lookback.
+    start_iso = (ref_date - dt.timedelta(days=95)).isoformat()
+    end_iso = ref_date.isoformat()
+
+    classes: dict[str, dict[str, Any]] = {}
+    labs: dict[str, dict[str, Any]] = {}
+    errors: list[tuple[str, bool]] = []
+
     try:
-        raw_html = http_request("https://gloom.sh/gpu-prices", timeout=18).decode("utf-8", errors="ignore")
-        tables = extract_html_tables(raw_html)
-        if not tables:
-            return rows
-        for r in tables[0][1:]:
-            if len(r) < 5:
+        wc_url = f"{ORNN_API_BASE}/api/otpi/weight-class?startDate={start_iso}&endDate={end_iso}"
+        wc_payload = json.loads(http_request(wc_url, timeout=15).decode("utf-8"))
+        cls_pts: dict[str, dict[str, float]] = {}
+        cls_labs_priced: dict[str, tuple[str, int]] = {}
+        allowed_classes = {k for k, _lbl, _cov in ORNN_OTPI_CLASSES}
+        for row in wc_payload.get("data") or []:
+            cls_key = str(row.get("class") or "").strip().lower()
+            ds = str(row.get("date") or "")[:10]
+            val = parse_float(row.get("indexPerMtok"))
+            if cls_key not in allowed_classes or not ds or val is None or val <= 0:
                 continue
-            low = r[0].lower()
-            matched = None
-            for k, meta in label_map.items():
-                if k in low:
-                    matched = meta
-                    break
-            if not matched:
-                continue
-            dec25 = _parse_price(r[3])
-            now_px = _parse_price(r[4])
-            if now_px is None:
-                continue
-            yoy = ((now_px / dec25) - 1.0) * 100.0 if dec25 else None
-            rows.append(
-                {
-                    "gpu": matched[0],
-                    "tier": matched[1],
-                    "dec25": dec25,
-                    "now": now_px,
-                    "yoy": yoy,
-                }
-            )
+            cls_pts.setdefault(cls_key, {})[ds] = float(val)
+            raw_lp = row.get("labsPriced")
+            if raw_lp is not None:
+                try:
+                    lp_int = int(raw_lp)
+                except (TypeError, ValueError):
+                    lp_int = 0
+                prev = cls_labs_priced.get(cls_key)
+                if lp_int > 0 and (prev is None or ds >= prev[0]):
+                    cls_labs_priced[cls_key] = (ds, lp_int)
+        for cls_key, _lbl, _cov in ORNN_OTPI_CLASSES:
+            lp_val = cls_labs_priced[cls_key][1] if cls_key in cls_labs_priced else None
+            entry = _summarize_otpi_series(cls_pts.get(cls_key) or {}, labs_priced=lp_val)
+            if entry is not None:
+                classes[cls_key] = entry
     except Exception as exc:
-        print(f"[warn] Gloom overview table unavailable: {exc}", file=sys.stderr)
-    return rows
+        print(f"[warn] Ornn OTPI weight-class unavailable: {exc}", file=sys.stderr)
+        errors.append(classify_fetch_error(exc))
+
+    try:
+        lab_url = f"{ORNN_API_BASE}/api/otpi?startDate={start_iso}&endDate={end_iso}"
+        lab_payload = json.loads(http_request(lab_url, timeout=15).decode("utf-8"))
+        lab_pts: dict[str, dict[str, float]] = {}
+        allowed_labs = {k for k, _lbl, _cov in ORNN_OTPI_LABS}
+        for row in lab_payload.get("data") or []:
+            lab_key = str(row.get("lab") or "").strip().lower()
+            ds = str(row.get("date") or "")[:10]
+            val = parse_float(row.get("indexPerMtok"))
+            if lab_key not in allowed_labs or not ds or val is None or val <= 0:
+                continue
+            lab_pts.setdefault(lab_key, {})[ds] = float(val)
+        for lab_key, _lbl, _cov in ORNN_OTPI_LABS:
+            entry = _summarize_otpi_series(lab_pts.get(lab_key) or {})
+            if entry is not None:
+                labs[lab_key] = entry
+    except Exception as exc:
+        print(f"[warn] Ornn OTPI per-lab index unavailable: {exc}", file=sys.stderr)
+        errors.append(classify_fetch_error(exc))
+
+    if not classes and not labs:
+        if feed_states is not None:
+            feed_states["ornn_otpi"] = make_feed_state(
+                "Ornn OTPI (`api.ornnai.com`)",
+                "unavailable",
+                reason=errors[0][0] if errors else "empty_index",
+                retryable=any(r for _, r in errors) if errors else True,
+            )
+        return {}
+
+    all_dates = [str(v.get("date") or "") for v in (*classes.values(), *labs.values()) if v.get("date")]
+    as_of = str((classes.get("closed") or {}).get("date") or (max(all_dates) if all_dates else ""))
+
+    if feed_states is not None:
+        all_ok = (
+            not errors
+            and len(classes) == len(ORNN_OTPI_CLASSES)
+            and len(labs) == len(ORNN_OTPI_LABS)
+        )
+        status = "ok" if all_ok else "degraded"
+        detail = f"{len(classes)}/{len(ORNN_OTPI_CLASSES)} classes · {len(labs)}/{len(ORNN_OTPI_LABS)} labs"
+        feed_states["ornn_otpi"] = make_feed_state(
+            "Ornn OTPI (`api.ornnai.com`)",
+            status,
+            as_of=as_of,
+            detail=detail,
+            reason=errors[0][0] if errors else ("" if all_ok else "partial_series"),
+            retryable=any(r for _, r in errors),
+        )
+    return {"date": as_of, "classes": classes, "labs": labs}
 
 
-def _fmt_csv_val(val: float | None) -> str:
-    return f"{val:.2f}" if val is not None else ""
+def _fmt_csv_val(val: float | None, decimals: int = 2) -> str:
+    return f"{val:.{decimals}f}" if val is not None else ""
 
 
 def update_history_csv(
@@ -492,15 +525,15 @@ def update_history_csv(
     date_str: str,
     nebius: dict[str, dict[str, float | None]],
     coreweave: dict[str, dict[str, float | None]],
-    lambda_data: dict[str, Any],
-    runpod: dict[str, dict[str, float | None]],
-    vast: dict[str, dict[str, Any]],
     gloom_index: dict[str, dict[str, Any]],
+    ornn_index: dict[str, dict[str, Any]] | None = None,
+    ornn_otpi: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """Load existing CSV history, upsert today's row, and save sorted by date."""
     rows_by_date = load_csv_by_date(history_path, columns=HISTORY_COLUMNS)
 
-    lam_od = lambda_data.get("on_demand", {})
+    ornn = ornn_index or {}
+    otpi_classes = (ornn_otpi or {}).get("classes") or {}
     today_row = {
         "date": date_str,
         "nebius_b300": _fmt_csv_val(nebius.get("B300", {}).get("on_demand")),
@@ -511,21 +544,16 @@ def update_history_csv(
         "coreweave_b200": _fmt_csv_val(coreweave.get("B200", {}).get("on_demand")),
         "coreweave_h200": _fmt_csv_val(coreweave.get("H200 SXM", {}).get("on_demand")),
         "coreweave_h100": _fmt_csv_val(coreweave.get("H100 SXM", {}).get("on_demand")),
-        "lambda_b300": _fmt_csv_val(lam_od.get("B300")),
-        "lambda_b200": _fmt_csv_val(lam_od.get("B200")),
-        "lambda_h100": _fmt_csv_val(lam_od.get("H100 SXM")),
-        "runpod_b300": _fmt_csv_val(runpod.get("B300", {}).get("secure")),
-        "runpod_b200": _fmt_csv_val(runpod.get("B200", {}).get("secure")),
-        "runpod_h200": _fmt_csv_val(runpod.get("H200 SXM", {}).get("secure")),
-        "runpod_h100": _fmt_csv_val(runpod.get("H100 SXM", {}).get("secure")),
-        "vast_b300": _fmt_csv_val(vast.get("B300", {}).get("median")),
-        "vast_b200": _fmt_csv_val(vast.get("B200", {}).get("median")),
-        "vast_h200": _fmt_csv_val(vast.get("H200 SXM", {}).get("median")),
-        "vast_h100": _fmt_csv_val(vast.get("H100 SXM", {}).get("median")),
         "settle_b300": _fmt_csv_val(gloom_index.get("B300", {}).get("settle_latest")),
         "settle_b200": _fmt_csv_val(gloom_index.get("B200", {}).get("settle_latest")),
         "settle_h200": _fmt_csv_val(gloom_index.get("H200 SXM", {}).get("settle_latest")),
         "settle_h100": _fmt_csv_val(gloom_index.get("H100 SXM", {}).get("settle_latest")),
+        "ornn_b300": _fmt_csv_val(ornn.get("B300", {}).get("settle")),
+        "ornn_b200": _fmt_csv_val(ornn.get("B200", {}).get("settle")),
+        "ornn_h200": _fmt_csv_val(ornn.get("H200 SXM", {}).get("settle")),
+        "ornn_h100": _fmt_csv_val(ornn.get("H100 SXM", {}).get("settle")),
+        "otpi_closed": _fmt_csv_val(otpi_classes.get("closed", {}).get("latest"), decimals=4),
+        "otpi_open": _fmt_csv_val(otpi_classes.get("open", {}).get("latest"), decimals=4),
     }
     rows_by_date[date_str] = today_row
     sorted_rows = [rows_by_date[d] for d in sorted(rows_by_date.keys())]
@@ -653,13 +681,28 @@ def update_market_index_csv(
     return write_csv_rows(index_path, MARKET_INDEX_COLUMNS, sorted_rows)
 
 
-def generate_trend_svg(
+def _fmt_signed_pct(val: float | None) -> str:
+    return f"{val:+.1f}%" if val is not None else "—"
+
+
+def _delta_color(val: float | None) -> str:
+    if val is None:
+        return "#94a3b8"
+    if val <= -8.0:
+        return "#f87171"
+    if val < 0.0:
+        return "#f59e0b"
+    return "#34d399"
+
+
+def _render_single_panel_svg(
     market_rows: list[dict[str, str]],
     nebius: dict[str, dict[str, float | None]],
+    ornn: dict[str, dict[str, Any]],
     svg_path: Path,
     max_points: int = 90,
 ) -> None:
-    """Generate a vector SVG trend chart of the public GPU Market Index + Nebius overlay."""
+    """Fallback single-panel SVG (880x390) when Ornn 90D history is unavailable."""
     recent = market_rows[-max_points:]
     dates = [r["date"] for r in recent]
     n = len(dates)
@@ -685,6 +728,9 @@ def generate_trend_svg(
         nb_px = nebius.get(gpu_key, {}).get("on_demand")
         if nb_px is not None:
             all_vals.append(nb_px)
+        ornn_px = ornn.get(gpu_key, {}).get("settle")
+        if ornn_px is not None:
+            all_vals.append(float(ornn_px))
         if pts:
             series_points.append((col, gpu_key, short_lbl, color, pts))
 
@@ -710,10 +756,9 @@ def generate_trend_svg(
     span_lbl = f"{dates[0][:7]} to {dates[-1]}" if n >= 2 else (dates[0] if dates else "N/A")
     svg: list[str] = [
         f'<text x="{pad_l}" y="28" fill="#f8fafc" font-size="16" font-weight="700">Cloud GPU Rental Market Index Trend ($/GPU-hr)</text>',
-        f'<text x="{pad_l}" y="44" fill="#94a3b8" font-size="11">Window: {span_lbl} ({n} pts) · On-Demand SXM Index (13–20+ Clouds) vs. Nebius</text>',
+        f'<text x="{pad_l}" y="44" fill="#94a3b8" font-size="11">Window: {span_lbl} ({n} pts) · Gloom List Index vs. Ornn OCPI &amp; Nebius</text>',
     ]
 
-    # Horizontal gridlines & Y ticks
     y_steps = 5
     for step in range(y_steps + 1):
         val = y_min + (y_top - y_min) * (step / y_steps)
@@ -722,11 +767,9 @@ def generate_trend_svg(
         svg.append(f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" stroke="#1e293b" stroke-width="1"{dash}/>')
         svg.append(f'<text x="{pad_l - 10}" y="{yp + 4:.1f}" fill="#94a3b8" font-size="11" text-anchor="end">${val:.0f}</text>')
 
-    # Plot axes
     svg.append(f'<line x1="{pad_l}" y1="{pad_t}" x2="{pad_l}" y2="{pad_t + plot_h}" stroke="#334155" stroke-width="1.2"/>')
     svg.append(f'<line x1="{pad_l}" y1="{pad_t + plot_h}" x2="{pad_l + plot_w}" y2="{pad_t + plot_h}" stroke="#334155" stroke-width="1.2"/>')
 
-    # X-axis ticks (up to 6 evenly spaced labels)
     if n == 1:
         tick_indices = [0]
     else:
@@ -738,10 +781,9 @@ def generate_trend_svg(
         svg.append(f'<line x1="{xp:.1f}" y1="{pad_t + plot_h}" x2="{xp:.1f}" y2="{pad_t + plot_h + 5}" stroke="#475569" stroke-width="1"/>')
         svg.append(f'<text x="{xp:.1f}" y="{pad_t + plot_h + 20}" fill="#94a3b8" font-size="11" text-anchor="middle">{d_lbl}</text>')
 
-    # Series lines, points & right-hand legend with Nebius comparison
     legend_x = pad_l + plot_w + 18
     legend_y = pad_t + 16
-    svg.append(f'<text x="{legend_x}" y="{legend_y - 6}" fill="#94a3b8" font-size="10" font-weight="600">MARKET INDEX (vs NEBIUS)</text>')
+    svg.append(f'<text x="{legend_x}" y="{legend_y - 6}" fill="#94a3b8" font-size="10" font-weight="600">MARKET INDEX · OCPI · NEBIUS</text>')
 
     for s_idx, (_col, gpu_key, short_lbl, color, pts) in enumerate(series_points):
         if len(pts) >= 2:
@@ -751,21 +793,40 @@ def generate_trend_svg(
         last_i, last_val = pts[-1]
         svg.append(f'<circle cx="{x_pos(last_i):.1f}" cy="{y_pos(last_val):.1f}" r="4.0" fill="{color}" stroke="#f8fafc" stroke-width="1.2"/>')
 
-        # Overlay today's Nebius on-demand rate as a diamond on the right edge
+        nx = x_pos(n - 1)
+        ornn_raw = ornn.get(gpu_key, {}).get("settle")
+        ornn_px = float(ornn_raw) if ornn_raw is not None else None
+        if ornn_px is not None:
+            oy = y_pos(ornn_px)
+            svg.append(
+                f'<rect x="{nx - 3.8:.1f}" y="{oy - 3.8:.1f}" width="7.6" height="7.6" '
+                f'fill="#0f172a" stroke="{color}" stroke-width="1.8"/>'
+            )
+
         nb_px = nebius.get(gpu_key, {}).get("on_demand")
         if nb_px is not None:
-            nx = x_pos(n - 1)
             ny = y_pos(nb_px)
             svg.append(
                 f'<polygon points="{nx:.1f},{ny - 4.5:.1f} {nx + 4.5:.1f},{ny:.1f} {nx:.1f},{ny + 4.5:.1f} {nx - 4.5:.1f},{ny:.1f}" '
                 f'fill="#0f172a" stroke="{color}" stroke-width="1.8"/>'
             )
 
-        ly = legend_y + 20 + s_idx * 42
+        ly = legend_y + 20 + s_idx * 48
         svg.append(f'<line x1="{legend_x}" y1="{ly}" x2="{legend_x + 18}" y2="{ly}" stroke="{color}" stroke-width="2.6"/>')
         svg.append(f'<text x="{legend_x + 24}" y="{ly + 4}" fill="#f8fafc" font-size="12" font-weight="700">{short_lbl}</text>')
         svg.append(f'<text x="{width - 16}" y="{ly + 4}" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">${last_val:.2f}</text>')
-        if nb_px is not None:
+        if ornn_px is not None and nb_px is not None:
+            diff_pct = (nb_px / ornn_px - 1.0) * 100.0
+            diff_color = "#34d399" if diff_pct <= 0 else "#f59e0b"
+            svg.append(
+                f'<text x="{legend_x + 24}" y="{ly + 19}" fill="#94a3b8" font-size="9.5">OCPI ${ornn_px:.2f} · NBIS ${nb_px:.2f} '
+                f'<tspan fill="{diff_color}">({diff_pct:+.0f}%)</tspan></text>'
+            )
+        elif ornn_px is not None:
+            svg.append(
+                f'<text x="{legend_x + 24}" y="{ly + 19}" fill="#94a3b8" font-size="10">OCPI: ${ornn_px:.2f}</text>'
+            )
+        elif nb_px is not None:
             diff_pct = (nb_px / last_val - 1.0) * 100.0
             diff_color = "#34d399" if diff_pct <= 0 else "#f59e0b"
             svg.append(
@@ -775,7 +836,7 @@ def generate_trend_svg(
 
     svg.append(
         f'<text x="{pad_l + plot_w / 2:.1f}" y="{height - 12}" fill="#64748b" font-size="11" text-anchor="middle">'
-        "Lines: Gloom Public GPU Index (monthly backfill + daily) · Diamonds: Nebius On-Demand today</text>"
+        "Lines: Gloom Public GPU Index · Squares: Ornn OCPI today · Diamonds: Nebius OD today</text>"
     )
 
     doc = render_svg_document(
@@ -791,15 +852,257 @@ def generate_trend_svg(
     svg_path.write_text(doc, encoding="utf-8")
 
 
-def _fmt_px(val: float | None) -> str:
-    return f"${val:.2f}" if val is not None else "—"
+def generate_trend_svg(
+    market_rows: list[dict[str, str]],
+    nebius: dict[str, dict[str, float | None]],
+    svg_path: Path,
+    max_points: int = 90,
+    ornn_index: dict[str, dict[str, Any]] | None = None,
+) -> None:
+    """Generate a dual-panel SVG (Ornn OCPI 90D daily + Gloom list index), falling back to single-panel."""
+    ornn = ornn_index or {}
+    has_ornn_hist = any(
+        len(ornn.get(gpu_key, {}).get("history") or []) >= 2
+        for _col, gpu_key, _lbl, _color in MARKET_CHART_SERIES
+    )
+    if not has_ornn_hist:
+        _render_single_panel_svg(market_rows, nebius, ornn, svg_path, max_points=max_points)
+        return
+
+    width, height = 920, 640
+    pad_l, pad_r = 62, 258
+    plot_w = width - pad_l - pad_r
+    legend_x = pad_l + plot_w + 18
+
+    def _fmt_short_date(iso: str, monthly: bool = False) -> str:
+        try:
+            d = dt.datetime.strptime(iso, "%Y-%m-%d")
+            return d.strftime("%b '%y") if monthly else d.strftime("%b %d")
+        except ValueError:
+            return iso[5:] if len(iso) >= 10 else iso
+
+    svg: list[str] = []
+
+    # ---- Top Panel: Ornn OCPI 90-Day Daily Transacted Trend ----
+    top_y, top_h = 56, 236
+    ornn_dates = sorted(
+        {
+            ts
+            for _col, gpu_key, _lbl, _color in MARKET_CHART_SERIES
+            for ts, _v in (ornn.get(gpu_key, {}).get("history") or [])
+        }
+    )[-max_points:]
+    ornn_n = len(ornn_dates)
+    ornn_date_idx = {d: i for i, d in enumerate(ornn_dates)}
+
+    top_vals: list[float] = []
+    top_series: list[tuple[str, str, str, list[tuple[int, float]]]] = []
+    for _col, gpu_key, short_lbl, color in MARKET_CHART_SERIES:
+        pts: list[tuple[int, float]] = []
+        for ts, v in (ornn.get(gpu_key, {}).get("history") or []):
+            if ts in ornn_date_idx and v is not None and v > 0:
+                fv = float(v)
+                pts.append((ornn_date_idx[ts], fv))
+                top_vals.append(fv)
+        nb_px = nebius.get(gpu_key, {}).get("on_demand")
+        if nb_px is not None:
+            top_vals.append(float(nb_px))
+        if pts:
+            top_series.append((gpu_key, short_lbl, color, pts))
+
+    top_ymax = max(top_vals) if top_vals else 12.0
+    top_ytop = max(4.0, float(int(top_ymax) + 2))
+
+    def top_x(i: int) -> float:
+        return pad_l + plot_w / 2.0 if ornn_n <= 1 else pad_l + (i / (ornn_n - 1)) * plot_w
+
+    def top_y_pos(val: float) -> float:
+        return top_y + top_h - (val / top_ytop) * top_h
+
+    ornn_span = f"{ornn_dates[0]} to {ornn_dates[-1]}" if ornn_n >= 2 else (ornn_dates[0] if ornn_dates else "N/A")
+    svg.append(f'<text x="{pad_l}" y="26" fill="#f8fafc" font-size="16" font-weight="700">Ornn OCPI 90-Day Transacted GPU Clearing Trend ($/GPU-hr)</text>')
+    svg.append(f'<text x="{pad_l}" y="43" fill="#94a3b8" font-size="11">Window: {ornn_span} ({ornn_n}d settled trades) · Diamonds: Nebius OD today</text>')
+
+    for step in range(6):
+        val = top_ytop * (step / 5)
+        yp = top_y_pos(val)
+        dash = "" if step == 0 else ' stroke-dasharray="3,4"'
+        svg.append(f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" stroke="#1e293b" stroke-width="1"{dash}/>')
+        svg.append(f'<text x="{pad_l - 10}" y="{yp + 4:.1f}" fill="#94a3b8" font-size="11" text-anchor="end">${val:.0f}</text>')
+
+    svg.append(f'<line x1="{pad_l}" y1="{top_y}" x2="{pad_l}" y2="{top_y + top_h}" stroke="#334155" stroke-width="1.2"/>')
+    svg.append(f'<line x1="{pad_l}" y1="{top_y + top_h}" x2="{pad_l + plot_w}" y2="{top_y + top_h}" stroke="#334155" stroke-width="1.2"/>')
+
+    top_ticks = [0] if ornn_n == 1 else sorted({round(i * (ornn_n - 1) / (min(6, ornn_n) - 1)) for i in range(min(6, ornn_n))})
+    for idx in top_ticks:
+        xp = top_x(idx)
+        svg.append(f'<line x1="{xp:.1f}" y1="{top_y + top_h}" x2="{xp:.1f}" y2="{top_y + top_h + 5}" stroke="#475569" stroke-width="1"/>')
+        svg.append(f'<text x="{xp:.1f}" y="{top_y + top_h + 20}" fill="#94a3b8" font-size="11" text-anchor="middle">{_fmt_short_date(ornn_dates[idx])}</text>')
+
+    top_leg_y = top_y + 18
+    svg.append(f'<text x="{legend_x}" y="{top_leg_y - 6}" fill="#94a3b8" font-size="10" font-weight="600">ORNN OCPI (1D / 1W / 1M)</text>')
+    for s_idx, (gpu_key, short_lbl, color, pts) in enumerate(top_series):
+        if len(pts) >= 2:
+            poly = " ".join(f"{top_x(i):.1f},{top_y_pos(v):.1f}" for i, v in pts)
+            svg.append(f'<polyline fill="none" stroke="{color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="{poly}"/>')
+        last_i, last_val = pts[-1]
+        svg.append(f'<circle cx="{top_x(last_i):.1f}" cy="{top_y_pos(last_val):.1f}" r="4.0" fill="{color}" stroke="#f8fafc" stroke-width="1.2"/>')
+
+        nb_px = nebius.get(gpu_key, {}).get("on_demand")
+        if nb_px is not None:
+            nx = top_x(ornn_n - 1)
+            ny = top_y_pos(float(nb_px))
+            svg.append(
+                f'<polygon points="{nx:.1f},{ny - 4.5:.1f} {nx + 4.5:.1f},{ny:.1f} {nx:.1f},{ny + 4.5:.1f} {nx - 4.5:.1f},{ny:.1f}" '
+                f'fill="#0f172a" stroke="{color}" stroke-width="1.8"/>'
+            )
+
+        od = ornn.get(gpu_key) or {}
+        d1_s = _fmt_signed_pct(od.get("chg_1d"))
+        d7_s = _fmt_signed_pct(od.get("chg_7d"))
+        d30_v = od.get("chg_30d")
+        d30_s = _fmt_signed_pct(d30_v)
+        d30_col = _delta_color(d30_v)
+
+        ly = top_leg_y + 20 + s_idx * 50
+        svg.append(f'<line x1="{legend_x}" y1="{ly}" x2="{legend_x + 18}" y2="{ly}" stroke="{color}" stroke-width="2.6"/>')
+        svg.append(f'<text x="{legend_x + 24}" y="{ly + 4}" fill="#f8fafc" font-size="12" font-weight="700">{short_lbl}</text>')
+        svg.append(f'<text x="{width - 16}" y="{ly + 4}" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">${last_val:.2f}</text>')
+        svg.append(
+            f'<text x="{legend_x + 24}" y="{ly + 19}" fill="#94a3b8" font-size="9.5">1D {d1_s} · 1W {d7_s} · 1M '
+            f'<tspan fill="{d30_col}" font-weight="600">{d30_s}</tspan></text>'
+        )
+
+    # Panel divider
+    svg.append('<line x1="20" y1="330" x2="900" y2="330" stroke="#1e293b" stroke-width="1"/>')
+
+    # ---- Bottom Panel: Gloom Long-Horizon Posted List Index ----
+    bot_y, bot_h = 382, 204
+    recent = market_rows[-max_points:]
+    m_dates = [r["date"] for r in recent]
+    m_n = len(m_dates)
+
+    bot_vals: list[float] = []
+    bot_series: list[tuple[str, str, str, list[tuple[int, float]]]] = []
+    for col, gpu_key, short_lbl, color in MARKET_CHART_SERIES:
+        pts = []
+        for idx, r in enumerate(recent):
+            raw = (r.get(col) or "").strip()
+            if raw:
+                try:
+                    v = float(raw)
+                    pts.append((idx, v))
+                    bot_vals.append(v)
+                except ValueError:
+                    pass
+        nb_px = nebius.get(gpu_key, {}).get("on_demand")
+        if nb_px is not None:
+            bot_vals.append(float(nb_px))
+        ornn_px = ornn.get(gpu_key, {}).get("settle")
+        if ornn_px is not None:
+            bot_vals.append(float(ornn_px))
+        if pts:
+            bot_series.append((gpu_key, short_lbl, color, pts))
+
+    bot_ymax = max(bot_vals) if bot_vals else 11.0
+    bot_ytop = max(4.0, float(int(bot_ymax) + 2))
+
+    def bot_x(i: int) -> float:
+        return pad_l + plot_w / 2.0 if m_n <= 1 else pad_l + (i / (m_n - 1)) * plot_w
+
+    def bot_y_pos(val: float) -> float:
+        return bot_y + bot_h - (val / bot_ytop) * bot_h
+
+    m_span = f"{m_dates[0][:7]} to {m_dates[-1]}" if m_n >= 2 else (m_dates[0] if m_dates else "N/A")
+    svg.append(f'<text x="{pad_l}" y="356" fill="#f8fafc" font-size="14" font-weight="700">Gloom Multi-Cloud Posted List Index (Long-Horizon Backdrop)</text>')
+    svg.append(f'<text x="{pad_l}" y="372" fill="#94a3b8" font-size="11">Window: {m_span} ({m_n} pts) · Gloom List Index vs. Ornn OCPI &amp; Nebius</text>')
+
+    for step in range(5):
+        val = bot_ytop * (step / 4)
+        yp = bot_y_pos(val)
+        dash = "" if step == 0 else ' stroke-dasharray="3,4"'
+        svg.append(f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" stroke="#1e293b" stroke-width="1"{dash}/>')
+        svg.append(f'<text x="{pad_l - 10}" y="{yp + 4:.1f}" fill="#94a3b8" font-size="11" text-anchor="end">${val:.0f}</text>')
+
+    svg.append(f'<line x1="{pad_l}" y1="{bot_y}" x2="{pad_l}" y2="{bot_y + bot_h}" stroke="#334155" stroke-width="1.2"/>')
+    svg.append(f'<line x1="{pad_l}" y1="{bot_y + bot_h}" x2="{pad_l + plot_w}" y2="{bot_y + bot_h}" stroke="#334155" stroke-width="1.2"/>')
+
+    if m_n > 0:
+        bot_ticks = [0] if m_n == 1 else sorted({round(i * (m_n - 1) / (min(6, m_n) - 1)) for i in range(min(6, m_n))})
+        for idx in bot_ticks:
+            xp = bot_x(idx)
+            d_lbl = _fmt_short_date(m_dates[idx], recent[idx].get("granularity", "daily") == "monthly")
+            svg.append(f'<line x1="{xp:.1f}" y1="{bot_y + bot_h}" x2="{xp:.1f}" y2="{bot_y + bot_h + 5}" stroke="#475569" stroke-width="1"/>')
+            svg.append(f'<text x="{xp:.1f}" y="{bot_y + bot_h + 20}" fill="#94a3b8" font-size="11" text-anchor="middle">{d_lbl}</text>')
+
+    bot_leg_y = bot_y + 18
+    svg.append(f'<text x="{legend_x}" y="{bot_leg_y - 6}" fill="#94a3b8" font-size="10" font-weight="600">MARKET INDEX · OCPI · NEBIUS</text>')
+    for s_idx, (gpu_key, short_lbl, color, pts) in enumerate(bot_series):
+        if len(pts) >= 2:
+            poly = " ".join(f"{bot_x(i):.1f},{bot_y_pos(v):.1f}" for i, v in pts)
+            svg.append(f'<polyline fill="none" stroke="{color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="{poly}"/>')
+        last_i, last_val = pts[-1]
+        svg.append(f'<circle cx="{bot_x(last_i):.1f}" cy="{bot_y_pos(last_val):.1f}" r="3.8" fill="{color}" stroke="#f8fafc" stroke-width="1.2"/>')
+
+        nx = bot_x(m_n - 1)
+        ornn_raw = ornn.get(gpu_key, {}).get("settle")
+        ornn_px = float(ornn_raw) if ornn_raw is not None else None
+        if ornn_px is not None:
+            oy = bot_y_pos(ornn_px)
+            svg.append(f'<rect x="{nx - 3.6:.1f}" y="{oy - 3.6:.1f}" width="7.2" height="7.2" fill="#0f172a" stroke="{color}" stroke-width="1.8"/>')
+        nb_px = nebius.get(gpu_key, {}).get("on_demand")
+        if nb_px is not None:
+            ny = bot_y_pos(float(nb_px))
+            svg.append(
+                f'<polygon points="{nx:.1f},{ny - 4.2:.1f} {nx + 4.2:.1f},{ny:.1f} {nx:.1f},{ny + 4.2:.1f} {nx - 4.2:.1f},{ny:.1f}" '
+                f'fill="#0f172a" stroke="{color}" stroke-width="1.8"/>'
+            )
+
+        ly = bot_leg_y + 20 + s_idx * 44
+        svg.append(f'<line x1="{legend_x}" y1="{ly}" x2="{legend_x + 18}" y2="{ly}" stroke="{color}" stroke-width="2.4"/>')
+        svg.append(f'<text x="{legend_x + 24}" y="{ly + 4}" fill="#f8fafc" font-size="12" font-weight="700">{short_lbl}</text>')
+        svg.append(f'<text x="{width - 16}" y="{ly + 4}" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">${last_val:.2f}</text>')
+        if ornn_px is not None and nb_px is not None:
+            diff_pct = (float(nb_px) / ornn_px - 1.0) * 100.0
+            diff_color = "#34d399" if diff_pct <= 0 else "#f59e0b"
+            svg.append(
+                f'<text x="{legend_x + 24}" y="{ly + 19}" fill="#94a3b8" font-size="9.5">OCPI ${ornn_px:.2f} · NBIS ${float(nb_px):.2f} '
+                f'<tspan fill="{diff_color}">({diff_pct:+.0f}%)</tspan></text>'
+            )
+        elif ornn_px is not None:
+            svg.append(f'<text x="{legend_x + 24}" y="{ly + 19}" fill="#94a3b8" font-size="9.5">OCPI: ${ornn_px:.2f}</text>')
+        elif nb_px is not None:
+            diff_pct = (float(nb_px) / last_val - 1.0) * 100.0
+            diff_color = "#34d399" if diff_pct <= 0 else "#f59e0b"
+            svg.append(
+                f'<text x="{legend_x + 24}" y="{ly + 19}" fill="#94a3b8" font-size="9.5">Nebius: ${float(nb_px):.2f} '
+                f'<tspan fill="{diff_color}">({diff_pct:+.1f}%)</tspan></text>'
+            )
+
+    svg.append(
+        f'<text x="{pad_l + plot_w / 2:.1f}" y="{height - 12}" fill="#64748b" font-size="11" text-anchor="middle">'
+        "Top: Ornn OCPI daily transacted settles · Bottom: Gloom list index · Squares: OCPI · Diamonds: Nebius OD</text>"
+    )
+
+    doc = render_svg_document(
+        width,
+        height,
+        svg,
+        background="#0f172a",
+        radius=12,
+        stroke="#1e293b",
+        extra_attrs='font-family="-apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, sans-serif"',
+    )
+    svg_path.parent.mkdir(parents=True, exist_ok=True)
+    svg_path.write_text(doc, encoding="utf-8")
 
 
 COVERAGE_BOUNDARY = [
-    "- **Multi-Year Reserved / Take-or-Pay Cluster Pricing (Invisible):** Public pages only show on-demand / spot list rates and Gloom clearing proxies; hyperscaler and frontier-lab 3–5 year bare-metal cluster deals (10k+ GPUs) trade at negotiated discounts that do not print publicly.",
+    "- **Multi-Year Reserved / Take-or-Pay Cluster Pricing (Invisible):** Ornn OCPI transacted neocloud settles (daily settle; free tier capped at 90D history), Gloom multi-cloud list/settle proxies, and Nebius/CoreWeave public rate cards do not observe hyperscaler or frontier-lab 3–5 year bare-metal cluster deals (10k+ GPUs) traded at negotiated discounts.",
     "- **Real Fleet Utilization, Queue Depth & Sell-Through (Invisible):** List prices can stay sticky even while actual cluster utilization softens (or firm only on thin spot inventory); true utilization, idle GPU hours, and GPU-hour gross margins only surface quarterly in earnings or channel checks.",
     "- **All-In Networking, Storage & Egress Bundling (Excluded):** Per-GPU-hour headline rates exclude InfiniBand/RoCE fabric, NVMe storage, egress fees, and managed Slurm/Kubernetes attach that drive realized neocloud ARPU.",
-    "- **Financing Cost & Depreciation Spreads (Not Modeled):** Spot rental rates alone do not show neocloud ROIC without pairing against GPU-backed SPV debt coupons, power/PUE costs, and depreciation schedules (cross-check `ai-credit` for funding stress).",
+    "- **Financing Cost & Depreciation Spreads (Not Modeled):** Spot and transacted rental rates alone do not show neocloud ROIC without pairing against GPU-backed SPV debt coupons, power/PUE costs, and depreciation schedules (cross-check `ai-credit` for funding stress).",
+    "- **Inference Token Mix, Volume & Direct Enterprise Spend (Ornn OTPI Blind Spots):** Ornn OTPI reflects OpenRouter paid API router activity (free tier: trailing 90D window, 4 frontier labs + 11-lab Closed/Open composites); it is **not mix-purged** (single-day swings reflect flagship vs. mini/flash routing or output/input share shifts rather than list-price cuts — monitor 5D-median trends), omits token volume and request intensity (paid `OTVI`/`WCI`), and does not observe direct enterprise AWS Bedrock / Azure / Vertex committed contracts or consumer subscriptions.",
 ]
 
 
@@ -857,52 +1160,35 @@ def _build_gloom_index_rows(
 def _build_provider_rows(
     nebius: dict[str, dict[str, float | None]],
     coreweave: dict[str, dict[str, float | None]],
-    lambda_data: dict[str, Any],
-    runpod: dict[str, dict[str, float | None]],
-    vast: dict[str, dict[str, Any]],
 ) -> list[dict[str, str]]:
-    lam_od = lambda_data.get("on_demand", {})
     provider_rows: list[dict[str, str]] = []
-    for gpu in ["B300", "B200", "H200 SXM", "H100 SXM", "H100 PCIe", "A100 SXM", "L40S"]:
+    for gpu in ["B300", "B200", "H200 SXM", "H100 SXM", "A100 SXM", "L40S"]:
         nb = nebius.get(gpu, {})
         cw = coreweave.get(gpu, {})
-        lam_px = lam_od.get(gpu)
-        rp = runpod.get(gpu, {})
-        va = vast.get(gpu, {})
-        if not nb and not cw and lam_px is None and not rp and not va:
+        if not nb and not cw:
             continue
-        nb_od = f"**${nb['on_demand']:.2f}**" if nb.get("on_demand") is not None else "—"
-        if cw.get("on_demand") is not None:
-            cw_str = f"${cw['on_demand']:.2f}" + (f" (${cw['spot']:.2f})" if cw.get("spot") is not None else "")
+        nb_px = nb.get("on_demand")
+        cw_od = cw.get("on_demand")
+        nb_od = f"**${nb_px:.2f}**" if nb_px is not None else "—"
+        if cw_od is not None:
+            cw_str = f"${cw_od:.2f}" + (f" (${cw['spot']:.2f})" if cw.get("spot") is not None else "")
         elif cw.get("spot") is not None:
             cw_str = f"— (${cw['spot']:.2f} spot)"
         else:
             cw_str = "—"
-        if va:
-            va_px = f"**${va['median']:.2f}** (${va['min']:.2f})"
-            va_cnt = f"{va['avail_gpus']:,} ({va['offers']})"
-        else:
-            va_px = "—"
-            va_cnt = "—"
+        nb_vs_cw = f"**{(nb_px / cw_od - 1.0) * 100.0:+.1f}%**" if (nb_px is not None and cw_od) else "—"
         provider_rows.append(
             {
                 "gpu": gpu,
                 "nb_od": nb_od,
                 "cw_str": cw_str,
-                "lam_str": _fmt_px(lam_px),
-                "rp_sec": _fmt_px(rp.get("secure")),
-                "va_px": va_px,
-                "va_cnt": va_cnt,
+                "nb_vs_cw": nb_vs_cw,
             }
         )
     return provider_rows
 
 
-def _build_reserved_lines(
-    coreweave: dict[str, dict[str, float | None]],
-    lambda_data: dict[str, Any],
-) -> list[str]:
-    lam_res = lambda_data.get("reserved", {})
+def _build_reserved_lines(coreweave: dict[str, dict[str, float | None]]) -> list[str]:
     gb200 = coreweave.get("GB200 NVL72", {})
     gb300 = coreweave.get("GB300 NVL72", {})
     res_lines: list[str] = []
@@ -912,38 +1198,208 @@ def _build_reserved_lines(
         res_lines.append(f"- **CoreWeave `GB200 NVL72` (per GPU):** {od_s}" + (f" · {sp_s}" if sp_s else ""))
     if gb300 and gb300.get("spot"):
         res_lines.append(f"- **CoreWeave `GB300 NVL72` (per GPU):** Contact sales OD · **${gb300['spot']:.2f}/GPU-hr** Spot")
-    for gpu_k in ["B200", "H100 SXM"]:
-        tiers = lam_res.get(gpu_k, [])
-        if tiers:
-            tier_str = " · ".join(f"{t['gpus']} GPUs: **{t['price']}**" for t in tiers)
-            res_lines.append(f"- **Lambda Reserved `{gpu_k}` (2w–1yr):** {tier_str}")
     return res_lines
+
+
+def _build_ornn_rows(
+    ornn_index: dict[str, dict[str, Any]],
+    gloom_index: dict[str, dict[str, Any]],
+    nebius: dict[str, dict[str, float | None]],
+) -> tuple[list[dict[str, str]], str]:
+    rows: list[dict[str, str]] = []
+    if not ornn_index:
+        return rows, ""
+    as_of = next((str(v.get("date") or "") for v in ornn_index.values() if v.get("date")), "")
+    for canon, _api_name, bbg in ORNN_ALL_GPUS:
+        od = ornn_index.get(canon)
+        if not od or od.get("settle") is None:
+            continue
+        settle = float(od["settle"])
+        g_settle = gloom_index.get(canon, {}).get("settle_latest")
+        nb_od = nebius.get(canon, {}).get("on_demand")
+        vs_gloom = f"{(settle / g_settle - 1.0) * 100.0:+.1f}%" if g_settle else "—"
+        vs_nb = f"**{(nb_od / settle - 1.0) * 100.0:+.1f}%**" if nb_od else "—"
+        chg_30d = od.get("chg_30d")
+        chg_30d_s = f"**{chg_30d:+.1f}%**" if chg_30d is not None else "—"
+        # Include `/hr` inside `**...**` so web/server.js extractSummaryMetrics skips Ornn and matches Nebius.
+        rows.append(
+            {
+                "gpu": canon,
+                "settle": f"**${settle:.2f}/hr**",
+                "chg_1d": _fmt_signed_pct(od.get("chg_1d")),
+                "chg_7d": _fmt_signed_pct(od.get("chg_7d")),
+                "chg_30d": chg_30d_s,
+                "chg_90d": _fmt_signed_pct(od.get("chg_90d")),
+                "vs_gloom": vs_gloom,
+                "vs_nebius": vs_nb,
+                "bbg": f"`{bbg}`" if bbg else "—",
+            }
+        )
+    return rows, as_of
+
+
+def _history_span_days(history: list[tuple[str, float]]) -> int:
+    if len(history) < 2:
+        return 0
+    try:
+        return (dt.date.fromisoformat(history[-1][0][:10]) - dt.date.fromisoformat(history[0][0][:10])).days
+    except ValueError:
+        return 0
+
+
+def _build_otpi_section(ornn_otpi: dict[str, Any] | None) -> tuple[list[dict[str, str]], str, str]:
+    if not ornn_otpi:
+        return [], "", ""
+    classes = ornn_otpi.get("classes") or {}
+    labs = ornn_otpi.get("labs") or {}
+    as_of = str(ornn_otpi.get("date") or "")
+    rows: list[dict[str, str]] = []
+
+    for cls_key, label, default_cov in ORNN_OTPI_CLASSES:
+        entry = classes.get(cls_key)
+        if not entry or entry.get("latest") is None:
+            continue
+        val = float(entry["latest"])
+        med = float(entry.get("med_5d") if entry.get("med_5d") is not None else val)
+        c30 = entry.get("chg_30d")
+        lp = entry.get("labs_priced")
+        if lp:
+            cov = f"{lp} closed labs" if cls_key == "closed" else f"{lp} open-weight labs"
+        else:
+            cov = default_cov
+        rows.append(
+            {
+                "name": label,
+                "latest": f"**${val:.4f}/Mtok**",
+                "med_5d": f"${med:.4f}",
+                "chg_7d": _fmt_signed_pct(entry.get("chg_7d")),
+                "chg_30d": f"**{c30:+.1f}%**" if c30 is not None else "—",
+                "chg_90d": _fmt_signed_pct(entry.get("chg_90d")),
+                "coverage": cov,
+            }
+        )
+
+    for lab_key, label, cov in ORNN_OTPI_LABS:
+        entry = labs.get(lab_key)
+        if not entry or entry.get("latest") is None:
+            continue
+        val = float(entry["latest"])
+        med = float(entry.get("med_5d") if entry.get("med_5d") is not None else val)
+        c30 = entry.get("chg_30d")
+        rows.append(
+            {
+                "name": label,
+                "latest": f"**${val:.4f}/Mtok**",
+                "med_5d": f"${med:.4f}",
+                "chg_7d": _fmt_signed_pct(entry.get("chg_7d")),
+                "chg_30d": f"**{c30:+.1f}%**" if c30 is not None else "—",
+                "chg_90d": _fmt_signed_pct(entry.get("chg_90d")),
+                "coverage": cov,
+            }
+        )
+
+    otpi_summary = ""
+    closed = classes.get("closed") or {}
+    open_c = classes.get("open") or {}
+    c_med5 = closed.get("med_5d")
+    o_med5 = open_c.get("med_5d")
+    c_lat = closed.get("latest")
+    o_lat = open_c.get("latest")
+    if c_med5 and o_med5 and c_lat and o_lat and float(o_med5) > 0 and float(o_lat) > 0:
+        ratio_5d = float(c_med5) / float(o_med5)
+        ratio_spot = float(c_lat) / float(o_lat)
+        c_hist = closed.get("history") or []
+        o_hist = open_c.get("history") or []
+        ratio_3m: float | None = None
+        if _history_span_days(c_hist) >= 85 and _history_span_days(o_hist) >= 85:
+            c_base = statistics.median(v for _, v in c_hist[:5]) if len(c_hist) >= 10 else float(c_hist[0][1])
+            o_base = statistics.median(v for _, v in o_hist[:5]) if len(o_hist) >= 10 else float(o_hist[0][1])
+            if o_base > 0:
+                ratio_3m = c_base / o_base
+
+        c_30 = closed.get("chg_30d")
+        o_30 = open_c.get("chg_30d")
+        o_90 = open_c.get("chg_90d")
+        if c_30 is not None and c_30 <= -15.0:
+            regime_note = (
+                "Frontier Warning — closed-lab token pricing compressing sharply alongside compute; "
+                "verify frontier demand elasticity"
+            )
+        elif (
+            c_30 is not None
+            and c_30 >= -5.0
+            and ((o_30 is not None and o_30 <= -8.0) or (o_90 is not None and o_90 <= -20.0))
+        ):
+            regime_note = (
+                "Bifurcated — closed-lab frontier pricing resilient while open-weight inference deflates "
+                "(supports Blackwell moat over legacy spot)"
+            )
+        elif c_30 is not None and c_30 >= 0.0:
+            regime_note = "Firm — closed-lab inference pricing stable to rising"
+        else:
+            regime_note = "Softening — modest closed-lab token price drift; monitor alongside Blackwell OCPI"
+
+        otpi_summary = (
+            f"**Closed / Open Frontier Premium:** **{ratio_5d:.1f}×** (5D med; spot {ratio_spot:.1f}×"
+            + (f", vs. **{ratio_3m:.1f}×** 3M ago" if ratio_3m else "")
+            + f") — *{regime_note}.*"
+        )
+
+    return rows, as_of, otpi_summary
 
 
 def _build_pricing_signals(
     nebius: dict[str, dict[str, float | None]],
     coreweave: dict[str, dict[str, float | None]],
-    vast: dict[str, dict[str, Any]],
     gloom_index: dict[str, dict[str, Any]],
+    ornn_index: dict[str, dict[str, Any]] | None = None,
+    ornn_otpi: dict[str, Any] | None = None,
 ) -> list[str]:
     signals: list[str] = []
+    ornn = ornn_index or {}
     for gpu in ["B300", "B200", "H200 SXM", "H100 SXM"]:
         nb_od = nebius.get(gpu, {}).get("on_demand")
         cw_od = coreweave.get(gpu, {}).get("on_demand")
-        va_med = vast.get(gpu, {}).get("median")
         mkt_idx = gloom_index.get(gpu, {}).get("latest")
         settle = gloom_index.get(gpu, {}).get("settle_latest")
+        ornn_data = ornn.get(gpu, {})
+        ornn_px = ornn_data.get("settle")
         parts: list[str] = []
         if nb_od and cw_od:
             parts.append(f"Nebius vs CoreWeave: **{(nb_od / cw_od - 1.0) * 100.0:+.1f}%**")
+        if nb_od and ornn_px:
+            parts.append(f"vs Ornn OCPI: **{(nb_od / ornn_px - 1.0) * 100.0:+.1f}%**")
         if nb_od and mkt_idx:
-            parts.append(f"vs Market Index: **{(nb_od / mkt_idx - 1.0) * 100.0:+.1f}%**")
+            parts.append(f"vs Gloom Index: **{(nb_od / mkt_idx - 1.0) * 100.0:+.1f}%**")
         if settle and mkt_idx:
-            parts.append(f"List→Settle: **{(settle / mkt_idx - 1.0) * 100.0:+.1f}%**")
-        if nb_od and va_med:
-            parts.append(f"Vast spot vs Nebius: **{(va_med / nb_od - 1.0) * 100.0:+.1f}%**")
+            parts.append(f"Gloom List→Settle: **{(settle / mkt_idx - 1.0) * 100.0:+.1f}%**")
+        delta_bits: list[str] = []
+        if ornn_data.get("chg_1d") is not None:
+            delta_bits.append(f"1D {ornn_data['chg_1d']:+.1f}%")
+        if ornn_data.get("chg_7d") is not None:
+            delta_bits.append(f"1W {ornn_data['chg_7d']:+.1f}%")
+        if ornn_data.get("chg_30d") is not None:
+            delta_bits.append(f"1M **{ornn_data['chg_30d']:+.1f}%**")
+        if delta_bits:
+            parts.append("Ornn Δ: " + " / ".join(delta_bits))
         if parts:
             signals.append(f"- **{gpu}:** " + " · ".join(parts))
+    otpi_classes = (ornn_otpi or {}).get("classes") or {}
+    closed = otpi_classes.get("closed") or {}
+    open_c = otpi_classes.get("open") or {}
+    c_med5 = closed.get("med_5d")
+    o_med5 = open_c.get("med_5d")
+    if c_med5 and o_med5 and float(o_med5) > 0:
+        ratio_5d = float(c_med5) / float(o_med5)
+        c30 = _fmt_signed_pct(closed.get("chg_30d"))
+        c90 = _fmt_signed_pct(closed.get("chg_90d"))
+        o30 = _fmt_signed_pct(open_c.get("chg_30d"))
+        o90 = _fmt_signed_pct(open_c.get("chg_90d"))
+        signals.append(
+            f"- **Inference Output (Ornn OTPI 5D Med):** Closed **${float(c_med5):.4f}/Mtok** "
+            f"(1M {c30} / 3M {c90}) vs Open **${float(o_med5):.4f}/Mtok** "
+            f"(1M {o30} / 3M {o90}) · Closed/Open moat **{ratio_5d:.1f}×**"
+        )
     return signals
 
 
@@ -983,29 +1439,101 @@ def _pct_col_drift(
     return round(((lat_v / prev_v) - 1.0) * 100.0, 1)
 
 
+def _ornn_smoothed_30d_drift(
+    series: list[tuple[str, float]],
+    *,
+    target_days: int = 30,
+    window: int = 5,
+) -> float | None:
+    """Compute 5D-median-smoothed ~30D % drift to suppress single-day holiday/thin-deal ticks."""
+    dated: list[tuple[dt.date, float]] = []
+    for ds, val in series:
+        if val <= 0:
+            continue
+        try:
+            dated.append((dt.date.fromisoformat(ds[:10]), float(val)))
+        except ValueError:
+            continue
+    dated.sort(key=lambda x: x[0])
+    if len(dated) >= 10:
+        cur_med = statistics.median(v for _, v in dated[-window:])
+        lat_d = dated[-1][0]
+        cands = [
+            (abs((lat_d - dated[i][0]).days - target_days), i)
+            for i in range(len(dated) - window)
+            if 14 <= (lat_d - dated[i][0]).days <= 65
+        ]
+        if not cands:
+            return None
+        _, idx = min(cands, key=lambda x: x[0])
+        prev_slice = dated[max(0, idx - window + 1) : idx + 1]
+        prev_med = statistics.median(v for _, v in prev_slice)
+        if prev_med <= 0:
+            return None
+        return round(((cur_med / prev_med) - 1.0) * 100.0, 1)
+    if len(dated) >= 2:
+        raw = _compute_series_pct_chg([(d.isoformat(), v) for d, v in dated], target_days)
+        return round(raw, 1) if raw is not None else None
+    return None
+
+
 def evaluate_gpu_collateral_regime(
     gloom_index: dict[str, dict[str, Any]],
     history_rows: list[dict[str, str]],
     market_rows: list[dict[str, str]],
+    ornn_index: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Classify GPU rental collateral regime per docs/specs/pm-decision-framework.md §4.1."""
+    ornn = ornn_index or {}
+    benchmark_gpus = ("B300", "B200", "H100 SXM")
     settle_drifts: list[float] = []
-    settle_cols = (("settle_b300", "B300"), ("settle_b200", "B200"), ("settle_h100", "H100 SXM"))
-    valid_hist_days = sum(1 for r in history_rows if any(parse_float(r.get(c)) for c, _ in settle_cols))
-    if valid_hist_days >= 5:
-        for col, _lbl in settle_cols:
+    drift_source = ""
+
+    # Priority 1: Ornn OCPI 5D-median smoothed 30D clearing drift (transacted neocloud deals)
+    has_ornn_data = any(
+        (ornn.get(k) or {}).get("settle") is not None and float((ornn.get(k) or {})["settle"]) > 0
+        for k in benchmark_gpus
+    )
+    for gpu_key in benchmark_gpus:
+        od = ornn.get(gpu_key) or {}
+        hist = od.get("history") or []
+        d: float | None = None
+        if hist:
+            d = _ornn_smoothed_30d_drift(hist, target_days=30, window=5)
+        elif od.get("chg_30d") is not None:
+            d = round(float(od["chg_30d"]), 1)
+        if d is not None:
+            settle_drifts.append(d)
+    if settle_drifts:
+        drift_source = "Ornn OCPI 30D"
+
+    # Priority 2: CSV clearing drift (prefer ornn_* >= 5d, else Gloom settle_* >= 5d)
+    if not settle_drifts and history_rows:
+        ornn_cols = (("ornn_b300", "B300"), ("ornn_b200", "B200"), ("ornn_h100", "H100 SXM"))
+        settle_cols = (("settle_b300", "B300"), ("settle_b200", "B200"), ("settle_h100", "H100 SXM"))
+        valid_ornn_days = sum(1 for r in history_rows if any(parse_float(r.get(c)) for c, _ in ornn_cols))
+        valid_settle_days = sum(1 for r in history_rows if any(parse_float(r.get(c)) for c, _ in settle_cols))
+        cols_to_use = ornn_cols if valid_ornn_days >= 5 else (settle_cols if valid_settle_days >= 5 else ())
+        for col, _lbl in cols_to_use:
             d = _pct_col_drift(history_rows, col, min_days=5, max_days=65, target_days=30)
             if d is not None:
                 settle_drifts.append(d)
+        if settle_drifts:
+            drift_source = "CSV Settle 30D"
+
+    # Priority 3: Gloom multi-cloud posted list index fallback
     if not settle_drifts and market_rows:
         for col in ("b300_idx", "b200_idx", "h100_idx"):
             d = _pct_col_drift(market_rows, col, min_days=14, max_days=65, target_days=30)
             if d is not None:
                 settle_drifts.append(d)
+        if settle_drifts:
+            drift_source = "Gloom Index 30D"
 
+    # Keep List→Settle strictly same-vendor (Gloom only) to avoid cross-vendor basis distortion
     lts_vals: list[float] = []
     has_gloom_data = False
-    for gpu_key in ("B300", "B200", "H100 SXM"):
+    for gpu_key in benchmark_gpus:
         gd = gloom_index.get(gpu_key) or {}
         lat = gd.get("latest")
         st = gd.get("settle_latest")
@@ -1019,18 +1547,20 @@ def evaluate_gpu_collateral_regime(
     worst_drift = min(settle_drifts) if settle_drifts else None
     worst_lts = min(lts_vals) if lts_vals else None
 
-    if not has_gloom_data and not settle_drifts:
+    if not has_gloom_data and not has_ornn_data and not settle_drifts:
         return {
             "regime": "DATA UNAVAILABLE",
-            "detail": "Freeze new ai_neocloud adds (fail-closed) — Gloom index/settle and history drifts unavailable.",
+            "detail": "Freeze new ai_neocloud adds (fail-closed) — Ornn OCPI, Gloom index/settle, and history drifts unavailable.",
             "impaired": False,
             "worst_drift_pct": None,
             "worst_lts_pct": None,
+            "drift_source": "",
         }
 
     parts: list[str] = []
     if worst_drift is not None:
-        parts.append(f"worst ~30D drift {worst_drift:+.1f}%")
+        src_tag = f" [{drift_source}]" if drift_source else ""
+        parts.append(f"worst ~30D drift {worst_drift:+.1f}%{src_tag}")
     if worst_lts is not None:
         parts.append(f"worst List→Settle {worst_lts:+.1f}%")
     metric_s = " · ".join(parts) if parts else "building ≥5d clearing-settle history"
@@ -1042,6 +1572,7 @@ def evaluate_gpu_collateral_regime(
             "impaired": True,
             "worst_drift_pct": worst_drift,
             "worst_lts_pct": worst_lts,
+            "drift_source": drift_source,
         }
     if (worst_drift is not None and worst_drift <= -5.0) or (worst_lts is not None and worst_lts <= -20.0):
         return {
@@ -1050,6 +1581,7 @@ def evaluate_gpu_collateral_regime(
             "impaired": False,
             "worst_drift_pct": worst_drift,
             "worst_lts_pct": worst_lts,
+            "drift_source": drift_source,
         }
     return {
         "regime": "STABLE / FIRM",
@@ -1057,19 +1589,45 @@ def evaluate_gpu_collateral_regime(
         "impaired": False,
         "worst_drift_pct": worst_drift,
         "worst_lts_pct": worst_lts,
+        "drift_source": drift_source,
     }
 
 
 def _derive_default_feed_states(
     nebius: dict[str, Any],
     coreweave: dict[str, Any],
-    lambda_data: dict[str, Any],
-    runpod: dict[str, Any],
-    vast: dict[str, Any],
     gloom_index: dict[str, Any],
-    news: list[dict[str, Any]],
+    ornn_index: dict[str, Any] | None = None,
+    ornn_otpi: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
+    ornn = ornn_index or {}
+    otpi = ornn_otpi or {}
+    otpi_classes = otpi.get("classes") or {}
+    otpi_labs = otpi.get("labs") or {}
+    if len(otpi_classes) == len(ORNN_OTPI_CLASSES) and len(otpi_labs) == len(ORNN_OTPI_LABS):
+        otpi_status = "ok"
+    elif otpi_classes or otpi_labs:
+        otpi_status = "degraded"
+    else:
+        otpi_status = "unavailable"
     return {
+        "ornn": make_feed_state(
+            "Ornn OCPI (`api.ornnai.com`)",
+            "ok" if len(ornn) >= len(ORNN_CORE_GPUS) else ("degraded" if ornn else "unavailable"),
+            detail=f"{len(ornn)} GPUs settled" if ornn else "",
+            reason="" if ornn else "unavailable",
+        ),
+        "ornn_otpi": make_feed_state(
+            "Ornn OTPI (`api.ornnai.com`)",
+            otpi_status,
+            as_of=str(otpi.get("date") or ""),
+            detail=(
+                f"{len(otpi_classes)}/{len(ORNN_OTPI_CLASSES)} classes · {len(otpi_labs)}/{len(ORNN_OTPI_LABS)} labs"
+                if otpi_status != "unavailable"
+                else ""
+            ),
+            reason="" if otpi_status == "ok" else ("partial_series" if otpi_status == "degraded" else "unavailable"),
+        ),
         "gloom_index": make_feed_state(
             "Gloom Data (`GPU Index & Settle`)",
             "ok" if len(gloom_index) == len(GLOOM_GPU_SLUGS) else ("degraded" if gloom_index else "unavailable"),
@@ -1088,79 +1646,36 @@ def _derive_default_feed_states(
             detail=f"{len(coreweave)} GPU tiers" if coreweave else "",
             reason="" if coreweave else "unavailable",
         ),
-        "lambda": make_feed_state(
-            "Lambda (`lambda.ai/pricing`)",
-            "ok" if (lambda_data.get("on_demand") or lambda_data.get("reserved")) else "unavailable",
-            detail=f"{len(lambda_data.get('on_demand') or {})} OD" if lambda_data.get("on_demand") else "",
-            reason="" if (lambda_data.get("on_demand") or lambda_data.get("reserved")) else "unavailable",
-        ),
-        "runpod": make_feed_state(
-            "RunPod (`GraphQL`)",
-            "ok" if runpod else "unavailable",
-            detail=f"{len(runpod)} GPU types" if runpod else "",
-            reason="" if runpod else "unavailable",
-        ),
-        "vast": make_feed_state(
-            "Vast.ai (`Spot Bundles`)",
-            "ok" if vast else "unavailable",
-            detail=f"{len(vast)} GPU groups" if vast else "",
-            reason="" if vast else "unavailable",
-        ),
-        "gpu_news": make_feed_state(
-            "Google News RSS (`GPU Pricing`)",
-            "ok" if news else "degraded",
-            detail=f"{len(news)} headlines" if news else "",
-            reason="" if news else "no_matching_headlines",
-        ),
     }
 
 
 def build_markdown(
     nebius: dict[str, dict[str, float | None]],
     coreweave: dict[str, dict[str, float | None]],
-    lambda_data: dict[str, Any],
-    runpod: dict[str, dict[str, float | None]],
-    vast: dict[str, dict[str, Any]],
     gloom_index: dict[str, dict[str, Any]],
-    gloom_overview: list[dict[str, Any]],
     market_rows: list[dict[str, str]],
-    news: list[dict[str, Any]],
     history_rows: list[dict[str, str]],
     now_utc: dt.datetime,
     chart_url: str | None = None,
     feed_states: dict[str, dict[str, Any]] | None = None,
+    ornn_index: dict[str, dict[str, Any]] | None = None,
+    ornn_otpi: dict[str, Any] | None = None,
 ) -> str:
     now_hkt = now_utc.astimezone(HKT)
-    collateral = evaluate_gpu_collateral_regime(gloom_index, history_rows, market_rows)
+    ornn = ornn_index or {}
+    collateral = evaluate_gpu_collateral_regime(gloom_index, history_rows, market_rows, ornn_index=ornn)
     resolved_states = (
         feed_states
         if feed_states is not None
-        else _derive_default_feed_states(nebius, coreweave, lambda_data, runpod, vast, gloom_index, news)
+        else _derive_default_feed_states(nebius, coreweave, gloom_index, ornn, ornn_otpi)
     )
     provenance_md = render_feed_provenance_markdown(
         resolved_states,
         preferred_order=FEED_PROVENANCE_ORDER,
         heading="### Feed Provenance & Health",
     ).strip()
-    overview_rows = [
-        {
-            "gpu": row["gpu"],
-            "tier": row["tier"],
-            "dec25_str": _fmt_px(row["dec25"]),
-            "now": row["now"],
-            "yoy_str": f"**{row['yoy']:+.1f}%**" if row["yoy"] is not None else "—",
-        }
-        for row in gloom_overview
-    ]
-    news_items = [
-        {
-            "title": item["title"],
-            "link": item["link"],
-            "source": item["source"],
-            "ts": item["published"].astimezone(HKT).strftime("%b %d %H:%M HKT") if item["published"] else "",
-        }
-        for item in news
-    ]
+    ornn_rows, ornn_as_of = _build_ornn_rows(ornn, gloom_index, nebius)
+    otpi_rows, otpi_as_of, otpi_summary = _build_otpi_section(ornn_otpi)
     return render_template(
         "gpu_rent_report.md.j2",
         now_hkt_str=now_hkt.strftime("%Y-%m-%d %H:%M HKT"),
@@ -1169,12 +1684,15 @@ def build_markdown(
         chart_url=chart_url,
         market_rows_count=len(market_rows),
         history_rows_count=len(history_rows),
+        ornn_rows=ornn_rows,
+        ornn_as_of=ornn_as_of,
         gloom_rows=_build_gloom_index_rows(gloom_index, nebius),
-        provider_rows=_build_provider_rows(nebius, coreweave, lambda_data, runpod, vast),
-        res_lines=_build_reserved_lines(coreweave, lambda_data),
-        overview_rows=overview_rows,
-        signals=_build_pricing_signals(nebius, coreweave, vast, gloom_index),
-        news_items=news_items,
+        provider_rows=_build_provider_rows(nebius, coreweave),
+        res_lines=_build_reserved_lines(coreweave),
+        otpi_rows=otpi_rows,
+        otpi_as_of=otpi_as_of,
+        otpi_summary=otpi_summary,
+        signals=_build_pricing_signals(nebius, coreweave, gloom_index, ornn, ornn_otpi),
         coverage_boundary=COVERAGE_BOUNDARY,
     )
 
@@ -1202,38 +1720,30 @@ def main() -> int:
             return fn(*fn_args, feed_states=fs, **fn_kwargs), fs
         return _call
 
-    def _fetch_gloom_pair() -> tuple[tuple[dict[str, dict[str, Any]], list[dict[str, Any]]], dict[str, dict[str, Any]]]:
-        fs: dict[str, dict[str, Any]] = {}
-        return (fetch_gloom_gpu_index(feed_states=fs), fetch_gloom_overview()), fs
-
     fetched = run_parallel(
         {
+            "ornn": _wrap(fetch_ornn_ocpi),
+            "ornn_otpi": _wrap(fetch_ornn_otpi, now_utc=now_utc),
+            "gloom": _wrap(fetch_gloom_gpu_index),
             "nebius": _wrap(fetch_nebius_prices),
             "coreweave": _wrap(fetch_coreweave_prices),
-            "lambda_data": _wrap(fetch_lambda_prices),
-            "runpod": _wrap(fetch_runpod_prices),
-            "vast": _wrap(fetch_vast_spot_prices),
-            "gloom": _fetch_gloom_pair,
-            "news": _wrap(fetch_gpu_pricing_news, limit=5),
         },
-        max_workers=7,
+        max_workers=5,
     )
+    ornn_index, fs_ornn = fetched["ornn"]
+    ornn_otpi, fs_otpi = fetched["ornn_otpi"]
+    gloom_index, fs_gl = fetched["gloom"]
     nebius, fs_nb = fetched["nebius"]
     coreweave, fs_cw = fetched["coreweave"]
-    lambda_data, fs_lam = fetched["lambda_data"]
-    runpod, fs_rp = fetched["runpod"]
-    vast, fs_va = fetched["vast"]
-    (gloom_index, gloom_overview), fs_gl = fetched["gloom"]
-    news, fs_news = fetched["news"]
     feed_states: dict[str, dict[str, Any]] = {}
-    for sub in (fs_nb, fs_cw, fs_lam, fs_rp, fs_va, fs_gl, fs_news):
+    for sub in (fs_ornn, fs_otpi, fs_gl, fs_nb, fs_cw):
         feed_states.update(sub)
 
     history_rows = update_history_csv(
-        Path(args.history), date_str, nebius, coreweave, lambda_data, runpod, vast, gloom_index
+        Path(args.history), date_str, nebius, coreweave, gloom_index, ornn_index, ornn_otpi
     )
     market_rows = update_market_index_csv(Path(args.market_index), date_str, gloom_index)
-    generate_trend_svg(market_rows, nebius, Path(args.chart))
+    generate_trend_svg(market_rows, nebius, Path(args.chart), ornn_index=ornn_index)
 
     chart_url = args.chart_url.strip() or None
     if chart_url:
@@ -1243,17 +1753,14 @@ def main() -> int:
     md = build_markdown(
         nebius,
         coreweave,
-        lambda_data,
-        runpod,
-        vast,
         gloom_index,
-        gloom_overview,
         market_rows,
-        news,
         history_rows,
         now_utc,
         chart_url=chart_url,
         feed_states=feed_states,
+        ornn_index=ornn_index,
+        ornn_otpi=ornn_otpi,
     )
 
     if args.output:

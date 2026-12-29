@@ -53,14 +53,14 @@ Normative architecture docs and domain-level institutional specifications for **
 ### Cybersecurity Theme (`v2.0`) — [`scripts/monitors/monitor_cybersecurity.py`](../scripts/monitors/monitor_cybersecurity.py)
 - [`architecture-and-methodology.md`](./specs/cybersecurity/architecture-and-methodology.md) — 14-stock universe, CISA KEV batch-adj velocity, ransomware/SEC `8-K`, 5 regimes, 9-signal scorecard (`max=14`), 3 CSVs, SVG & 7 web regexes
 
-### Cloud GPU Rental Pricing (`v2.0`) — [`scripts/monitors/monitor_gpu_rent.py`](../scripts/monitors/monitor_gpu_rent.py)
-- [`architecture-and-methodology.md`](./specs/gpu-rent/architecture-and-methodology.md) — 6 cloud/index sources, Jinja2 `gpu_rent_report.md.j2`, 24-col + 6-col CSVs, SVG, 3 web regexes & downstream consumers
+### Cloud GPU Rental Pricing (`v2.3`) — [`scripts/monitors/monitor_gpu_rent.py`](../scripts/monitors/monitor_gpu_rent.py)
+- [`architecture-and-methodology.md`](./specs/gpu-rent/architecture-and-methodology.md) — 5 curated sources (Ornn OCPI/OTPI, Gloom Index & Settle, Nebius, CoreWeave), Jinja2 `gpu_rent_report.md.j2`, 19-col + 6-col CSVs, dual-panel `920×640` SVG, 3 web regexes & downstream consumers
 
 ## Peer-Review Readiness Matrix
 
 | Monitor | Spec Version | DAG Schedule (UTC / HKT) | CSV Schema(s) | SVG | Web Contract | Primary Tests |
 | :--- | :---: | :--- | :--- | :---: | :---: | :--- |
-| **`gpu-rent`** | `v2.0` | `22:20` / `06:20` (Wave 1) | 24-col + 6-col index | `880×390` | 3 regexes | [`test_monitor_gpu_rent.py`](../tests/python/monitors/test_monitor_gpu_rent.py) |
+| **`gpu-rent`** | `v2.3` | `22:20` / `06:20` (Wave 1) | 19-col + 6-col index | `920×640` / `880×390` | 3 regexes | [`test_monitor_gpu_rent.py`](../tests/python/monitors/test_monitor_gpu_rent.py) |
 | **`fedwatch`** | `v2.0` | `22:20` / `06:20` (Wave 1) | 17-col | `840×440` | 6 regexes | [`test_monitor_fedwatch.py`](../tests/python/monitors/test_monitor_fedwatch.py) |
 | **`ai-credit`** | `v4.1` | `22:20` / `06:20` (Wave 2) | 46-col | dual/compact | summary contract | [`test_monitor_ai_credit.py`](../tests/python/monitors/test_monitor_ai_credit.py) |
 | **`positioning`** | `v4.1` | `22:20` / `06:20` (Wave 3) | 50-col | `820×460` / `300` | 7 regexes | [`test_monitor_positioning.py`](../tests/python/monitors/test_monitor_positioning.py) |

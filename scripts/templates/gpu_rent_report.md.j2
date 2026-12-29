@@ -7,6 +7,15 @@
 ![Cloud GPU Rental Price Trend]({{ chart_url }})
 
 {% endif %}
+{% if ornn_rows %}
+### Ornn Compute Price Index (OCPI — Settled Transacted Trades{% if ornn_as_of %}, {{ ornn_as_of }}{% endif %})
+| GPU | OCPI Settle | DoD (1D) | WoW (1W) | MoM (1M) | 3M (90D) | vs. Gloom Settle | Nebius vs. OCPI | Bloomberg |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+{% for row in ornn_rows %}
+| **{{ row.gpu }}** | {{ row.settle }} | {{ row.chg_1d }} | {{ row.chg_7d }} | {{ row.chg_30d }} | {{ row.chg_90d }} | {{ row.vs_gloom }} | {{ row.vs_nebius }} | {{ row.bbg }} |
+{% endfor %}
+
+{% endif %}
 {% if gloom_rows %}
 ### Public GPU Market Index & Daily Clearing Settle (Gloom 13–20+ Clouds)
 | GPU | Base (Dec '25 / Launch) | List Index | YoY / Launch | Daily Settle (1D) | List→Settle | Nebius vs. Index |
@@ -16,45 +25,40 @@
 {% endfor %}
 
 {% endif %}
-### Live Provider Rates ($/GPU-hr)
-| GPU | Nebius On-Demand | CoreWeave OD (Spot) | Lambda OD | RunPod Secure | Vast.ai Spot Median (Min) | Vast.ai Avail |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+### Direct Neocloud Rates ($/GPU-hr)
+| GPU | Nebius On-Demand | CoreWeave OD (Spot) | Nebius vs. CoreWeave |
+| :--- | ---: | ---: | ---: |
 {% for row in provider_rows %}
-| **{{ row.gpu }}** | {{ row.nb_od }} | {{ row.cw_str }} | {{ row.lam_str }} | {{ row.rp_sec }} | {{ row.va_px }} | {{ row.va_cnt }} |
+| **{{ row.gpu }}** | {{ row.nb_od }} | {{ row.cw_str }} | {{ row.nb_vs_cw }} |
 {% endfor %}
 
 {% if res_lines %}
-### Reserved Clusters & NVL72 Rack Pricing
+### CoreWeave NVL72 Rack Pricing
 {% for line in res_lines %}
 {{ line }}
 {% endfor %}
 
 {% endif %}
-{% if overview_rows %}
-### Broader GPU Market (AMD & Inference Tiers — Gloom Index)
-| GPU | Segment | Dec 2025 | Current Index | YoY Change |
-| :--- | :--- | ---: | ---: | ---: |
-{% for row in overview_rows %}
-| **{{ row.gpu }}** | {{ row.tier }} | {{ row.dec25_str }} | **${{ "%.2f"|format(row.now) }}** | {{ row.yoy_str }} |
+{% if otpi_rows %}
+### Ornn Token Price Index (OTPI — Inference Output Pricing{% if otpi_as_of %}, {{ otpi_as_of }}{% endif %})
+| Segment / Lab | Latest ($/Mtok) | 5D Med | 1W (5D Med) | 1M (5D Med) | 3M (5D Med) | Coverage |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+{% for row in otpi_rows %}
+| **{{ row.name }}** | {{ row.latest }} | {{ row.med_5d }} | {{ row.chg_7d }} | {{ row.chg_30d }} | {{ row.chg_90d }} | {{ row.coverage }} |
 {% endfor %}
+{% if otpi_summary %}
+
+> {{ otpi_summary }}
+{% endif %}
 
 {% endif %}
 {% if signals %}
-### Pricing Power & Utilization Spread Signals
+### Pricing Power & Collateral Spread Signals
 {% for line in signals %}
 {{ line }}
 {% endfor %}
 
 {% endif %}
-### Recent GPU Compute & Neocloud News
-{% if news_items %}
-{% for item in news_items %}
-- [{{ item.title }}]({{ item.link }}) — _{{ item.source }}_ ({{ item.ts }})
-{% endfor %}
-{% else %}
-_No recent headlines found._
-{% endif %}
-
 {% if provenance_md %}
 {{ provenance_md }}
 
@@ -65,4 +69,4 @@ _No recent headlines found._
 {% endfor %}
 
 ---
-_Automated daily monitor via GitHub Actions (`scripts/monitors/monitor_gpu_rent.py`). Sources: Gloom Data GPU Index & Daily Settle, Nebius AI Cloud, CoreWeave, Lambda, RunPod, Vast.ai._
+_Automated daily monitor via GitHub Actions (`scripts/monitors/monitor_gpu_rent.py`). Sources: Ornn OCPI & OTPI (`api.ornnai.com`), Gloom Data GPU Index & Daily Settle, Nebius AI Cloud, CoreWeave._

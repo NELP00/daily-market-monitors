@@ -69,8 +69,8 @@ MACRO_SPECS: dict[str, MacroMonitorSpec] = {
         issue_title="GPU Rental Pricing Daily Monitor",
         issue_body=(
             "Automated daily briefing thread for **Cloud GPU Rental Pricing** "
-            "(B300, B200, H200, H100, A100, L40S across Nebius AI Cloud, CoreWeave, "
-            "Lambda, RunPod, and Vast.ai spot) with daily trend chart. Runs daily at 06:20 AM HKT (DAG Wave 1)."
+            "(Ornn OCPI & OTPI, Gloom GPU Index & Daily Settle, Nebius AI Cloud, "
+            "and CoreWeave OD/Spot/NVL72) with daily trend chart. Runs daily at 06:20 AM HKT (DAG Wave 1)."
         ),
     ),
     "fedwatch": MacroMonitorSpec(

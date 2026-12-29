@@ -455,13 +455,8 @@ class TestCommonHelpers(unittest.TestCase):
         md = mgr.build_markdown(
             nebius={"B200": {"on_demand": 5.5}},
             coreweave={},
-            lambda_data={},
-            runpod={},
-            vast={},
             gloom_index={"B200": {"latest": 6.0, "monthly": {"2025-12-01": 7.0}}},
-            gloom_overview=[],
             market_rows=[],
-            news=[],
             history_rows=[],
             now_utc=dt.datetime(2026, 12, 28, 22, 20, tzinfo=dt.timezone.utc),
         )

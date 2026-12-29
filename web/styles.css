@@ -977,3 +977,272 @@ select {
   color: var(--accent);
   text-decoration: underline;
 }
+
+/* Rendered blockquotes (e.g., Collateral Regime & OTPI premium callouts) */
+.md-content blockquote {
+  margin: 0.65rem 0 1rem;
+  padding: 0.7rem 0.95rem;
+  background: var(--surface-2);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  font-size: 0.9rem;
+  color: var(--text);
+}
+
+/* Interactive Ornn OCPI Clearing Trend widget */
+.ornn-chart-panel {
+  background: #0f172a;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 0.95rem 1.05rem 0.85rem;
+  margin: 0.35rem 0 1.15rem;
+}
+
+.ornn-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding-bottom: 0.65rem;
+  margin-bottom: 0.55rem;
+  border-bottom: 1px solid #1e293b;
+}
+
+.ornn-chart-title {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #f8fafc;
+  margin: 0;
+}
+
+.ornn-chart-sub {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin: 0.1rem 0 0;
+}
+
+.ornn-chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ornn-seg-group {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.ornn-seg-btn {
+  border: none;
+  border-right: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-muted);
+  padding: 0.28rem 0.62rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ornn-seg-btn:last-child {
+  border-right: none;
+}
+
+.ornn-seg-btn:hover {
+  color: var(--text);
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.ornn-seg-btn.active {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.ornn-check-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ornn-check-toggle input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.ornn-svg-wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.ornn-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.ornn-tooltip {
+  position: absolute;
+  top: 8px;
+  z-index: 5;
+  pointer-events: none;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 0.48rem 0.65rem;
+  font-size: 0.75rem;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+}
+
+.ornn-tooltip-date {
+  font-weight: 700;
+  color: #f8fafc;
+  margin-bottom: 0.25rem;
+}
+
+.ornn-tooltip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.ornn-tooltip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--text);
+}
+
+.ornn-tooltip-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #f8fafc;
+}
+
+.ornn-tooltip-nb {
+  color: var(--text-muted);
+  font-size: 0.71rem;
+}
+
+.ornn-legend-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.42rem;
+  padding-top: 0.65rem;
+  margin-top: 0.45rem;
+  border-top: 1px solid #1e293b;
+}
+
+.ornn-legend-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+  text-align: left;
+  background: rgba(17, 24, 39, 0.65);
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  padding: 0.42rem 0.6rem;
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.ornn-legend-item:hover {
+  border-color: var(--border-strong);
+}
+
+.ornn-legend-item.is-hidden {
+  opacity: 0.4;
+}
+
+.ornn-legend-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.79rem;
+  font-weight: 700;
+}
+
+.ornn-legend-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.ornn-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.ornn-price {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+
+.ornn-deltas {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.71rem;
+  color: var(--text-muted);
+}
+
+.ornn-delta-pos {
+  color: var(--green);
+}
+
+.ornn-delta-warn {
+  color: var(--amber);
+}
+
+.ornn-delta-neg {
+  color: var(--red);
+}
+
+.ornn-delta-na {
+  color: var(--text-muted);
+}
+
+.ornn-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  padding: 0.35rem 0.15rem;
+}
+
+.ornn-empty-msg {
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  padding: 2.2rem 1rem;
+}
+
+@media (max-width: 640px) {
+  .ornn-chart-panel {
+    padding: 0.8rem;
+  }
+  .ornn-legend-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}

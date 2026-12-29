@@ -83,13 +83,14 @@ Include exact spread/yield numbers, regime implication (NORMALIZING / ELEVATED /
 ```
 
 ### 6. Cloud GPU Spot & On-Demand Pricing (`H100` / `B200` / `B300` / `NVL72`)
-> **Current baseline (`gpu-rent.md`):** **B300** List Index **$10.46** / Daily Settle **$8.08** / Nebius **$9.50** / CoreWeave **$18.80 OD ($5.40 Spot)** · **B200** List **$8.31** / Settle **$6.58** / Nebius **$8.50** / Lambda **$7.69** · **H100 SXM** List **$4.25** / Settle **$3.20** / Nebius **$4.50** / Vast.ai Median **$3.25** · **CoreWeave NVL72 Spot:** `GB200` **$5.85**, `GB300` **$7.69**.
+> **Current baseline (`gpu-rent.md`):** **Ornn OCPI Settle** `B300` **$9.75** · `B200` **$7.73** · `H200` **$4.46** · `H100 SXM` **$2.62** · **Gloom List / Settle:** `B300` **$10.69 / $8.06**, `B200` **$8.42 / $6.54**, `H100 SXM` **$4.25 / $3.20** · **Nebius OD:** `B300` **$9.50**, `B200` **$8.50**, `H100 SXM` **$4.50** · **CoreWeave NVL72 Spot:** `GB200` **$5.85**, `GB300` **$7.69**.
 
 ```text
-Monitor cloud GPU rental pricing and neocloud compute supply across Nebius AI Cloud, CoreWeave, Lambda Labs, RunPod, Vast.ai, and Gloom GPU Index. Alert me on:
-1. Official on-demand or reserved rate changes for NVIDIA B300 (current Nebius $9.50, index $10.46), B200 (Nebius $8.50, index $8.31), H200 SXM (Nebius $5.40), or H100 SXM (Nebius $4.50, index $4.25).
-2. Daily clearing settle drops >5% in a single day or list-to-settle discounts widening beyond -30% (currently -20.8% to -24.7%).
-3. Strategic shifts in NVIDIA direct GPU rentals, GB200/GB300 NVL72 rack availability, or neocloud CapEx/financing pauses (e.g., SoftBank Ohio DC or hyperscaler cluster cancellations).
+Monitor cloud GPU rental pricing and neocloud compute supply across Ornn OCPI (transacted neocloud settles), Ornn OTPI (Closed vs. Open inference token pricing, 5D-median smoothed), Gloom GPU Index & Daily Settle, Nebius AI Cloud, and CoreWeave. Alert me on:
+1. Official on-demand or spot rate changes for NVIDIA B300 (current Nebius $9.50, Ornn OCPI $9.75, Gloom index $10.69), B200 (Nebius $8.50, OCPI $7.73, index $8.42), H200 SXM (Nebius $5.40, OCPI $4.46), or H100 SXM (Nebius $4.50, OCPI $2.62, index $4.25).
+2. Ornn OCPI 30D smoothed clearing drift crossing ≤ -8% (Collateral Regime IMPAIRED haircut), single-day drops >5%, or same-vendor Gloom list-to-settle discounts widening beyond -30% (currently -22.3% to -24.7%).
+3. Ornn OTPI Closed Composite 1M (5D-median) drift dropping ≤ -15% alongside Blackwell OCPI weakness (distinguishes frontier AI demand erosion from benign open-weight deflation).
+4. Strategic shifts in NVIDIA direct GPU rentals, GB200/GB300 NVL72 rack availability, or neocloud CapEx/financing pauses (e.g., SoftBank Ohio DC or hyperscaler cluster cancellations).
 Format as a 1-line price delta plus a 2-sentence read-across for NBIS pricing power.
 ```
 
@@ -100,7 +101,8 @@ Format as a 1-line price delta plus a 2-sentence read-across for NBIS pricing po
 | **`CRWV` 5Y CDS** | `< 1,000 bp` or `> 1,300 bp` | Reassess `NBIS` valuation overhang / neocloud beta sizing |
 | **`ORCL` 5Y CDS** | `< 300 bp` or `> 400 bp` | Check fallen-angel risk read-through to `BE` & `EROC` |
 | **10Y UST Yield** | `< 4.85%` or `> 5.15%` (now `5.04%`) | Re-evaluate `RKT` mortgage beta & high-duration AI names |
-| **B300 / B200 Settle** | `> ±5%` 1D move or Nebius list change | Audit `NBIS` unit economics vs. CoreWeave/Lambda |
+| **Ornn OCPI / Settle** | `≤ -8%` 30D OCPI drift, `> ±5%` 1D move, or Nebius list change | Audit `NBIS` unit economics vs. Ornn OCPI & CoreWeave |
+| **Ornn OTPI (5D Med)** | Closed 1M `≤ -15%` or Closed/Open moat compressing sharply | Separate frontier demand erosion from open-weight deflation |
 | **SEC Form 4 / S-3 / F-3** | Any new shelf or officer cluster sale | Run `/dilution-check` (see `playbooks/02-chrome-skills-prompts.md`) |
 
 ---
