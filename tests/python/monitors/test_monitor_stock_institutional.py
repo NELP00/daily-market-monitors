@@ -2012,6 +2012,10 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         # P0 cap_veto: pm_score <= -10 enforces NO NEW ADDS even when score is 0
         self.assertEqual(sc_dedup["sizing_score"], 0)
         self.assertEqual(sc_dedup["sizing_directive"], "NO NEW ADDS / MACRO & EVENT VETO")
+        macro_flags = [f for f in sc_dedup["risk_flags"] if "MACRO FLOWS:" in f]
+        self.assertEqual(len(macro_flags), 1)
+        self.assertIn("`FRAGILE / TRIGGER CLIFF` / `MAX DEFENSIVE` · PM -10 — no new adds", macro_flags[0])
+        self.assertEqual(" ".join(sc_dedup["desk_alerts"]).count("PM -10"), 1)
 
         sc_no_s7 = ms.evaluate_stock_scorecard(
             "BE",

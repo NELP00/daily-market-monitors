@@ -4627,18 +4627,23 @@ def evaluate_stock_scorecard(
         if pm_reg or pm_sc is not None or pm_call:
             has_any_signal = True
         pm_suffix = f" · PM {int(pm_sc)}" if pm_sc is not None else ""
+        is_max_def = (pm_sc is not None and pm_sc <= -10.0) or "MAX DEFENSIVE" in pm_call.upper()
         if pm_reg == "MECHANICAL FLUSH":
             score -= 2
             cap_veto = True
             risk_flags.append(f"**MACRO FLOWS: `MECHANICAL FLUSH`{pm_suffix}**")
         elif pm_reg in ("FRAGILE / TRIGGER CLIFF", "CROWDED / AIR-POCKET"):
             score -= 1
-            risk_flags.append(f"**MACRO FLOWS: `{pm_reg}`{pm_suffix}**")
+            if is_max_def:
+                cap_veto = True
+                risk_flags.append(f"**MACRO FLOWS: `{pm_reg}` / `MAX DEFENSIVE`{pm_suffix} — no new adds**")
+            else:
+                risk_flags.append(f"**MACRO FLOWS: `{pm_reg}`{pm_suffix}**")
         elif pm_reg == "ASYMMETRIC LONG":
             score += 1
-        if (pm_sc is not None and pm_sc <= -10.0) or "MAX DEFENSIVE" in pm_call.upper():
+        if is_max_def:
             cap_veto = True
-            if pm_reg != "MECHANICAL FLUSH":
+            if pm_reg not in ("MECHANICAL FLUSH", "FRAGILE / TRIGGER CLIFF", "CROWDED / AIR-POCKET"):
                 risk_flags.append(f"**MACRO FLOWS: `MAX DEFENSIVE`{pm_suffix} — no new adds**")
         if pm_sc is not None and pm_sc <= -8.0 and s7_deducted == 0 and pm_reg != "MECHANICAL FLUSH":
             score -= 1
