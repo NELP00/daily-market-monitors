@@ -1,9 +1,9 @@
-## Cloud GPU Rental Pricing Briefing — 2026-12-29 22:08 HKT
+## Cloud GPU Rental Pricing Briefing — 2026-12-30 00:47 HKT
 
 > **Collateral Regime: `IMPAIRED — 0.75x NEOCLOUD HAIRCUT`** — Apply 0.75× `ai_neocloud` sub-cap haircut (worst ~30D drift -19.5% [Ornn OCPI 30D] · worst List→Settle -24.7%; triggers at drift ≤ -8% or List→Settle ≤ -30%).
 
-### Public Market Trend & Nebius Benchmark (26 pts · 4d provider log)
-![Cloud GPU Rental Price Trend](https://raw.githubusercontent.com/NELP00/daily-market-monitors/main/data/gpu-rent-trend.svg?v=2026-12-29)
+### Public Market Trend & Nebius Benchmark (27 pts · 5d provider log)
+![Cloud GPU Rental Price Trend](https://raw.githubusercontent.com/NELP00/daily-market-monitors/main/data/gpu-rent-trend.svg?v=2026-12-30)
 
 ### Ornn Compute Price Index (OCPI — Settled Transacted Trades, 2026-12-28)
 | GPU | OCPI Settle | DoD (1D) | WoW (1W) | MoM (1M) | 3M (90D) | vs. Gloom Settle | Nebius vs. OCPI | Bloomberg |
@@ -38,6 +38,8 @@
 - **CoreWeave `GB300 NVL72` (per GPU):** Contact sales OD · **$7.69/GPU-hr** Spot
 
 ### Ornn Token Price Index (OTPI — Inference Output Pricing, 2026-12-28)
+![Ornn Token Price Index (OTPI) Trend](https://raw.githubusercontent.com/NELP00/daily-market-monitors/main/data/gpu-rent-otpi-trend.svg?v=2026-12-30)
+
 | Segment / Lab | Latest ($/Mtok) | 5D Med | 1W (5D Med) | 1M (5D Med) | 3M (5D Med) | Coverage |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
 | **Closed Composite** | **$0.6169/Mtok** | $0.6434 | +13.6% | **+9.1%** | -5.1% | 3 closed labs |
