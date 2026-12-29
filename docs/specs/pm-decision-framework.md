@@ -257,7 +257,7 @@ Trim **`25%–33%`** of position size (or overwrite OTM calls when `VRP >= +10.0
 
 ## 8. Client-Side IBKR Portfolio Reconciliation Contract
 
-Reconciliation runs **100% locally** against either [`PortfolioAnalyzer.cs`](../../src/IbkrPortfolioAnalyzer/Analysis/PortfolioAnalyzer.cs) (C#/.NET) or the browser IBKR CSV analyzer in [`web/app.js`](../../web/app.js).
+Reconciliation runs **100% locally** against either [`PortfolioAnalyzer.cs`](../../src/IbkrPortfolioAnalyzer/Analysis/PortfolioAnalyzer.cs) (C#/.NET) or the browser IBKR CSV analyzer in [`web/app.js`](../../web/app.js). *Note: The local C#/.NET IBKR TWS codebase (`src/IbkrPortfolioAnalyzer/`) is currently **Low Priority / maintenance mode** (unit tests remain active in CI, while browser CSV upload in `web/app.js` is the active day-to-day workflow).*
 
 | Risk Dimension | `PortfolioAnalyzer.cs` Field | `web/app.js` Local Variable | Target Limit | Hard Cap |
 | :--- | :--- | :--- | :---: | :---: |

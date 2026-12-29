@@ -51,7 +51,7 @@ docs/
   specs/{ai-credit,positioning,stock}/
 data/         # Bot-owned CSV histories, SVG charts, watchlist.json & reports/
 web/          # Zero-dep Node.js 22 dashboard (Cloud Run Starter Tier)
-src/          # C# / .NET core portfolio analyzer
+src/          # C# / .NET core portfolio analyzer & IBKR TWS client (low priority / maintenance mode)
 playbooks/    # Manual Gemini playbooks & Google Sheets comps template
 .github/      # Daily monitor workflows, ci.yml & reusable composite actions/
 .agents/skills/                  # Agent runbooks (catalog below)
