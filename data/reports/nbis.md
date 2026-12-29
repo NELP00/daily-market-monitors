@@ -1,50 +1,50 @@
-## NBIS Daily Briefing — 2026-12-30 00:23 HKT
+## NBIS Daily Briefing — 2026-12-30 06:49 HKT
 
 **Setup Trend: `DOWNTREND (<50D & <200D)`**
-**PM Sizing Directive: `NO NEW ADDS / MACRO & EVENT VETO`** (Score **-6**, range -12..+7)
-> **Desk Alerts:** **HEAVY SHORT INTEREST (23.6% SI)** — elevated battleground tape · **REAL-RATE HEADWIND (`10Y Real 2.87%`)** · **NEOCLOUD CREDIT OVERHANG (`CRWV CDS 1,155 bp`)** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF` / `MAX DEFENSIVE` · PM -10 — no new adds** · LIGHT SESSION VOLUME (`Rel Vol 0.62x`, ~$1.4B/d) — liquid tape, weaker breakout confirmation
-> **Trade Expression:** No new cash adds; if holding core, protective puts / put spreads are cheap (VRP -22.6%) · Pair hedge: ~$150 `SMH` per $100 notional (β=1.60, R²=72%, capped 1.5x)
-> **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **6.7%** (1σ 1W 15.0%) · Target **0.0%** (0.00x; core hold cap **1.7%**) · Starter ≤**3.3%** · Drift band ±**1.0%**
-> **Hysteresis / Confirmation:** `FAST DE-RISK (T+0)`
-> **Execution Timing Flags:** LIGHT SESSION VOLUME (`Rel Vol 0.62x`, ~$1.4B/d) — liquid tape, weaker breakout confirmation
+**PM Sizing Directive: `NO NEW ADDS / MACRO & EVENT VETO`** (Score **-7**, range -12..+7)
+> **Desk Alerts:** **HEAVY SHORT INTEREST (23.6% SI)** — elevated battleground tape · **REAL-RATE HEADWIND (`10Y Real 2.89%`)** · **NEOCLOUD CREDIT OVERHANG (`CRWV CDS 1,155 bp`)** · **SYSTEMIC AI CREDIT CONTAGION / DEFENSIVE DIRECTIVE — quarter-weight cap** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF` · PM -8** · LIGHT SESSION VOLUME (`Rel Vol 0.44x`, ~$1.0B/d) — liquid tape, weaker breakout confirmation
+> **Trade Expression:** No new cash adds; if holding core, protective puts / put spreads are cheap (VRP -17.9%) · Pair hedge: ~$150 `SMH` per $100 notional (β=1.60, R²=72%, capped 1.5x)
+> **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **6.7%** (1σ 1W 14.9%) · Target **0.0%** (0.00x; core hold cap **1.7%**) · Starter ≤**3.4%** · Drift band ±**1.0%**
+> **Hysteresis / Confirmation:** `CONFIRMED (2 sessions)`
+> **Execution Timing Flags:** LIGHT SESSION VOLUME (`Rel Vol 0.44x`, ~$1.0B/d) — liquid tape, weaker breakout confirmation
 
 ### Price, Valuation, Positioning & Sentiment
 | Metric | Snapshot |
 | :--- | :--- |
-| **Last Price** | **$91.89** (**-2.10%** / $-1.97) · Day $91.63 – $96.49 |
-| **Valuation & EV** | Mkt Cap **$26.89B** · EV **$35.43B** · TTM Sales $2.19B · EV/Sales **16.2x** · P/S 12.28x · P/B 2.19x |
+| **Last Price** | **$91.11** (**-2.93%** / $-2.75) · Day $90.37 – $96.48 |
+| **Valuation & EV** | Mkt Cap **$26.69B** · EV **$35.22B** · TTM Sales $2.19B · EV/Sales **16.1x** · P/S 12.19x · P/B 2.17x |
 | **Growth & Margins** | Sales Q/Q **571.32%** · EPS Next Y **-$2.50** (YoY -154.64%) · GM **30.01%** / OM **-22.29%** / PM **6.56%** · Curr Ratio **5.31** (Quick 5.31) |
-| **Balance Sheet & Dilution** | Cash/sh **$25.35** _(multi-class/Up-C: Out 259.60M implies $23.85B vs Mkt Cap $26.89B — cash/sh not scaled)_ · Implied Net Debt **~$8.54B** · Debt/Eq **1.30** · Out 259.60M (Float 243.83M) |
+| **Balance Sheet & Dilution** | Cash/sh **$25.35** _(multi-class/Up-C: Out 259.60M implies $23.65B vs Mkt Cap $26.69B — cash/sh not scaled)_ · Implied Net Debt **~$8.53B** · Debt/Eq **1.30** · Out 259.60M (Float 243.83M) |
 | **Audited XBRL & Cash Quality** | _20-F FY 2025-12-31_ ⚠️ _(FPI annual lag)_ · Cash **$3.68B** · Debt **$4.13B** (Net Debt **$450M**) · RPO Backlog **$21.33B** · Cust. Prepay **$1.58B** · Lease Oblig $1.11B · OCF **+$385M** (OCF/NI **466%**) · CapEx **$4.07B** (768% rev) · FCF **-$3.68B** (-694.8% mgn) |
 | **XBRL Multi-Q Trajectory** | _(20-F annual)_ · Rev YoY **+479.0%** · Shares YoY **-11.9%** · CapEx/Rev YoY **-115.0 pp** |
-| **Technicals & Perf** | 52W High **$299.86** (-69.38%) · 52W Low $73.52 (+24.88%) · 52W Pos **8%** · vs SMA20 -4.55% / SMA50 -22.19% / SMA200 -48.83% · Perf 1W **-7.61%** · 1M **2.63%** · YTD **9.68%** |
-| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$96.36** / 50D **$119.46** / 200D **$179.54** · 1σ 1W Move **±$13.79** (±15.0%, RV) · ATR(14) $9.33 (-3.0 ATR vs 50D) · C2C 21D RV **108.2%** (Gap share 0.52x) · VRP **-22.6%** (Options cheap vs RV) |
+| **Technicals & Perf** | 52W High **$299.86** (-69.62%) · 52W Low $73.52 (+23.93%) · 52W Pos **8%** · vs SMA20 -5.25% / SMA50 -22.77% / SMA200 -49.22% · Perf 1W **-8.31%** · 1M **1.84%** · YTD **8.85%** |
+| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$96.15** / 50D **$117.98** / 200D **$179.43** · 1σ 1W Move **±$13.54** (±14.9%, RV) · ATR(14) $9.42 (-2.9 ATR vs 50D) · C2C 21D RV **107.2%** (Gap share 0.49x) · VRP **-17.9%** (Options cheap vs RV) |
 | **Earnings Calendar** | **2027-02-11** _(in 44d)_ · Est. EPS **-$0.86** · Est. Rev **$1.20B** _(Tauric)_ |
 | **Short Interest** | **23.60%** of float · 57.55M shares · 2.29 days to cover |
 | **Ownership** | Institutional **57.83%** · Insider **16.75%** |
-| **Options Flow** | **27.58K** contracts (2026-12-29) · Put/Call Vol **0.50** |
-| **Options OI & IV** | OI **1.84M** (30d avg 1.92M, 0.96x) · P/C OI **0.97** · 30d IV **85.6%** (IV Rank **15**) |
-| **Tape / Momentum** | RSI(14) **43.00** · Rel Vol **0.62x** (Avg 25.17M) _(light session vol, ~$1.4B/d)_ · 60D β_SMH **1.60** (R² 72%) · β_SPY **4.15** (R² 54%) · Idio 1D **-2.0%** (-0.5σ vs `SMH` / 5D -3.5%) · Finviz β 5.01 |
-| **Analyst Consensus** | **16 Buy** (4 SB / 12 B) / 7 Hold / 1 Sell (22 analysts · `BUY`) · Mean Target **$218.27** (**+137.5%**) (Med $219.00 · Range $84.00–$380.00) · Fwd EPS **-$2.91** (TTM -$0.28) _(Tauric)_ |
+| **Options Flow** | **79.48K** contracts (2026-12-29) · Put/Call Vol **0.64** |
+| **Options OI & IV** | OI **1.84M** (30d avg 1.92M, 0.96x) · P/C OI **0.97** · 30d IV **89.3%** (IV Rank **18**) |
+| **Tape / Momentum** | RSI(14) **42.63** · Rel Vol **0.44x** (Avg 25.17M) _(light session vol, ~$1.0B/d)_ · 60D β_SMH **1.60** (R² 72%) · β_SPY **4.13** (R² 53%) · Idio 1D **+0.4%** (+0.1σ vs `SMH` / 5D +1.7%) · Finviz β 5.01 |
+| **Analyst Consensus** | **16 Buy** (4 SB / 12 B) / 7 Hold / 1 Sell (22 analysts · `BUY`) · Mean Target **$218.27** (**+139.6%**) (Med $219.00 · Range $84.00–$380.00) · Fwd EPS **-$2.91** (TTM -$0.28) _(Tauric)_ |
 | **Insider Sentiment** | MSPR **-100.0** · Net -8,710 shares (2026-12) · 90D Form 4: 7 sales (1 discr, ~$122M, 0.22% float, max 52% of stake) / 1 buyer |
-| **Headline Sentiment** | **Bearish** (5 bullish / 14 neutral / 11 bearish) · Tauric Digest: 2+ / 5− |
+| **Headline Sentiment** | **Bearish** (6 bullish / 17 neutral / 13 bearish) · Tauric Digest: 2+ / 5− |
 
 ### Institutional Relative Value & Macro Read-Across
 | Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | P/B | Sales Q/Q | GM | Debt/Eq | Short Flt |
 | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **NBIS** | $91.89 | -7.61% / 2.63% / 9.68% | $26.89B | 16.2x | — | 2.19x | 571.32% | 30.01% | 1.30 | 23.60% |
-| CRWV | $57.07 | 4.03% / 29.26% / -20.30% | $32.14B | 9.38x | — | 7.86x | 168.27% | 17.80% | 16.45 | 26.67% |
-| IREN | $14.00 | 3.71% / 2.87% / -62.93% | $5.94B | 15.09x | — | 1.11x | -6.78% | 3.64% | 2.00 | 33.12% |
-| APLD | $11.88 | 4.35% / -8.58% / -51.57% | $3.59B | 10.55x | — | 2.20x | 432.38% | 20.22% | 3.63 | 26.14% |
-| **Peer Median** | — | +4.0% / +2.9% / -51.6% | — | 10.6x | — | 2.2x | +168.3% | 17.8% | 3.63 | 26.7% |
+| **NBIS** | $91.11 | -8.31% / 1.84% / 8.85% | $26.69B | 16.1x | — | 2.17x | 571.32% | 30.01% | 1.30 | 23.60% |
+| CRWV | $56.46 | 2.92% / 27.88% / -21.16% | $31.79B | 9.35x | — | 7.77x | 168.27% | 17.80% | 16.45 | 26.67% |
+| IREN | $14.12 | 4.59% / 3.75% / -62.62% | $5.99B | 15.17x | — | 1.12x | -6.78% | 3.64% | 2.00 | 33.12% |
+| APLD | $11.69 | 2.72% / -10.01% / -52.32% | $3.53B | 10.49x | — | 2.17x | 432.38% | 20.22% | 3.63 | 26.14% |
+| **Peer Median** | — | +2.9% / +3.8% / -52.3% | — | 10.5x | — | 2.2x | +168.3% | 17.8% | 3.63 | 26.7% |
 
-- **Relative Valuation vs Peers:** EV/Sales **+53.6%** vs peer median · P/B **-0.5%** vs peer median
-- **Relative Alpha vs Benchmarks:** vs `SMH` (1W **-3.4%** / 1M **+1.2%** / YTD **-14.2%**) · vs `QQQ` (1W **-7.5%** / 1M **-1.4%** / YTD **-0.6%**) · vs `GRID` (1W **-8.1%** / 1M **-2.0%** / YTD **+4.6%**) · vs `SPY` (1W **-8.3%** / 1M **+1.5%** / YTD **+1.7%**)
-- **GPU Pricing Power (2026-12-29):** **B300** Nebius **$9.50** vs Settle $8.06 (+18%) / CRWV $18.80 · **B200** Nebius **$8.50** vs Settle $6.54 (+30%) / CRWV $14.38 · **H200** Nebius **$5.40** vs Settle $4.23 (+28%) / CRWV $8.14 · **H100** Nebius **$4.50** vs Settle $3.20 (+41%) / CRWV $8.07 · B300/H100 **3.72x**
-- **AI Inference Token Economics (Ornn OTPI, 2026-12-29):** Closed **$0.6169** vs Open **$0.0429/Mtok** (**14.4x** frontier moat)
-- **Neocloud Financing / Credit Overhang (2026-12-28):** CRWV 5Y CDS **1,155.4 bp** [ELEVATED (1,000–1,300 bp)] (+1.0 bp WoW) / 5Y Bond G-Spread 1,031.7 bp · ORCL 5Y CDS **356.6 bp** · Hyperscaler 5Y Bond Avg **54.5 bp** · US HY CCC OAS **1,336 bp** [DISTRESSED]
-- **Rates & Discount-Rate Backdrop (2026-12-28):** 10Y UST **5.04%** (+0 bp WoW) (Real **2.87%** +0bp / BE 2.17%) · Regime `REAL-RATE SHOCK (5%+ UST)`
-- **Systematic Positioning Gate (2026-12-24):** Regime **`FRAGILE / TRIGGER CLIFF`** · VIX **14.82** · SKEW **152.37** · CTA **2/100** · PM **-10** (`MAX DEFENSIVE / DE-GROSS — FORCED LIQUIDATION GUARD`) · MOVE **82.73**
+- **Relative Valuation vs Peers:** EV/Sales **+53.5%** vs peer median · P/B **+0.0%** vs peer median
+- **Relative Alpha vs Benchmarks:** vs `SMH` (1W **-3.6%** / 1M **+0.9%** / YTD **-14.5%**) · vs `QQQ` (1W **-7.8%** / 1M **-1.8%** / YTD **-1.0%**) · vs `GRID` (1W **-8.6%** / 1M **-2.6%** / YTD **+3.9%**) · vs `SPY` (1W **-9.0%** / 1M **+0.8%** / YTD **+0.9%**)
+- **GPU Pricing Power (2026-12-30):** **B300** Nebius **$9.50** vs Settle $8.08 (+18%) / CRWV $18.80 · **B200** Nebius **$8.50** vs Settle $6.53 (+30%) / CRWV $14.38 · **H200** Nebius **$5.40** vs Settle $4.24 (+27%) / CRWV $8.14 · **H100** Nebius **$4.50** vs Settle $3.21 (+40%) / CRWV $8.07 · B300/H100 **3.72x**
+- **AI Inference Token Economics (Ornn OTPI, 2026-12-30):** Closed **$0.6169** vs Open **$0.0429/Mtok** (**14.4x** frontier moat)
+- **Neocloud Financing / Credit Overhang (2026-12-29):** CRWV 5Y CDS **1,155.4 bp** [ELEVATED (1,000–1,300 bp)] (+1.0 bp WoW) / 5Y Bond G-Spread 1,018.6 bp · ORCL 5Y CDS **356.6 bp** · Hyperscaler 5Y Bond Avg **55.5 bp** · US HY CCC OAS **1,339 bp** [DISTRESSED]
+- **Rates & Discount-Rate Backdrop (2026-12-29):** 10Y UST **5.07%** (+3 bp WoW) (Real **2.89%** +2bp / BE 2.18%) · Regime `REAL-RATE SHOCK (5%+ UST)`
+- **Systematic Positioning Gate (2026-12-29):** Regime **`FRAGILE / TRIGGER CLIFF`** · VIX **15.43** · SKEW **153.73** · CTA **-6/100** · PM **-8** (`DEFENSIVE / HEDGED — TRIM HIGH-BETA GROSS, TIGHT NET, OWN CHEAP INDEX PUTS`) · MOVE **88.69**
 
 ### Tauric AI Daily Digest & Thesis
 > **Tauric Research Stance:** ⚪ `NEGATIVE` _(prepared 2026-12-29)_
@@ -105,9 +105,12 @@
 - **`4`** (2026-10-13) — [Boroditsky Marc (Chief Revenue Officer) exercised 14,000 shares; sold 7,000 shares @ $211.23 (~$1,478,610) (holds 0 Class A + 336,000 derivative/Up-C units after) [10b5-1]](https://www.sec.gov/Archives/edgar/data/1513845/000151384526000128/0001513845-26-000128-index.html)
 - **`4`** (2026-10-06) — [Nave Ophir (COO) sold 500,000 shares @ $235.53 (~$117,765,468) (holds 454,685 shares after) [10b5-1]](https://www.sec.gov/Archives/edgar/data/1513845/000151384526000126/0001513845-26-000126-index.html)
 
-### News & Catalysts (Last 36h — 33 items)
+### News & Catalysts (Last 36h — 41 items)
 
 **Flagged Catalyst Headlines:**
+- `[ANALYST]` [Nebius Group (NASDAQ:NBIS) Stock Price Down 2.9% Following Analyst Downgrade - MarketBeat](https://news.google.com/rss/articles/CBMizAFBVV95cUxOdkxDNmVha2E3ejJSOUkycjRSOWZmMnBRU280OGlaS3hxczFaUDdfOWVyNlN6UTU3eDRicVZRdVl3Z3hycUpFdGlnS1RwR2swWUhlUnJpTnJMMmV4N0ZLNVhDZUZFaTk1YjlWVE1YZmdUbGVfNXlwcDBHd2o2dVNpT19mYzhLbFBPdmpjQlZZVDk3V1VpeEc5cnRYY212a01mM1VnRjF6WnlQZmZudU1ac3NxU29QckpWS056YmpnOTdOaG0tNUpMcEczRmk?oc=5) — _MarketBeat_ (Dec 30 06:19 HKT)
+- `[ANALYST]` [Nebius: This AI Cloud Wipeout Has Gone Too Far (Rating Upgrade) (NASDAQ:NBIS) - Seeking Alpha](https://news.google.com/rss/articles/CBMiowFBVV95cUxQWW1EYl94Q0FyWW1ncTRYNlhLalNwS2RTTV9jWXRTTU5zN1ZSR21pc1dKVHVkZWc5UG5fYWVCb0hoTUJtN1ZlakVlYnpxVzQ5elNMUUNKczhVVnp6VmpQUVFMNTRMSU1PTHBjNVRCbGpERHZHa01zZmRCaEJZRG1qRmlvUGFjcnFKS3lMelZvRDZMdDBsZW9HSUxBd0lFUXR5S000?oc=5) — _Seeking Alpha_ (Dec 30 05:45 HKT)
+- `[CAPACITY / DC]` [Satya Nadella Admits Wondering if AI “Will Actually Leave People Better Off.” Microsoft Holders Want Proof Its Capex Pays](https://finnhub.io/api/news?id=2de0535f4dd871b8a4af7d78e113f939814203707211158f1b81b5aaa9188fc0) — _Yahoo_ (Dec 29 23:21 HKT)
 - `[ANALYST]` [Cantor Fitzgerald downgrades Nebius Group (NBIS) to a Hold - The Globe and Mail](https://news.google.com/rss/articles/CBMi2AFBVV95cUxOalFYOE9aSjlBMmVDX3NLUVRBYjY1WTlEUHdBMkp6QVM5c0EyZDN4dGQxNV9PWmVHaE5ZSVc0a2dQS3pmOUxwUmFJMm9KY19vVThCTllpNmhqRXRuY0tDTE5WR3M2dHlFV05jclZtaDBsMVBHUmFsWHBhMjJIb3ZZV3dPLXVnVmk0QmVqZm96Rk5Pc2ttZVAyWXZRczRUTHNjWVU2dlU3X1FWY3lqcTU3M1cwdnhoTzNySFktUEh0aWhYSlRBQjdaaVhveDVYa1MwSGk3b1I0Sy0?oc=5) — _The Globe and Mail_ (Dec 29 22:02 HKT)
 - `[CAPACITY / DC]` [NBIS Stock Price Down 11.6% in 5 Days as Delay Doubts Linger - JournalArta](https://news.google.com/rss/articles/CBMivgFBVV95cUxPeXhZVHJ3T0pzUlhhRktLVjI5Wlh5OFFSRGJDUWVhNVFhcHVZVTcweFlaM3NGdEVVNW9CdEdoQmpZdHBiUi1YQVV5VThJN3dFbHlKX1V3U1NBdEVqeHM5UWNxeFU0QUNnTFlTbzJScWZxNUJKLWV3Nm13VWRKbWoyOGJEOTRVUS11Z3VNTzNLS2pOTE9ybS01bzVBWHdub3dIYkZGWDE0TGdObHJyc2V3QXNUT2FNQWtPU1FLU2hn?oc=5) — _JournalArta_ (Dec 29 21:13 HKT)
 - `[PEER READ-THROUGH]` `[ANALYST]` [80% Upside for CoreWeave? Cantor Fitzgerald Thinks So, and Here’s How](https://finnhub.io/api/news?id=726d5c3594425815c202239d0f4330cbf72ae406878ff68c749da6ee4f207f93) — _Yahoo_ (Dec 29 19:16 HKT)
@@ -115,40 +118,37 @@
 - `[FINANCING]` [Neocloud Financing Squeeze Puts IREN (NASDAQ: IREN) And Nebius (NASDAQ: NBIS) Independence At Risk As Acquisition Wave Looms - Foreign Policy Journal](https://news.google.com/rss/articles/CBMi-wFBVV95cUxQUkMwc1FDOW5QQjcyOGNsYXZCOENzR0RYX1R2ZFBuRjREeHVYMmlER2VkVzJsSWc4cEJ6R242dVFJWk14QkhQcGM1V3oySGRGWnd1Z3ZEaC04OHliNFQzWHFEc3pDMlpqdWJxRGRyYVh3SEZidlR5QTlXdWtVM0lPN1dGSXVGbVgtQVN3VTVyUUtSc3V1aHlMbWFob0l1a1d6cktLWk9NbGdqUFBTZmJ5bmdMc0Y1Zi1veFhTWG9Ia2xDY2tsbHdjUmp2SVcwU3QyWGNqeS1ZNW9MZUIxenlJeDgzLWNpZTVJZWJPOEFLSUxfMjVibDY4YzZvaw?oc=5) — _Foreign Policy Journal_ (Dec 29 09:23 HKT)
 - `[CAPACITY / DC]` [Nebius Group’s (NASDAQ: NBIS) $40 Billion Capex Ambition Could Crush Its Stock In 2027 - Foreign Policy Journal](https://news.google.com/rss/articles/CBMiygFBVV95cUxQdUNUdU0yYTF2MlEwNHQ1MF8yaGJiQU1kMnNSN1RPQVdlc3ZqY3ZQMkJwQkdEVzhxc3N5WV9YX25Cb0VUeFNMdnFJMjJpem4xZUNzVFBrSG9lQW5sckNtaER0azNWYVI2eC1iNzlYVllyUE1rUFpPU0dRZ1R3eHJ5NlUwX1djbmR6TGg2THhzMXFHVmR6TXczcG96QkxFVEJYN2ptU1cwX0FjbG8yU2E4YVJNLW5JWXVNZjF1aG5DSWVlTzE0ckM5NXFB?oc=5) — _Foreign Policy Journal_ (Dec 29 07:27 HKT)
 - `[EARNINGS]` `[FINANCING]` [Nebius shares flat as Nvidia results lift sentiment but financing fears linger - scanx.trade](https://news.google.com/rss/articles/CBMixAFBVV95cUxQUGprQVQwVlpMYXMzRlBiTXZIT1hlZmF4M3BfV1d2cUlBeGRpUk5LOExpOHR6T09pOEFZZ0VnbzhZcUFqSUhmUFhYbWFlMFRzTXZZYi1iYk9aTUxucGw0QTV2Ti1EMC1KMEJTTGVPSWNMbk0tZ182V1hVdVUzZkF4SERDdW54QUJzYmM2YnNMSGxSVXdlY0RlOGpIeDNVQXB2OGRwX1NpYWVMVmhCalYzV2ZMVThhazdoSTJ4Zm5vSDQySmdk?oc=5) — _scanx.trade_ (Dec 29 06:13 HKT)
-- `[EARNINGS]` `[CAPACITY / DC]` `[CONTRACTS]` [“They Need the Money”: OpenAI’s Reported Q4 Miss Tests AMD’s Up-to-6-Gigawatt Deal](https://finnhub.io/api/news?id=25b4fa440ea34e15b8f6b93b88761e26ab7d1e2f8ad99105b43ff00f359cc8fb) — _Yahoo_ (Dec 29 04:50 HKT)
-- `[EARNINGS]` [Bad News for Oracle: OpenAI “Must Go Public Next Year,” and It Reportedly Just Missed Its Q4 Target](https://finnhub.io/api/news?id=63ddaabbe242463c8bf160ece175c1718e4c1c273b8a48b7323f9fd442c46658) — _Yahoo_ (Dec 29 01:06 HKT)
-- `[EARNINGS]` [Nebius, CoreWeave, Oracle Slump as OpenAI's Q4 Miss and $13.5B Cash Burn Spark AI Spending Fears - BigGo Finance](https://news.google.com/rss/articles/CBMidkFVX3lxTE80ZmxjU0FvTTM0dF9YaUpzbTN5UTlGX3ZhcnR3VFEtTTdtWEVTSTl5cms2ZkdmSDJ6SkpsYTEwZmRsX0Nvb2pKWHBfdkRlbUd3UjFTVFVzejJYdUt6WlV6c0YxMGY5a3IxQVNaR0lxbmdPeTl1LXc?oc=5) — _BigGo Finance_ (Dec 28 22:55 HKT)
 
 **Other Recent Headlines:**
+- [Can Oracle survive its massive AI bet?](https://finnhub.io/api/news?id=7fa5a03b326ea829ee6d80f94fd940bc51e79bc084f3e1280891597698d99aa9) — _Yahoo_ (Dec 30 02:43 HKT)
+- [What's Going On With Nebius Stock Tuesday? - Benzinga](https://news.google.com/rss/articles/CBMipgFBVV95cUxPMnZSWFFrZ2NqaWdmdmtISTNuSU5fbFlkM1JkekNvSmtqT3pjRlVRQmQ5SXFZakJHNWNBS01GQ19BSVpnVUNheUVGZFkzZmc5ZUY3TWFDVG9BM3ZQUUVsU1g5aTlBV0U3djZmS2VoQThILVlSdEphMmdid1pqUTFMazVGUjZfTEsweHpnaTRwNjVBRnZmSnRGRHdwbkM4c0hZQnN3RUdR?oc=5) — _Benzinga_ (Dec 30 02:17 HKT)
+- `[PEER READ-THROUGH]` [OpenAI Is Reportedly Missing Its Targets, and CoreWeave Stock Shrugged It Off](https://finnhub.io/api/news?id=da1d7c66216bae6ffa4641f7607681fe59e850ba3110885e783a217d9a862e5f) — _Yahoo_ (Dec 30 00:27 HKT)
+- [Form 144 Nebius Group N.V. For: 29 December By Investing.com - Investing.com South Africa](https://news.google.com/rss/articles/CBMiowFBVV95cUxQb01VWDFkYTdNN2lFNXN0T1NDQUZXMmpVMFpaWGVDTHBFdEhyUV9CSWZURVZPUFRRbWoxT1hGZzR6Y2hwTGs3amVOLTdFMENuOUxZdWo2b2kwYTVqRWtmc0JlT2twVnBfZnNQUzhfRjRUWVltQ2drN1dNa0pDb2FJLWcwREY3bUpRUG1xdlJTdmVhbDRWdUFEdnJISlVkZVhkTWxv?oc=5) — _Investing.com South Africa_ (Dec 30 00:15 HKT)
 - [Nebius: AI's Next Bull Cycle Could Mirror The Memory Rally (NASDAQ:NBIS) - Seeking Alpha](https://news.google.com/rss/articles/CBMingFBVV95cUxPSmdhbUNJRlBlMFowVk8wanNzVkpNVFRrczBuMmpHZ2FoejJ6WVEtb2hQTHpPU1hFb0l1VURoeUtZWWVRek15VEdNV0UydUVua1I2cDNXNjVseUlFbFZwTGpJUktqekdnZDdlWG5JdE5kb0Jua2pEWk5Eay1sNFR1N2N0Z2R6cUN4WmwzNDlkNVpxb3k0VUk3ZFZtSmRTZw?oc=5) — _Seeking Alpha_ (Dec 29 23:50 HKT)
-- [Form 144 Nebius Group N.V. For: 29 December By Investing.com - Investing.com India](https://news.google.com/rss/articles/CBMiowFBVV95cUxPUDQ0SkRXR3ZUd0NLQmFSdEp0REVaREM5Y2U0YnVoX205VmVseGdTNVNKT1BiLTlLWVZRLVNGMnNtQmhoa2pUSU4tcDJmZGtCNDZSX0hPMDhNRGdDWjlrb2paemJ2SWJPNVQ3N1dNQ0VQRzVlLVYyc01wcEpidkhuaUpLZzUwUnlxTTItMWJLSWVVNHJLMnNRRTcwU2FIYjZObHh3?oc=5) — _Investing.com India_ (Dec 29 21:23 HKT)
-- [Bull of the Day: Vertiv (VRT)](https://finnhub.io/api/news?id=568a2fe7fb827adb5c0ce1fa8dbb3e69930efb53a7b71f24545b1a65cb52173c) — _Yahoo_ (Dec 29 17:20 HKT)
-- [Nebius Shares Drop 59% as 2027 Deals Bring Authenticity - JournalArta](https://news.google.com/rss/articles/CBMilAFBVV95cUxQWWM2M0s2M2docFUwN3h0X2lCOHk4Tm9qNFFPVDJFaFczaUhqRHB6bEhTOGo3bldtWE82c0xOdmNvY25oQVp2V0pFMm5LR0l4ZUVNWHpfTVdjc2RLUmVTOWU5aUhxUWl4eFl1Ums1Rk1oVVlzU0s4OThzZUJYOU5sVXpuLWpvUG1ZVHFZUTRBZ2Rya0xL?oc=5) — _JournalArta_ (Dec 29 17:03 HKT)
-- [Renting Out Chips “to Take Advantage of the Shortage” Ends When the Shortage Does. CoreWeave and Nebius Should Worry](https://finnhub.io/api/news?id=5c6815ca102a61ade714a9217db577a5f2c90531f065ab924b23223ca0305ec4) — _Yahoo_ (Dec 29 08:50 HKT)
-- [Nebius Group (NASDAQ:NBIS) Stock Falls 1.4% - Should You Sell? - MarketBeat](https://news.google.com/rss/articles/CBMitgFBVV95cUxQWGp0QWxIZTFvYmNSWEsycXBDczU3dGZjQU8tUDJtQy1RdUpQeGdVaUJwNGlkR0todDROQ09KbkhPOFZTMW1jUmpoaGNfOFZfZEJDbFhETHlZc3JrWnpFbmxYRlEwQWprNkwxaVppS1p2cXpJZ3p5b2VzOFlfcGlianpJcjZ6U1VQSUhKWTZKRmljcklQRm53ZHVCX2NqT2ppdHNyM0hpMlo4V1JYVndRbkU4bTVpdw?oc=5) — _MarketBeat_ (Dec 29 07:22 HKT)
-- [“Money Is the New Bottleneck”: SemiAnalysis Sees an AI Cloud Shakeout in 2027](https://finnhub.io/api/news?id=620947c21c1e465b0d4e583e884166ec6776b8ae72e1aef40d57a43f305880ac) — _Yahoo_ (Dec 29 02:32 HKT)
-- [Nebius Group shares drop almost 4% amid negative trend signals and limited upside momentum - Traders Union](https://news.google.com/rss/articles/CBMikgFBVV95cUxNWTNMeS1sdE44aTVYTFoyS2h0RGRoemRqSGd5TWxDZlB2S0EzeWUyNEJGS05iblE4X2RZZDhuend2Q0JaTEVkVW1vSExvUnVTTVJ2aUl5UGludW5WcE5YcS1Xbk9lYUJ5YzgzQlotODFMNG9GM2NFVHhxTmxqaU1aSjdvRThpU3pKMEFWM3BXZk5pUQ?oc=5) — _Traders Union_ (Dec 29 02:28 HKT)
+- [OpenAI Reportedly Burned $13.5 Billion and “They Need the Money.” Arm Is SoftBank’s Collateral](https://finnhub.io/api/news?id=03fe92b0e39a94b7c6dc8a0aea392fedd44b25a5bcddcf9e5b2fdeb8431c1435) — _Yahoo_ (Dec 29 23:37 HKT)
+- `[PEER READ-THROUGH]` [‘At Least Four Neocloud Acquisitions Next Year,’ Says SemiAnalysis’ Abhilash Jain. IREN Has Plunged 63% This Year. Is It a Target or a Buyer?](https://finnhub.io/api/news?id=3ef3987e791ebd659d3f81dca5bd4f57beda3c9a6f74656afe0315a76da8c4e6) — _Yahoo_ (Dec 29 22:12 HKT)
+- [NBIS: Nebius director and officer plans to sell 38,000 Class A shares - Quantisnow](https://news.google.com/rss/articles/CBMihwFBVV95cUxNRFZRY3NEY3hxNHdEZERnTEV5WVFfMG1Ub0o3dTBodGlzVTFIRmlHUmpjOHlCaUVFS3h1b2p1U2d0QzJNSkxKY1puS0ZxUEFsRldmclFJMU9aYlJVeDdHbWZEVTFOM1pMWW1fVnIxR24yQkhoaGs5N0ZsT2t2UWY3T2lNcWtyNm8?oc=5) — _Quantisnow_ (Dec 29 21:19 HKT)
 
 ### Feed Provenance & Health
 | Feed | Status | As Of | Detail / Reason | Retryable |
 | :--- | :--- | :--- | :--- | :--- |
-| Finnhub (`Quote`) | `OK` | 2026-12-29 | last $91.89 | — |
+| Finnhub (`Quote`) | `OK` | 2026-12-29 | last $91.11 | — |
 | Finviz (`Valuation & Positioning`) | `OK` | session | 40 fields | — |
-| Tauric (`Daily OHLCV 260D`) | `OK` | 2026-12-28 | 260 bars · C2C 21D RV 108.2% | — |
-| Factor Benchmarks (`OLS Beta/R²`) | `OK` | 2026-12-28 | SMH, SPY | — |
+| Tauric (`Daily OHLCV 260D`) | `OK` | 2026-12-29 | 260 bars · C2C 21D RV 107.2% | — |
+| Factor Benchmarks (`OLS Beta/R²`) | `OK` | 2026-12-29 | SMH, SPY | — |
 | OptionCharts (`IV & OI Flow`) | `OK` | 2026-12-29 | 11 metrics | — |
 | Tauric (`Options Breakdown & Walls`) | `UNAVAILABLE` | — | http_error (HTTP 404) | no |
 | SEC EDGAR (`XBRL Financials`) | `DEGRADED` | 2025-12-31 | 20-F FY · Cash $3.68B · RPO $21.33B · fpi_20f_annual_lag (>180d) | no |
 | SEC EDGAR / Finnhub (`Filings`) | `OK` | 2026-12-03 | 20 filings via Finnhub | — |
 | Finnhub (`Analyst & Insider MSPR`) | `OK` | 2026-12 | MSPR 2026-12 | — |
 | Finviz Batch (`Peers & Benchmarks`) | `OK` | session | 3/3 peers · 4 benchmarks (GRID, QQQ, SMH, SPY) | — |
-| Local Repo CSVs (`Macro Read-Across`) | `OK` | 2026-12-29 | 4/4 fresh (gpu, credit, fedwatch, positioning) | — |
+| Local Repo CSVs (`Macro Read-Across`) | `OK` | 2026-12-30 | 4/4 fresh (gpu, credit, fedwatch, positioning) | — |
 | Tauric (`Analyst Consensus`) | `OK` | live | 22 analysts · mean $218.27 | — |
 | Tauric (`Earnings Calendar`) | `OK` | live | next earnings 2027-02-11 | — |
 | Tauric (`Security Digest`) | `OK` | 2026-12-29 | 8 bullets · 4 watch items | — |
 | Tauric (`Live Thesis`) | `OK` | 2026-12-29 | 6 drivers · 6 risks · 4 catalysts | — |
 | Tauric (`Research Stance`) | `OK` | 2026-12-29 | stance: NEGATIVE | — |
-| News (`Finnhub / Google RSS`) | `OK` | 36h window | 40 headlines (2/2 feeds) | — |
+| News (`Finnhub / Google RSS`) | `OK` | 36h window | 51 headlines (2/2 feeds) | — |
 
 ### Coverage Boundary — What Free Public Data Cannot Observe
 - **Real-Time Short Borrow Utilization & Cost-to-Borrow (`CTB`) (Lagged):** Public Short Interest updates twice monthly with a ~10–14d settlement lag; live shares-on-loan, borrow-fee spikes, and prime-broker recall squeeze risk require IBKR SLB, ORTEX, or S3 Partners.

@@ -101,21 +101,21 @@
   <text x="704" y="468" fill="#f8fafc" font-size="12" font-weight="700">B200</text>
   <text x="904" y="468" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$8.42</text>
   <text x="704" y="483" fill="#94a3b8" font-size="9.5">OCPI $7.73 · NBIS $8.50 <tspan fill="#f59e0b">(+10%)</tspan></text>
-  <polyline fill="none" stroke="#34d399" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="62.0,505.4 108.2,505.4 131.2,508.5 154.3,507.6 177.4,511.4 200.5,514.9 223.5,516.5 246.6,515.8 269.7,516.1 292.8,516.3 315.8,516.3 338.9,515.5 362.0,511.9 385.1,514.3 408.2,513.4 431.2,510.9 454.3,504.6 477.4,504.7 500.5,502.0 523.5,500.7 546.6,502.2 569.7,495.7 592.8,490.3 615.8,490.5 638.9,491.0 662.0,491.0"/>
-  <circle cx="662.0" cy="491.0" r="3.8" fill="#34d399" stroke="#f8fafc" stroke-width="1.2"/>
+  <polyline fill="none" stroke="#34d399" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="62.0,505.4 108.2,505.4 131.2,508.5 154.3,507.6 177.4,511.4 200.5,514.9 223.5,516.5 246.6,515.8 269.7,516.1 292.8,516.3 315.8,516.3 338.9,515.5 362.0,511.9 385.1,514.3 408.2,513.4 431.2,510.9 454.3,504.6 477.4,504.7 500.5,502.0 523.5,500.7 546.6,502.2 569.7,495.7 592.8,490.3 615.8,490.5 638.9,491.0 662.0,490.8"/>
+  <circle cx="662.0" cy="490.8" r="3.8" fill="#34d399" stroke="#f8fafc" stroke-width="1.2"/>
   <rect x="658.4" y="506.6" width="7.2" height="7.2" fill="#0f172a" stroke="#34d399" stroke-width="1.8"/>
   <polygon points="662.0,490.0 666.2,494.2 662.0,498.4 657.8,494.2" fill="#0f172a" stroke="#34d399" stroke-width="1.8"/>
   <line x1="680" y1="508" x2="698" y2="508" stroke="#34d399" stroke-width="2.4"/>
   <text x="704" y="512" fill="#f8fafc" font-size="12" font-weight="700">H200</text>
-  <text x="904" y="512" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$5.59</text>
+  <text x="904" y="512" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$5.60</text>
   <text x="704" y="527" fill="#94a3b8" font-size="9.5">OCPI $4.46 · NBIS $5.40 <tspan fill="#f59e0b">(+21%)</tspan></text>
-  <polyline fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="62.0,521.4 85.1,522.4 108.2,523.4 131.2,523.8 154.3,524.5 177.4,527.2 200.5,527.7 223.5,528.7 246.6,529.7 269.7,529.9 292.8,530.6 315.8,530.2 338.9,530.2 362.0,530.2 385.1,529.9 408.2,528.4 431.2,525.0 454.3,520.7 477.4,521.2 500.5,519.2 523.5,518.7 546.6,519.0 569.7,518.7 592.8,513.8 615.8,513.8 638.9,513.8 662.0,513.8"/>
-  <circle cx="662.0" cy="513.8" r="3.8" fill="#fbbf24" stroke="#f8fafc" stroke-width="1.2"/>
+  <polyline fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="62.0,521.4 85.1,522.4 108.2,523.4 131.2,523.8 154.3,524.5 177.4,527.2 200.5,527.7 223.5,528.7 246.6,529.7 269.7,529.9 292.8,530.6 315.8,530.2 338.9,530.2 362.0,530.2 385.1,529.9 408.2,528.4 431.2,525.0 454.3,520.7 477.4,521.2 500.5,519.2 523.5,518.7 546.6,519.0 569.7,518.7 592.8,513.8 615.8,513.8 638.9,513.8 662.0,513.6"/>
+  <circle cx="662.0" cy="513.6" r="3.8" fill="#fbbf24" stroke="#f8fafc" stroke-width="1.2"/>
   <rect x="658.4" y="537.9" width="7.2" height="7.2" fill="#0f172a" stroke="#fbbf24" stroke-width="1.8"/>
   <polygon points="662.0,505.3 666.2,509.5 662.0,513.7 657.8,509.5" fill="#0f172a" stroke="#fbbf24" stroke-width="1.8"/>
   <line x1="680" y1="552" x2="698" y2="552" stroke="#fbbf24" stroke-width="2.4"/>
   <text x="704" y="556" fill="#f8fafc" font-size="12" font-weight="700">H100</text>
-  <text x="904" y="556" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$4.25</text>
+  <text x="904" y="556" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$4.26</text>
   <text x="704" y="571" fill="#94a3b8" font-size="9.5">OCPI $2.62 · NBIS $4.50 <tspan fill="#f59e0b">(+72%)</tspan></text>
   <text x="362.0" y="628" fill="#64748b" font-size="11" text-anchor="middle">Top: Ornn OCPI daily transacted settles · Bottom: Gloom list index · Squares: OCPI · Diamonds: Nebius OD</text>
 </svg>

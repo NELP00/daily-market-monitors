@@ -1,6 +1,6 @@
-## Cloud GPU Rental Pricing Briefing — 2026-12-30 00:47 HKT
+## Cloud GPU Rental Pricing Briefing — 2026-12-30 06:49 HKT
 
-> **Collateral Regime: `IMPAIRED — 0.75x NEOCLOUD HAIRCUT`** — Apply 0.75× `ai_neocloud` sub-cap haircut (worst ~30D drift -19.5% [Ornn OCPI 30D] · worst List→Settle -24.7%; triggers at drift ≤ -8% or List→Settle ≤ -30%).
+> **Collateral Regime: `IMPAIRED — 0.75x NEOCLOUD HAIRCUT`** — Apply 0.75× `ai_neocloud` sub-cap haircut (worst ~30D drift -19.5% [Ornn OCPI 30D] · worst List→Settle -24.6%; triggers at drift ≤ -8% or List→Settle ≤ -30%).
 
 ### Public Market Trend & Nebius Benchmark (27 pts · 5d provider log)
 ![Cloud GPU Rental Price Trend](https://raw.githubusercontent.com/NELP00/daily-market-monitors/main/data/gpu-rent-trend.svg?v=2026-12-30)
@@ -8,20 +8,20 @@
 ### Ornn Compute Price Index (OCPI — Settled Transacted Trades, 2026-12-28)
 | GPU | OCPI Settle | DoD (1D) | WoW (1W) | MoM (1M) | 3M (90D) | vs. Gloom Settle | Nebius vs. OCPI | Bloomberg |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
-| **B300** | **$9.75/hr** | +0.5% | -3.4% | **-9.6%** | -20.5% | +21.0% | **-2.6%** | — |
-| **B200** | **$7.73/hr** | -0.1% | -1.4% | **-18.9%** | -4.0% | +18.2% | **+10.0%** | `ORNNB200` |
-| **H200 SXM** | **$4.46/hr** | -10.4% | -3.7% | **-37.4%** | -22.0% | +5.4% | **+21.1%** | — |
-| **H100 SXM** | **$2.62/hr** | -1.5% | -7.1% | **-16.3%** | -2.6% | -18.1% | **+71.8%** | `ORNNH100` |
+| **B300** | **$9.75/hr** | +0.5% | -3.4% | **-9.6%** | -20.5% | +20.7% | **-2.6%** | — |
+| **B200** | **$7.73/hr** | -0.1% | -1.4% | **-18.9%** | -4.0% | +18.4% | **+10.0%** | `ORNNB200` |
+| **H200 SXM** | **$4.46/hr** | -10.4% | -3.7% | **-37.4%** | -22.0% | +5.2% | **+21.1%** | — |
+| **H100 SXM** | **$2.62/hr** | -1.5% | -7.1% | **-16.3%** | -2.6% | -18.4% | **+71.8%** | `ORNNH100` |
 | **A100 SXM4** | **$0.91/hr** | +0.0% | +0.0% | **-12.5%** | +0.0% | — | — | — |
 | **RTX PRO 6000 WS** | **$1.48/hr** | +0.0% | -0.7% | **-3.9%** | +0.0% | — | — | — |
 
 ### Public GPU Market Index & Daily Clearing Settle (Gloom 13–20+ Clouds)
 | GPU | Base (Dec '25 / Launch) | List Index | YoY / Launch | Daily Settle (1D) | List→Settle | Nebius vs. Index |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **B300** | $7.95 (May '26) | **$10.69** | **+34.5%** | **$8.06** (-0.2%) | -24.6% | **-11.1%** |
-| **B200** | $5.81 (Dec '25) | **$8.42** | **+44.9%** | **$6.54** (-0.5%) | -22.3% | **+1.0%** |
-| **H200 SXM** | $4.10 (Dec '25) | **$5.59** | **+36.3%** | **$4.23** (+0.2%) | -24.3% | **-3.4%** |
-| **H100 SXM** | $3.28 (Dec '25) | **$4.25** | **+29.6%** | **$3.20** (-0.2%) | -24.7% | **+5.9%** |
+| **B300** | $7.95 (May '26) | **$10.69** | **+34.5%** | **$8.08** (+0.3%) | -24.4% | **-11.1%** |
+| **B200** | $5.81 (Dec '25) | **$8.42** | **+44.9%** | **$6.53** (-0.1%) | -22.4% | **+1.0%** |
+| **H200 SXM** | $4.10 (Dec '25) | **$5.60** | **+36.6%** | **$4.24** (+0.2%) | -24.3% | **-3.6%** |
+| **H100 SXM** | $3.28 (Dec '25) | **$4.26** | **+29.9%** | **$3.21** (+0.1%) | -24.6% | **+5.6%** |
 
 ### Direct Neocloud Rates ($/GPU-hr)
 | GPU | Nebius On-Demand | CoreWeave OD (Spot) | Nebius vs. CoreWeave |
@@ -52,10 +52,10 @@
 > **Closed / Open Frontier Premium:** **16.8×** (5D med; spot 14.4×, vs. **7.0×** 3M ago) — *Bifurcated — closed-lab frontier pricing resilient while open-weight inference deflates (supports Blackwell moat over legacy spot).*
 
 ### Pricing Power & Collateral Spread Signals
-- **B300:** Nebius vs CoreWeave: **-49.5%** · vs Ornn OCPI: **-2.6%** · vs Gloom Index: **-11.1%** · Gloom List→Settle: **-24.6%** · Ornn Δ: 1D +0.5% / 1W -3.4% / 1M **-9.6%**
-- **B200:** Nebius vs CoreWeave: **-40.9%** · vs Ornn OCPI: **+10.0%** · vs Gloom Index: **+1.0%** · Gloom List→Settle: **-22.3%** · Ornn Δ: 1D -0.1% / 1W -1.4% / 1M **-18.9%**
-- **H200 SXM:** Nebius vs CoreWeave: **-33.7%** · vs Ornn OCPI: **+21.1%** · vs Gloom Index: **-3.4%** · Gloom List→Settle: **-24.3%** · Ornn Δ: 1D -10.4% / 1W -3.7% / 1M **-37.4%**
-- **H100 SXM:** Nebius vs CoreWeave: **-44.2%** · vs Ornn OCPI: **+71.8%** · vs Gloom Index: **+5.9%** · Gloom List→Settle: **-24.7%** · Ornn Δ: 1D -1.5% / 1W -7.1% / 1M **-16.3%**
+- **B300:** Nebius vs CoreWeave: **-49.5%** · vs Ornn OCPI: **-2.6%** · vs Gloom Index: **-11.1%** · Gloom List→Settle: **-24.4%** · Ornn Δ: 1D +0.5% / 1W -3.4% / 1M **-9.6%**
+- **B200:** Nebius vs CoreWeave: **-40.9%** · vs Ornn OCPI: **+10.0%** · vs Gloom Index: **+1.0%** · Gloom List→Settle: **-22.4%** · Ornn Δ: 1D -0.1% / 1W -1.4% / 1M **-18.9%**
+- **H200 SXM:** Nebius vs CoreWeave: **-33.7%** · vs Ornn OCPI: **+21.1%** · vs Gloom Index: **-3.6%** · Gloom List→Settle: **-24.3%** · Ornn Δ: 1D -10.4% / 1W -3.7% / 1M **-37.4%**
+- **H100 SXM:** Nebius vs CoreWeave: **-44.2%** · vs Ornn OCPI: **+71.8%** · vs Gloom Index: **+5.6%** · Gloom List→Settle: **-24.6%** · Ornn Δ: 1D -1.5% / 1W -7.1% / 1M **-16.3%**
 - **Inference Output (Ornn OTPI 5D Med):** Closed **$0.6434/Mtok** (1M +9.1% / 3M -5.1%) vs Open **$0.0383/Mtok** (1M -38.6% / 3M -60.5%) · Closed/Open moat **16.8×**
 
 ### Feed Provenance & Health

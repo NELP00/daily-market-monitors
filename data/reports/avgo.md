@@ -1,88 +1,54 @@
-## AVGO Daily Briefing — 2026-12-30 00:23 HKT
+## AVGO Daily Briefing — 2026-12-30 06:50 HKT
 
 **Setup Trend: `UPTREND (>50D & >200D)`**
-**PM Sizing Directive: `NO NEW ADDS / MACRO & EVENT VETO`** (Score **+0**, range -12..+7)
-> **Desk Alerts:** **CLUSTER INSIDER SELLING (6 Form 4 sales, 3 discretionary, ~$276M in 14d)** · **REAL-RATE HEADWIND (`10Y Real 2.87%`)** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF` / `MAX DEFENSIVE` · PM -10 — no new adds** · XBRL fundamental inflection (RPO +458.6% YoY) · LIGHT SESSION VOLUME (`Rel Vol 0.45x`, ~$5.2B/d) — liquid tape, weaker breakout confirmation
-> **Trade Expression:** No new cash adds; if holding core, protective puts / put spreads are cheap (VRP -20.2%) · Pair hedge: ~$75 `SMH` per $100 notional (β=0.75, R²=64%, ~10% self-weight)
-> **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **10.0%** (1σ 1W 8.3%) · Target **0.0%** (0.00x; core hold cap **2.5%**) · Starter ≤**5.0%** · Drift band ±**1.0%**
-> **Execution Timing Flags:** LIGHT SESSION VOLUME (`Rel Vol 0.45x`, ~$5.2B/d) — liquid tape, weaker breakout confirmation
+**PM Sizing Directive: `QUARTER WEIGHT / DEFENSIVE (0.25x)`** (Score **-2**, range -12..+7)
+> **Desk Alerts:** **CLUSTER INSIDER SELLING (6 Form 4 sales, 3 discretionary, ~$276M in 14d)** · **REAL-RATE HEADWIND (`10Y Real 2.89%`)** · **SYSTEMIC AI CREDIT CONTAGION / DEFENSIVE DIRECTIVE — quarter-weight cap** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF` · PM -8** · XBRL fundamental inflection (RPO +458.6% YoY) · LIGHT SESSION VOLUME (`Rel Vol 0.46x`, ~$5.3B/d) — liquid tape, weaker breakout confirmation
+> **Trade Expression:** Defensive posture — reduced cash delta, protective put spreads or collar; avoid naked call-spread chasing against trend · Pair hedge: ~$75 `SMH` per $100 notional (β=0.75, R²=64%, ~10% self-weight)
+> **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **10.0%** (1σ 1W 8.1%) · Target **2.5%** (0.25x) · Starter ≤**5.0%** · Drift band ±**1.0%**
+> **Execution Timing Flags:** LIGHT SESSION VOLUME (`Rel Vol 0.46x`, ~$5.3B/d) — liquid tape, weaker breakout confirmation
 
 ### Price, Valuation, Positioning & Sentiment
 | Metric | Snapshot |
 | :--- | :--- |
-| **Last Price** | **$403.43** (**-0.17%** / $-0.69) · Day $399.14 – $405.65 |
-| **Valuation & EV** | Mkt Cap **$1928.85B** · EV **$1958.61B** · TTM Sales $106.53B · EV/Sales **18.4x** · Fwd P/E **12.99x** · P/FCF 42.60x · P/S 18.11x · P/B 17.15x |
+| **Last Price** | **$397.98** (**-1.52%** / $-6.14) · Day $397.50 – $405.65 |
+| **Valuation & EV** | Mkt Cap **$1903.93B** · EV **$1933.69B** · TTM Sales $106.53B · EV/Sales **18.2x** · Fwd P/E **12.83x** · P/FCF 42.05x · P/S 17.87x · P/B 16.93x |
 | **Growth & Margins** | Sales Q/Q **96.74%** · EPS Next Y **$31.03** (YoY 56.90%) · GM **66.69%** / OM **51.74%** / PM **42.68%** · Curr Ratio **2.94** (Quick 2.69) |
 | **Balance Sheet & Dilution** | Est. Cash **~$28.58B** ($5.98/sh) · Implied Net Debt **~$29.76B** · Debt/Eq **0.52** · Out 4.78B (Float 4.69B) |
 | **Audited XBRL & Cash Quality** | _10-K FY 2026-11-01_ · Cash **$28.62B** · Debt **$57.22B** (Net Debt **$28.60B**) · RPO Backlog **$186.00B** · Cust. Prepay **$12.09B** · Lease Oblig $1.50B · Inventory **$5.73B** (FG 32.1% · Raw+WIP 67.9%) · OCF **+$47.24B** (OCF/NI **104%**) · CapEx **$1.96B** (2% rev) · FCF **+$45.28B** (+42.5% mgn) |
 | **XBRL Multi-Q Trajectory** | Rev YoY **+66.7%** · RPO YoY **+458.6%** (QoQ +3.8%) · Inv YoY **+152.6%** (QoQ +26.8%) · GM YoY **+70 bp** · Shares YoY **+0.6%** · OCF/NI YoY **-15.2 pp** · CapEx/Rev YoY **+0.8 pp** |
-| **Technicals & Perf** | 52W High **$495.00** (-18.55%) · 52W Low $278.00 (+45.03%) · 52W Pos **58%** · vs SMA20 12.18% / SMA50 18.31% / SMA200 8.93% · Perf 1W **0.85%** · 1M **29.09%** · YTD **16.50%** |
-| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$355.01** / 50D **$338.76** / 200D **$368.37** · 1σ 1W Move **±$33.29** (±8.3%, RV) · ATR(14) $16.34 (+4.0 ATR vs 50D) · C2C 21D RV **59.5%** (Gap share 0.59x) · VRP **-20.2%** (Options cheap vs RV) |
-| **Earnings Calendar** | **2027-03-03** _(in 64d)_ · Est. EPS **$3.83** · Est. Rev **$38.80B** _(Tauric)_ |
+| **Technicals & Perf** | 52W High **$495.00** (-19.60%) · 52W Low $278.00 (+43.16%) · 52W Pos **55%** · vs SMA20 10.81% / SMA50 16.81% / SMA200 7.53% · Perf 1W **-0.45%** · 1M **27.42%** · YTD **14.99%** |
+| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$358.72** / 50D **$340.15** / 200D **$368.76** · 1σ 1W Move **±$32.18** (±8.1%, RV) · ATR(14) $16.46 (+3.5 ATR vs 50D) · C2C 21D RV **58.3%** (Gap share 0.60x) · VRP **-18.3%** (Options cheap vs RV) |
+| **Earnings Calendar** | Dec 09 AMC _(past — awaiting next date)_ |
 | **Short Interest** | **1.36%** of float · 63.68M shares · 2.21 days to cover |
 | **Ownership** | Institutional **80.40%** · Insider **1.87%** |
-| **Options Flow** | **87.6K** contracts (2026-12-29) · Put/Call Vol **0.44** |
-| **Options OI & IV** | OI **2.19M** (30d avg 2.52M, 0.87x) · P/C OI **1.10** · 30d IV **39.3%** (IV Rank **12**) |
-| **Tape / Momentum** | RSI(14) **67.22** · Rel Vol **0.45x** (Avg 28.86M) _(light session vol, ~$5.2B/d)_ · 60D β_SMH **0.75** (R² 64%) · β_SPY **1.95** (R² 47%) · Idio 1D **+0.2%** (+0.1σ vs `SMH` / 5D +3.0%) · Finviz β 1.47 |
-| **Analyst Consensus** | **48 Buy** (9 SB / 39 B) / 3 Hold / 0 Sell (47 analysts · `STRONG_BUY`) · Mean Target **$502.07** (**+24.4%**) (Med $490.00 · Range $350.00–$690.00) · Fwd EPS **$30.81** (TTM $9.31) _(Tauric)_ |
+| **Options Flow** | **211.37K** contracts (2026-12-29) · Put/Call Vol **0.60** |
+| **Options OI & IV** | OI **2.19M** (30d avg 2.52M, 0.87x) · P/C OI **1.10** · 30d IV **40.0%** (IV Rank **13**) |
+| **Tape / Momentum** | RSI(14) **64.61** · Rel Vol **0.46x** (Avg 28.86M) _(light session vol, ~$5.3B/d)_ · 60D β_SMH **0.75** (R² 64%) · β_SPY **1.94** (R² 47%) · Idio 1D **-0.8%** (-0.3σ vs `SMH` / 5D -0.1%) · Finviz β 1.47 |
+| **Analyst Consensus** | **53 Buy** / 4 Hold / 0 Sell (2026-12-01) · Mean Target **$489.17** (**+22.9%**) |
 | **Insider Sentiment** | MSPR **-100.0** · Net -860,541 shares (2026-12) · 90D Form 4: 6 sales (3 discr, ~$276M, 0.02% float, max 7% of stake) / 0 buyers |
-| **Headline Sentiment** | **Bullish** (14 bullish / 57 neutral / 8 bearish) · Tauric Digest: 2+ / 6− |
+| **Headline Sentiment** | **Bullish** (16 bullish / 67 neutral / 7 bearish) |
 
 ### Institutional Relative Value & Macro Read-Across
 | Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | P/B | Sales Q/Q | GM | Debt/Eq | Short Flt |
 | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **AVGO** | $403.43 | 0.85% / 29.09% / 16.50% | $1928.85B | 18.4x | 12.99x | 17.15x | 96.74% | 66.69% | 0.52 | 1.36% |
-| NVDA | $141.12 | -0.23% / -6.23% / -24.33% | $3386.88B | 9.20x | 8.57x | 12.73x | 103.21% | 74.92% | 0.15 | 1.59% |
-| MRVL | $159.22 | -8.96% / 13.29% / 87.37% | $139.83B | 13.44x | 18.43x | 7.33x | 52.09% | 51.82% | 0.29 | 4.68% |
-| AMD | $479.73 | -4.99% / 13.00% / 124.00% | $786.79B | 17.17x | 27.15x | 11.50x | 44.68% | 51.19% | 0.13 | 2.54% |
-| ANET | $235.53 | 2.11% / 34.80% / 79.75% | $297.57B | 23.82x | 38.82x | 18.09x | 58.45% | 62.88% | 0.00 | 1.35% |
-| **Peer Median** | — | -2.6% / +13.1% / +83.6% | — | 15.3x | 22.8x | 12.1x | +55.3% | 57.4% | 0.14 | 2.1% |
+| **AVGO** | $397.98 | -0.45% / 27.42% / 14.99% | $1903.93B | 18.2x | 12.83x | 16.93x | 96.74% | 66.69% | 0.52 | 1.36% |
+| NVDA | $140.11 | -0.94% / -6.90% / -24.87% | $3362.64B | 9.13x | 8.51x | 12.64x | 103.21% | 74.92% | 0.15 | 1.59% |
+| MRVL | $159.62 | -8.74% / 13.58% / 87.83% | $140.18B | 13.47x | 18.48x | 7.35x | 52.09% | 51.82% | 0.29 | 4.68% |
+| AMD | $476.95 | -5.54% / 12.35% / 122.71% | $782.24B | 17.07x | 26.99x | 11.44x | 44.68% | 51.19% | 0.13 | 2.54% |
+| ANET | $232.72 | 0.89% / 33.19% / 77.61% | $294.02B | 23.52x | 38.36x | 17.88x | 58.45% | 62.88% | 0.00 | 1.35% |
+| **Peer Median** | — | -3.2% / +13.0% / +82.7% | — | 15.3x | 22.7x | 12.0x | +55.3% | 57.4% | 0.14 | 2.1% |
 
-- **Relative Valuation vs Peers:** EV/Sales **+20.2%** vs peer median · Fwd P/E **-43.0%** vs peer median · P/B **+41.6%** vs peer median
-- **Custom ASIC vs. Merchant GPU (`AVGO` vs. `NVDA`):** 1W **+1.1%** · 1M **+35.3%** · YTD **+40.8%**
-- **Relative Alpha vs Benchmarks:** vs `SMH` (1W **+5.1%** / 1M **+27.7%** / YTD **-7.4%**) · vs `QQQ` (1W **+0.9%** / 1M **+25.0%** / YTD **+6.2%**) · vs `SPY` (1W **+0.2%** / 1M **+28.0%** / YTD **+8.5%**)
-- **AI Compute Demand Pulse (GPU Spot Rent) (2026-12-29):** **B300** Ornn **$9.75/hr** (Gloom $8.06) · **B200** Ornn **$7.73/hr** (Gloom $6.54) · **H200** Ornn **$4.46/hr** (Gloom $4.23) · **H100** Ornn **$2.62/hr** (Gloom $3.20) · B300/H100 **3.72x**
-- **AI Inference Token Economics (Ornn OTPI, 2026-12-29):** Closed **$0.6169** vs Open **$0.0429/Mtok** (**14.4x** frontier moat)
-- **AI Hyperscaler Credit & CapEx Backdrop (2026-12-28):** Neocloud Counterparty CRWV 5Y CDS **1,155.4 bp** [ELEVATED (1,000–1,300 bp)] (+1.0 bp WoW) _(info only)_ · ORCL 5Y CDS **356.6 bp** · Hyperscaler 5Y Bond Avg **54.5 bp**
-- **Rates & Discount-Rate Backdrop (2026-12-28):** 10Y UST **5.04%** (+0 bp WoW) (Real **2.87%** +0bp / BE 2.17%) · Regime `REAL-RATE SHOCK (5%+ UST)`
-- **Systematic Positioning Gate (2026-12-24):** Regime **`FRAGILE / TRIGGER CLIFF`** · VIX **14.82** · SKEW **152.37** · CTA **2/100** · PM **-10** (`MAX DEFENSIVE / DE-GROSS — FORCED LIQUIDATION GUARD`) · MOVE **82.73**
+- **Relative Valuation vs Peers:** EV/Sales **+19.2%** vs peer median · Fwd P/E **-43.6%** vs peer median · P/B **+40.6%** vs peer median
+- **Custom ASIC vs. Merchant GPU (`AVGO` vs. `NVDA`):** 1W **+0.5%** · 1M **+34.3%** · YTD **+39.9%**
+- **Relative Alpha vs Benchmarks:** vs `SMH` (1W **+4.2%** / 1M **+26.5%** / YTD **-8.3%**) · vs `QQQ` (1W **+0.0%** / 1M **+23.8%** / YTD **+5.2%**) · vs `SPY` (1W **-1.1%** / 1M **+26.3%** / YTD **+7.0%**)
+- **AI Compute Demand Pulse (GPU Spot Rent) (2026-12-30):** **B300** Ornn **$9.75/hr** (Gloom $8.08) · **B200** Ornn **$7.73/hr** (Gloom $6.53) · **H200** Ornn **$4.46/hr** (Gloom $4.24) · **H100** Ornn **$2.62/hr** (Gloom $3.21) · B300/H100 **3.72x**
+- **AI Inference Token Economics (Ornn OTPI, 2026-12-30):** Closed **$0.6169** vs Open **$0.0429/Mtok** (**14.4x** frontier moat)
+- **AI Hyperscaler Credit & CapEx Backdrop (2026-12-29):** Neocloud Counterparty CRWV 5Y CDS **1,155.4 bp** [ELEVATED (1,000–1,300 bp)] (+1.0 bp WoW) _(info only)_ · ORCL 5Y CDS **356.6 bp** · Hyperscaler 5Y Bond Avg **55.5 bp**
+- **Rates & Discount-Rate Backdrop (2026-12-29):** 10Y UST **5.07%** (+3 bp WoW) (Real **2.89%** +2bp / BE 2.18%) · Regime `REAL-RATE SHOCK (5%+ UST)`
+- **Systematic Positioning Gate (2026-12-29):** Regime **`FRAGILE / TRIGGER CLIFF`** · VIX **15.43** · SKEW **153.73** · CTA **-6/100** · PM **-8** (`DEFENSIVE / HEDGED — TRIM HIGH-BETA GROSS, TIGHT NET, OWN CHEAP INDEX PUTS`) · MOVE **88.69**
 
 ### Tauric AI Daily Digest & Thesis
 > **Tauric Research Stance:** ⚪ `POSITIVE` _(prepared 2026-12-29)_
-
-> **Daily Digest (2026-12-29):** Trump lets China AI chip curbs become law without his signature; Broadcom dips then largely recovers
-- 🔴 `[legal regulatory]` President Trump said he will not sign the Export Controls Modernization Act of 2026 and will allow sweeping restrictions on Chinese access to advanced American AI chips to become law without his signature; the package, which passed the US House and Senate unanimously, is set to become law Jan. 2.
-- 🔴 `[legal regulatory]` The legislation would give Congress a larger role in reviewing changes to export rules, require chipmakers to track the location of advanced AI processors and notify the government if they suspect chips have reached prohibited users, and pressure allies such as the Netherlands and Japan to tighten chipmaking equipment exports to China.
-- 🔴 `[price move]` An explainer said the bill's commercial impacts extend beyond Nvidia to companies including Advanced Micro Devices, Broadcom and ASML, and Broadcom shares were among chipmakers that dipped Monday on the news but largely recovered by the close.
-- 🔴 `[price move]` Broadcom traded lower in early Monday activity, with the shares down 3.2% in premarket and reported as falling almost 4% in futures alongside Nvidia and Advanced Micro Devices, and 0.8% at the open, as chipmakers came under pressure after Trump said Sunday he would not sign new export controls with tougher requirements for highly advanced computer chips leaving the US.
-- 🔴 `[legal regulatory]` The new chip controls have drawn stern protests from Beijing, and Chinese Foreign Ministry spokeswoman Mao Ning said the act severely goes against the understanding reached by the two presidents and vowed countermeasures.
-
-**Key Watch Items:**
-- Watch Beijing's response to the chip legislation, including any countermeasures Chinese officials announce.
-- Watch implementation deadlines in the new law, including the Match Act's 150-day ally-agreement window and the Chip Security Act's requirement that key provisions be implemented within a year of enactment.
-- Watch Broadcom's fiscal first-quarter report, scheduled for March 3, 2027, against management's expectations of about 100% year-over-year revenue growth and adjusted gross margin of about 71%.
-
-**Live Thesis Narrative (2026-12-29):** Broadcom's custom AI accelerator ramp still anchors the evidence: fiscal 2026 revenue rose 66.7% to $106.5 billion, fourth-quarter revenue of $35.4 billion beat expectations, fiscal 2027 AI semiconductor revenue guidance was raised to $125 billion, and shares have gained about 26% since the December 9 earnings report. Policy has become the swing factor: President Trump said Sunday he will not sign the Export Controls Modernization Act of 2026 and will let the restrictions become law without his signature, with the package passed unanimously by the House and Senate and set to become law Jan. 2. Broadcom shares were down 3.2% in premarket and 0.8% at the open Monday before largely recovering to close at $404.12 on December 28, and Beijing's Foreign Ministry said the act severely goes against the understanding reached by the two presidents and vowed countermeasures.
-
-**Key Drivers:**
-- Fiscal 2026 revenue reached $106.5 billion, a 66.7% increase, with fourth-quarter revenue of $35.4 billion up 96.7% year-over-year, driven by AI semiconductor sales of $22.3 billion, a 245% increase; the quarter reported December 9 beat expectations of about $34.9 billion and adjusted earnings of $3.91 topped the $3.82 consensus.
-- Management raised its fiscal 2027 AI semiconductor revenue forecast to $125 billion from a prior $115 billion, and guided for first-quarter fiscal 2027 revenue of $38.7 billion with AI revenue of $26 billion, exceeding Wall Street estimates of $37.2 billion.
-- CEO Hock Tan stated that custom XPUs are rapidly gaining share from merchant GPUs at the company's five frontier model customers, with XPU revenue growing 270% year-over-year to account for approximately 75% of AI revenue, and that demand continues to exceed Broadcom's ability to supply.
-
-**Key Risks:**
-- Broadcom's residual value guarantee exposure for customer compute deals is expected to climb from $1.5 billion to approximately $50 billion by the end of fiscal 2027, tied to money-losing AI labs such as Anthropic and OpenAI.
-- Alphabet is reportedly reducing orders for Broadcom's TPU 8i chips by 1 million units, or 20% of planned 2027 shipments, to reallocate capital to MediaTek-designed chips, which would cut approximately 5% of Broadcom's total AI chip revenue.
-- President Trump said Sunday he will not sign the Export Controls Modernization Act of 2026 and will let sweeping restrictions on Chinese access to advanced American AI chips become law without his signature; the package, which passed the House and Senate unanimously, is set to become law Jan. 2, and an explainer said its commercial impacts extend beyond Nvidia to companies including Advanced Micro Devices, Broadcom and ASML.
-
-**Upcoming Catalysts:**
-- The Export Controls Modernization Act of 2026, passed unanimously by the House and Senate, is set to become law without President Trump's signature.
-- Broadcom's fiscal first-quarter 2027 earnings report is scheduled for March 3, 2027, with revenue guidance of $38.7 billion and AI semiconductor revenue of $26 billion; management expects about 100% year-over-year revenue growth and adjusted gross margin of about 71%.
-- Implementation deadlines in the new law include a 150-day window for allied countries such as the Netherlands and Japan to align their own export controls, and a requirement that key provisions of the Chip Security Act be implemented within a year of enactment.
-
-**Open Questions:**
-- How will Commerce implement the new law, including the requirement that key Chip Security Act provisions be implemented within a year of enactment, and what is the size of Broadcom's commercial exposure to the Chinese market?
-- Will China's vowed countermeasures, including the reported rare earth restrictions or outright ban, disrupt Broadcom's supply chain, and how will allies such as the Netherlands and Japan tighten chipmaking equipment exports?
-- Can Broadcom backfill the reported 1 million unit reduction in Alphabet's 2027 TPU 8i orders with other customers?
 
 ### SEC EDGAR Filings (CIK 0001730168)
 - **`4`** (2026-12-23) 🆕 — [O'Toole Amie Thuener (Chief Financial Officer) sold 787 shares @ $394.19 (~$310,228) (holds 46,260 shares after) [10b5-1]](https://www.sec.gov/Archives/edgar/data/1730168/000173016826000104/0001730168-26-000104-index.html)
@@ -98,9 +64,11 @@
 - **`8-K`** (2026-12-09) — [Current Report / Material Event (8-K): Item 2.02 (Results of Operations), Item 8.01 (Other Events), Item 9.01 (Financial Statements & Exhibits) — OF THE SECURITIES EXCHANGE ACT OF 1934](https://www.sec.gov/Archives/edgar/data/1730168/000173016826000089/avgo-20261209.htm)
 - **`8-K`** (2026-10-27) — [Current Report / Material Event (8-K): Item 2.03 (Direct Financial Obligation) — OF THE SECURITIES EXCHANGE ACT OF 1934](https://www.sec.gov/Archives/edgar/data/1730168/000119312526434271/d148323d8k.htm)
 
-### News & Catalysts (Last 36h — 94 items)
+### News & Catalysts (Last 36h — 111 items)
 
 **Flagged Catalyst Headlines:**
+- `[EARNINGS]` [Erste Upgrades Broadcom Stock to Buy as Contracted Revenue Reaches $186 Billion](https://finnhub.io/api/news?id=156260b6d0640e9e7829ca49be00c1d254652e1a189eb762b568e6dec188415d) — _Yahoo_ (Dec 30 04:53 HKT)
+- `[EARNINGS]` [OpenAI Reportedly Missed Its Q4 Targets: Which of the Top 3 AI Infrastructure Stocks, CoreWeave (NASDAQ:CRWV), Oracle (NYSE:ORCL) or Broadcom (NASDAQ:AVGO), Is Most Exposed? - Kalkine](https://news.google.com/rss/articles/CBMitgJBVV95cUxQeXg5SmJDNWJ3b1RHMWFGVUR3S2FQZGtSU19vVWgtakxaS3ZpWVJyekllUURibllqaUVoUXlWYThQVndTcVBIR1d1aE5pM2R5dTRJNTlsV1hpVDN4TnZJYVdvUHFqazNhR1hWcUpQVkZQMjlCSUJRTmg0RkJTZWZqRzBYNEJ2a3d4b01VQVhGNDFTaVVldkxmcF9vTGxvTjlhTjNsUkRORWVPT2VRcHFRa25BSElZejh1ZzJyYTZORzE1Rk05aGl5cm9VLW5GSjhFVlh3VXpfUGkwOXdjOVJheFJ6RE1JMFdQUTRFU1hMbzU1M0JJa192emNFTGJaeFVNTTl4aDdFYzJrR0VEeTdzYXRpcDd0MXYwNU5NdThtcEZMTVFIUlRKMUt1Q0xEc1NGM3BrZzVB?oc=5) — _Kalkine_ (Dec 30 02:23 HKT)
 - `[EARNINGS]` [Broadcom's 2028 Earnings Power Is Still Being Underestimated (NASDAQ:AVGO) - Seeking Alpha](https://news.google.com/rss/articles/CBMioAFBVV95cUxPQk9jUDNOcExYNHBVR2hvd3N5Y3kxOEhsdm0yMFFfOGNpNDJiTjVFbzItR2lhcUZ0cHpCTWhiSndyX3pmYnRULVFkSF9JRVFIWVVxUUJLcnFUQlNnR01yZUcxUjkzWG5rXzdJSlNYV0RZTUxnMHRLMHBqUmtBMG1rV05JYlcwTXJoVG55YUZEbkphaGlxTlZ5OTJObFVMSWhu?oc=5) — _Seeking Alpha_ (Dec 29 23:53 HKT)
 - `[ANALYST]` [AVGO Stock Back Above $400: Erste Upgrade and a $0.72 Dividend Paid December 31 - FinanceFeeds](https://news.google.com/rss/articles/CBMieEFVX3lxTE1mbVpMRFpYRUFIeG9zaDBNSkhjM0JnNndyUFdDbmNpOVlRQnZaNW9XaVJXaGYtTmNROS1jbHYtcHVkVllVQzRYb04xX1F2OHhMYzA1RlBwVERDYmRKZ0E5VWd4SG1tb2l6U2IxNDFib1I2YlJpU2pnQg?oc=5) — _FinanceFeeds_ (Dec 29 20:32 HKT)
 - `[EARNINGS]` [Broadcom (AVGO) Stock Price Prediction: $406.50 after a 97% revenue surge, but momentum is stretched near $411.77 resistance - Blockchain News](https://news.google.com/rss/articles/CBMilAFBVV95cUxQWkVsZ1NtRkRTZndKS2JFeGI4cVdZMDh3Q2FOaGpQQy1KZXlvdVd6UU1Za2JXMzh3LThaRmpWdUtsbVFwbDB0MUVoTkFzMnhtOGdackJ3RzhXVFd2d0dJQXB4cjhQbjdwNnd6NDRzZjd3ZjFKZF9YS1pJaXBwZ2RwNGNYczNfRFdtcGVZMzVROG1FZmow?oc=5) — _Blockchain News_ (Dec 29 16:18 HKT)
@@ -109,45 +77,43 @@
 - `[EARNINGS]` [SNOW Rides on Strong Agentic AI Solutions: Can It Beat AVGO and ORCL?](https://finnhub.io/api/news?id=c816685ce134224ab55265abf6720f8a2f53e1b877b365314a2117b3ea2de022) — _Yahoo_ (Dec 28 23:33 HKT)
 - `[EARNINGS]` [How Investors May Respond To Broadcom (AVGO) Raised AI Revenue Guidance](https://finnhub.io/api/news?id=9b7e47a10fa6a04e50d2e1a8c6b6ee5b07887892ab7360254a6a3fb631971647) — _Yahoo_ (Dec 28 23:09 HKT)
 - `[ANALYST]` [NVDA vs. AVGO: One AI Stock Could Outperform in 2027 - The Globe and Mail](https://news.google.com/rss/articles/CBMi0AFBVV95cUxNVG9LVkpDYjU0MUwxdEFaZHlFaGtPVzdmUHNmOXNaS3BVRTRUanU2RVdNeTVYU3FWdndnbXlkZmM0amIxYURsWlhDVl9ma1BKY19adVZ3Y0toSXUyaGVFeS16LWVoUkRBVkJBU3hJTmw3anhMdVQ2ck16QjRNeEQtWXl4dldDdkpfQkp4LWlSS0hSa3Y4a3lpNnNudU1Vam9JRHpzVkFfT2xlVzM1Mi14T0FjLTZqMmtqQUd4SVhna01QNi1sM090QTdwXzM3elVz?oc=5) — _The Globe and Mail_ (Dec 28 23:06 HKT)
-- `[ANALYST]` [Analysts set Broadcom (AVGO) stock price target - Finbold](https://news.google.com/rss/articles/CBMidEFVX3lxTE92MXZsRmEyTW5VcmhiZjJoVkdCQkVjYzJqT1JFMXhMNTBTY01EdkIteE50a2ROMHNHNG8tNjJTaTl5UkJ6MFpSb1VkY2JRNmFkNXRld3lDUWgwbjVaZTdZVEplZTJiamI5cGIycldOUG1Wa0My?oc=5) — _Finbold_ (Dec 28 19:06 HKT)
-- `[EARNINGS]` `[FINANCING]` [Weekly Recap: Broadcom revenue rises 97% and reportedly backstops OpenAI chip financing - TradingView](https://news.google.com/rss/articles/CBMi4AFBVV95cUxOeS10Q3MySnc1ejdxbnY3UnlOYmIzajR2NlVZclVBSE5rYV9mcHhvYUFyWExjOW82ZUhHS1M5Y0pnTmhNMU9zVm1RS3pGdjZlWWtHTGNtdTNrUDdURmM4Um00R08zbWxUSkpWSkxmdW5VbDlqN0FHSXdKSzZTcEZhcDd1dkVjWXhWYUxvX0RVd2xwdmh0cS1TdExYbEdIcGdrbnBUel9FR0J6dGMwN1ZkZ0hXVWJtOGhXQnQwQjhlSktaeWlQbWxhUnNVNm52TS1tbkZkTjhyNEJmRjBzTGJBZA?oc=5) — _TradingView_ (Dec 28 19:00 HKT)
 
 **Other Recent Headlines:**
-- [Broadcom (NASDAQ:AVGO) Moves Higher on Custom AI Chip Demand - Kalkine Media](https://news.google.com/rss/articles/CBMipgFBVV95cUxOd1haZEFDYUtLRmM3Z0s5S3pnSlRTaGN4VkkxSEY5TGZ5NlRwQUdYY1ptZm9UNFRzSWQxVWdzQzNwQk9GNEFsbU9kMWIwQ1hleFFaRk12cld3VlJqcnMyUzhHaTZLMFcxM1U1OFg2UlFSTUdLLVU4ZDNoNEo5ZHEtSFVJV0JnOUdkUVpPZ3hZYUhMYW9OeUE3SGJwbmVHakxOeG93akdR?oc=5) — _Kalkine Media_ (Dec 29 22:40 HKT)
-- [Broadcom (AVGO) Is Developing Advanced Cooling For Next Generation AI XPUs - Simply Wall St](https://news.google.com/rss/articles/CBMizgFBVV95cUxOSHIzeVNVMkNMZGJCOTBOZEJZTzlKaDdQOGQyZjB1dFZVSnNCRExFZmNGOXoyYUNyVTZqVm9KNTZtOTZZSnZUZmZsTE9UUGd2MEpNWUFOT2xCOU54Yl8wYTlWTGxCZm5uOUtmUGJpRnZoVVJRREpNY25RdzJnZkxPSUE1RXhZTmxwS25ucVVTa2tNTUMxVk8tR3JEbXVoTk5EaWwwT29pVmdFWng1alAxUzhxb3UxYlQ0cUdqMUo5bnNjc2lnNXd3Zm1yWDZKZ9IB0wFBVV95cUxOUzFkSmRnci1PM0lGcXNmWWNfbVdqWm9wYmJpUlVxLTN5Q05NN2hJODhQeXYtWE1lWlpNeUdjOWFmcWtMSC1tb25ZNmhleXJnalptZThGYlV5a09GZ1lYbEItY0lBT3N0VHN5OXdWN1dVRXN0MlJreDdxVGlNWFRZWjEyTmVGU2U5dnNTOElOUVpLSzdsemV3N3ZBUmVfTHZ6VVlKNmZjVU1RbFh3bTczeWwweXJITVI5WkV4UUR2YUo5bzBCV1prOEFGV3JZelM1NTgw?oc=5) — _Simply Wall St_ (Dec 29 22:09 HKT)
-- [Frore Systems and Broadcom team up on AI chip cooling - www.marketscreener.com](https://news.google.com/rss/articles/CBMimwJBVV95cUxOVXR1V25vdWJnU1FlU0ZvTW9tZWVTNkRvSHBLVWZncTNrbEprYmk3WURIUlFneWUtZDRqdk1VUVBMRWhQclNpZy1pTUlmV1pMVjRFMkJ3aUUxWEVnVTNVYjRPRmExZ3BVamZrRHdvazlfOVpUbzh2N0FqeTJScWo3V19sbWYwMF9Cb09UVW1wX3d3a0k5VHRkMWJBeHdxcnBtbmZGR09Tcnktcm9iVmNsMnotODJ2VjdvVGJ3aHdPaG1mWThTbXUtSnhmQjBCb0h0TDBEb2t5RFh0aVZtcEJCQlhHSlVOak83V2dqUDlLOVduU2MwREgteUs4aGRaSXVqNnQwZ1h2VEtXekRybkJUSXZMbHBRWUsxMkpJ?oc=5) — _www.marketscreener.com_ (Dec 29 21:37 HKT)
-- [Wall Street Analysts Think Broadcom Inc. (AVGO) Is a Good Investment: Is It?](https://finnhub.io/api/news?id=1c34b9f5a53b1ad7487d1d5b21dba9e78ad40cb8363dec3f53e6ebf630381db5) — _Yahoo_ (Dec 29 21:30 HKT)
-- [Here is What to Know Beyond Why Broadcom Inc. (AVGO) is a Trending Stock](https://finnhub.io/api/news?id=48235c9f7c91325535b8cf24086f61e3e99714265ca264e6f481eea150f82987) — _Yahoo_ (Dec 29 21:00 HKT)
-- [Why Broadcom (NASDAQ:AVGO) Climbed on the S&P 500 as the Chip Giant Reversed Early Export-Bill Losses - kalkine.com](https://news.google.com/rss/articles/CBMizgFBVV95cUxNQVZoYkNzRUdVQ1JneTZQYnpKdzAxeC10S1FoWlhYc0RqMmpHODNpOERBdmxKam04M1ZzRVBqWUc1VW1aZWl4V3ZkcHRfbGJIU25VNWdqVUdmcjRJWVdLeHRna1JOTjFWaHY1Zm5MN0xaSVBXbnVUa1A5bkp5bWxBSUswSzJKeDdQVGNGQVVZb0VBNWFsa2M4eTNfM1hTQnJMUHQ2amZBSFpnUUg5YXNRZlZXNjRUTjlzSXhyQmZBZUpxZEtlNHFvRzdUaGZlZw?oc=5) — _kalkine.com_ (Dec 29 19:38 HKT)
-- [Broadcom: The Footnote Answered For The CEO (AVGO) - Seeking Alpha](https://news.google.com/rss/articles/CBMipAFBVV95cUxOWVpvZVlmZ0VJUXkyRUNWRGN0OW0tazFWc2FVNEt6QUdsZzdrX1V0Wjk3Y3BkdVlMa3plcVA0TGpDeUplS1NBQ2JBME1QblJXRjBTRDRUV1Vsa1ZDWjltZmhIY184R0hBbjNoT1BYRVRwTG9fbU9qUkctcFRLNHYwd2JLLThTWjJiRm1IdUpBeVY0SFhhcVdFMGQ1UC1YY3pZNFJhNw?oc=5) — _Seeking Alpha_ (Dec 29 19:13 HKT)
-- [Frore Systems Collaborates with Broadcom to Deliver LiquidJet to Cool Next-Generation 3.5D AI XPUs](https://finnhub.io/api/news?id=20613b1dc99e703f3d30829eeea6de7f41a46a070d555612706149fb163bb958) — _Yahoo_ (Dec 29 18:51 HKT)
+- [Broadcom (NASDAQ:AVGO) Shares Down 1.5% - Here's Why - MarketBeat](https://news.google.com/rss/articles/CBMiqAFBVV95cUxNaUhNc1BQQ3BSU1FyaVBvTHh1cHZKOFdWU0I1SFdPVXR3MkRRM0g4ZFZ4RFRxMWhkYXVwSnBZaVh4VVpiSk85SjROVGRiaWxjMEM5VjFkaGlGVGpHT1dpdnVpV1h5MUF4a1RZOGxiQUhqQjJIWTUteExJYUh4YXVUbGF6aEtwWERpN2xpWkNvcFFac1ZLQXBYNXFKc2VNTGh4dnpnSTZETnk?oc=5) — _MarketBeat_ (Dec 30 06:35 HKT)
+- [Michael Burry Says Broadcom Is ‘A Natural Winner as Nvidia’s Reign Fades.’ Should You Follow Him Into AVGO Stock? - Barchart.com](https://news.google.com/rss/articles/CBMi5wFBVV95cUxPd1hsMGtfRE5EaDBEc2RoWnZXVC1Iblo5TUVGTGlkWnk0dDhGMW5xdjlRaEtTQWplZ1lFRmxoUUVFNDJXM1VKdnl4dWRUaTkyRmdZN0lzaTdJOVZTaHpxTXZ2M25VLW1wVVg1RmtuWkF2MXZlMy04QnNaVG9EUnJSN29DczZabGh5ZnJ2ODREemRHX1FXU3hwR2pQblRtd0Q1bUpJVktJNlBXQlkzN2M4NVFnYjlqYTZpRTRUbUVhak9HTHo2N3lucXJ0NXhQTHh4T3FScVljaUN2NHFBZS01aDZFSDNTeWs?oc=5) — _Barchart.com_ (Dec 30 04:50 HKT)
+- [Michael Burry’s New Broadcom (AVGO) Bet Could Be Timely](https://finnhub.io/api/news?id=6d3ea4f00af53214fa7c348f09be4ac6eff8ad583d82d36e9f4e16408b198de0) — _Yahoo_ (Dec 30 03:47 HKT)
+- [Broadcom (AVGO), What Is Behind The Fresh Attention?](https://finnhub.io/api/news?id=eb8aac99776f87dfb692f3ee184778555ffcb7392e468655a86a9fd1c05998d9) — _Yahoo_ (Dec 30 03:19 HKT)
+- [Broadcom (NASDAQ:AVGO) Rides A Monster Month As Custom AI Chips Steal The Show - Kalkine Media](https://news.google.com/rss/articles/CBMizwFBVV95cUxNaTdJNmFJUG10QVc4aWZYenNhRlBmbHctd251cFJjREF4TGR3dXdGMlp4NVMyTlVQVzdMWjFuZTRqREVadEU5YzNyenRRdTR3clRmQm5RTzdhcmdBd20wODZKTThaTG9VZ0FNSDFiVTZvSHA0SE5HanFCdGRoZF9zZmdIU0hzNHU2ZWp1WW5QaWpfX2otc041eGxBclRwWHJmbXBSc0lhRjB0MGw5SXRjbzExTFBRSHdwdV95bkpJTGxzYVB6Qy03UVd1emZuU1k?oc=5) — _Kalkine Media_ (Dec 30 02:27 HKT)
+- [Which of 5 Leading AI Chip Names Has the Most to Lose When the Export Law Starts on January 1: Nvidia (NASDAQ:NVDA), Super Micro Computer (NASDAQ:SMCI), Micron (NASDAQ:MU), iShares Semiconductor ETF (NASDAQ:SOXX) or Broadcom (NASD - Kalkine](https://news.google.com/rss/articles/CBMi9AJBVV95cUxNdlB0T1o5aXBjc1JQckpTQXdOTUJmdVpLbmF3QVJnY3lHM2ZvTFhHdUlTM25JTWNwZHk1akpSbXROaDYzRHBlbWw5R3JjYWo1MWM5VVF2NFlHc0FrVlpPaWJidms2SzROcFh1UVVZQk0xVWxvUmRDb3FpRDl5RlYxS0IydmFLZi1LUEJwX1dxaGxaUWt6YnY2eGZGSFljQ3lzYnI4Wk9YZGpWc1hRYTZFS3NMSVV3enpGX09nQTNkSkhSckxzaEtzMTQ0RWxWcnhrZjRTaUxXdFRmWjFOUTdQeW5vOFNPTHY3YngtX3FQU0FmNHhnM1daMzY5VWxPZWYwZ21QUC1BQlJvRkZ2TU5hSWYwb0VkRVBQRmlweTUzRHF1NkFkUXlvSWxBNGl2YU5NclVZZF90c1FKbVdTTkNqek1YTkNpOGdxQWNIV08yUDJKa1lpN0RVRk1vMkQ4OERFdzBoZWkydHQ4RTdWWVZlNUotN1U?oc=5) — _Kalkine_ (Dec 30 02:23 HKT)
+- [Is There a New Payday for Broadcom (NASDAQ:AVGO) in OpenAI's Plan to Market Jalapeno Chips? - Kalkine](https://news.google.com/rss/articles/CBMi1AFBVV95cUxPem9xekhScllFVGhESmQ1RG5LblJzT2draDNDNU16ZnVFSkFQZ3lKU2g3WTN2ZE1Ya1JhSTA3UzRCd0FYMUZ0Z29SMXZ1TmJKQjdhdmxkX1FXTmwxLVR6SUI5UVY1WFdfV2dYWnZmeVQ0UjAydS0tMWV2WVZxNnpPc01uc0RtZ0s4eUhnejBrZ3loT2J3RERwZTFaWmMxM19jbF9vcTdaclVhSU1QSHRfZFgzb1RKNTFQdGxhZEFUbDB5REhfZmtoSW1IR1I1R2Fub2Fqdw?oc=5) — _Kalkine_ (Dec 30 02:22 HKT)
+- [Could Broadcom (NASDAQ:AVGO) Benefit if OpenAI Starts Selling Jalapeno Chips to Other Companies? - kalkine.ca](https://news.google.com/rss/articles/CBMi1wFBVV95cUxNcTZBNWNKek9PaS1GMllfcFdmR2dXbDd0bWdFZ0JpVlpzQURscG43WlNCM1RnN25NbFZnSHZoV1BKZW5hSEpRMDRtc042ZmpRNHlRWmNtMGRfbEtMQVVCbm5pR3JSMUUtYWhCQ2JoZGtJZWFZbHpSLTFyUzJUSW54M09Ba0xNaGFnXzJ3dF9QSXkya0pjWGdBT0c0bFA1Qk1GdmJpNTR4MkstLUV3bVdmX0txN2w2dlhOLTc2YXBHZGluX2xqNGdrUmhBR3Q3M2dUOUQtNGgySQ?oc=5) — _kalkine.ca_ (Dec 30 02:20 HKT)
 
 ### Feed Provenance & Health
 | Feed | Status | As Of | Detail / Reason | Retryable |
 | :--- | :--- | :--- | :--- | :--- |
-| Finnhub (`Quote`) | `OK` | 2026-12-29 | last $403.43 | — |
+| Finnhub (`Quote`) | `OK` | 2026-12-29 | last $397.98 | — |
 | Finviz (`Valuation & Positioning`) | `OK` | session | 42 fields | — |
-| Tauric (`Daily OHLCV 260D`) | `OK` | 2026-12-28 | 260 bars · C2C 21D RV 59.5% | — |
-| Factor Benchmarks (`OLS Beta/R²`) | `OK` | 2026-12-28 | SMH, SPY | — |
+| Daily OHLCV (`Yahoo Chart $0`) | `OK` | 2026-12-29 | 251 bars · C2C 21D RV 58.3% | — |
+| Factor Benchmarks (`OLS Beta/R²`) | `OK` | 2026-12-29 | SMH, SPY | — |
 | OptionCharts (`IV & OI Flow`) | `OK` | 2026-12-29 | 11 metrics | — |
 | Tauric (`Options Breakdown & Walls`) | `UNAVAILABLE` | — | rate_limited (HTTP 429) | yes |
 | SEC EDGAR (`XBRL Financials`) | `OK` | 2026-11-01 | 10-K FY · Cash $28.62B · RPO $186.00B | — |
 | SEC EDGAR / Finnhub (`Filings`) | `OK` | 2026-12-23 | 12 filings via Finnhub | — |
-| Finnhub (`Analyst & Insider MSPR`) | `OK` | 2026-12 | MSPR 2026-12 | — |
+| Finnhub (`Analyst & Insider MSPR`) | `OK` | 2026-12-01 | analyst 2026-12-01 · MSPR 2026-12 | — |
 | Finviz Batch (`Peers & Benchmarks`) | `OK` | session | 4/4 peers · 3 benchmarks (QQQ, SMH, SPY) | — |
-| Local Repo CSVs (`Macro Read-Across`) | `OK` | 2026-12-29 | 4/4 fresh (gpu, credit, fedwatch, positioning) | — |
-| Tauric (`Analyst Consensus`) | `OK` | live | 47 analysts · mean $502.07 | — |
-| Tauric (`Earnings Calendar`) | `OK` | live | next earnings 2027-03-03 | — |
-| Tauric (`Security Digest`) | `OK` | 2026-12-29 | 8 bullets · 4 watch items | — |
-| Tauric (`Live Thesis`) | `OK` | 2026-12-29 | 6 drivers · 6 risks · 4 catalysts | — |
+| Local Repo CSVs (`Macro Read-Across`) | `OK` | 2026-12-30 | 4/4 fresh (gpu, credit, fedwatch, positioning) | — |
+| Tauric (`Analyst Consensus`) | `UNAVAILABLE` | — | rate_limited (HTTP 429) | yes |
+| Tauric (`Earnings Calendar`) | `UNAVAILABLE` | — | rate_limited (HTTP 429) | yes |
+| Tauric (`Security Digest`) | `UNAVAILABLE` | — | rate_limited (HTTP 429) | yes |
+| Tauric (`Live Thesis`) | `UNAVAILABLE` | — | rate_limited (HTTP 429) | yes |
 | Tauric (`Research Stance`) | `OK` | 2026-12-29 | stance: POSITIVE | — |
-| News (`Finnhub / Google RSS`) | `OK` | 36h window | 121 headlines (2/2 feeds) | — |
+| News (`Finnhub / Google RSS`) | `OK` | 36h window | 143 headlines (2/2 feeds) | — |
 
 ### Coverage Boundary — What Free Public Data Cannot Observe
 - **Real-Time Short Borrow Utilization & Cost-to-Borrow (`CTB`) (Lagged):** Public Short Interest updates twice monthly with a ~10–14d settlement lag; live shares-on-loan, borrow-fee spikes, and prime-broker recall squeeze risk require IBKR SLB, ORTEX, or S3 Partners.
 - **Signed Options Flow & Strike-Level Dealer Gamma (`GEX`) (Unsigned):** OptionCharts volume, IV, and OI do not separate customer buy-to-open from sell-to-open direction or map exact strike-level OI walls / dealer gamma-flip strikes (requires optional Tauric OI breakdown for unsigned walls, or paid OPRA / CBOE Open-Close data for signed GEX).
-- **Intraday Microstructure & Order-Book Liquidity (EOD Bars Only):** Tauric 260D split-adjusted OHLCV resolves true close-to-close `21D RV`, overnight gap share, and 60D OLS factor beta/idiosyncratic alpha, but intraday order-book depth, dark-pool institutional block direction, and 15:50 ET MOC auction imbalances remain invisible.
-- **Daily Estimate Revision Velocity & Buy-Side Whispers (Snapshot Only):** Tauric supplies consensus target dispersion and next-quarter EPS/revenue estimates, but daily FactSet/Visible Alpha NTM revision trajectories, segment KPI consensus, and buy-side whisper expectations are not observable (and third-party AI thesis narratives should always be verified against primary SEC filings).
+- **Intraday Microstructure & Order-Book Liquidity (EOD Bars Only):** Yahoo Chart (`$0`) 260D split-adjusted OHLCV resolves true close-to-close `21D RV`, overnight gap share, and 60D OLS factor beta/idiosyncratic alpha, but intraday order-book depth, dark-pool institutional block direction, and 15:50 ET MOC auction imbalances remain invisible.
+- **Consensus Estimate Revision Velocity & Buy-Side Whispers (Snapshot Only):** Finviz/Finnhub report point-in-time consensus ratings and targets rather than daily FactSet/Visible Alpha NTM revision trajectories, segment KPI consensus, or buy-side whisper expectations.
 - **Foundry CoWoS Allocation, Custom XPU Tape-Outs & Export Licensing (Private):** TSMC CoWoS wafer allocation shifts, hyperscaler custom ASIC/XPU production ramps, rack-level NVLink/Ethernet attach rates, and sovereign/China export-control licensing volumes are unobservable in free public feeds between quarterly filings and supply-chain checks.
 
 ---
