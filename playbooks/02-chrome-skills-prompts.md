@@ -82,7 +82,7 @@ Output:
 **Copy-Paste Prompt:**
 ```text
 Read the current `daily-market-monitors.cloud.run` dashboard briefing and synthesize cross-monitor signals across:
-- **Stocks Watchlist** (`NBIS`, `EROC`, `BE`, `RKT`): price move, short float/DTC, 30d IV & IV Rank, P/C OI, RSI/Rel Vol, insider MSPR, Form 4/13G/144/8-K/10-Q/20-F filings, and flagged catalysts.
+- **Stocks Watchlist** (`NBIS`, `EROC`, `BE`, `RKT`, `NVDA`, `AVGO`): price move, short float/DTC, 30d IV & IV Rank, P/C OI, RSI/Rel Vol, insider MSPR, Form 4/13G/144/8-K/10-Q/20-F filings, and flagged catalysts.
 - **GPU Rental Pricing**: Ornn OCPI transacted settles (`B300`, `B200`, `H200`, `H100`, 30D/90D Δ), Ornn OTPI inference output pricing (Closed vs. Open frontier premium & 1M/3M 5D-median drift — separating open-weight deflation from frontier demand erosion), Gloom List Index vs. Daily Settle (`List→Settle` discount), and Nebius vs. Ornn OCPI & CoreWeave spreads.
 - **FedWatch & US Rates**: Kalshi FOMC hike/cut/hold base case, cumulative implied move, 2Y/10Y yields, and 2s10s spread.
 - **AI Credit Stress**: Stress regime (`NORMALIZING` / `ELEVATED` / `ACUTE STRESS`), `CRWV` 5Y CDS vs. 1,000 bp threshold, `ORCL` 5Y CDS vs. 300/400 bp bands, and hyperscaler bond G-spreads.

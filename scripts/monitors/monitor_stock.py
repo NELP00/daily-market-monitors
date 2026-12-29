@@ -126,6 +126,24 @@ TICKER_PROFILES: dict[str, dict[str, Any]] = {
         "benchmarks": ("SPY", "XLF"),
         "factor_benchmark": "XLF",
     },
+    "NVDA": {
+        "theme": "ai_semis",
+        "sector_type": "general",
+        "macro_links": ("gpu", "credit", "fedwatch", "positioning"),
+        "rate_sensitivity": "real_10y",
+        "credit_exposure": "ai_hyperscaler",
+        "benchmarks": ("SMH", "QQQ", "SPY"),
+        "factor_benchmark": "SMH",
+    },
+    "AVGO": {
+        "theme": "ai_semis",
+        "sector_type": "general",
+        "macro_links": ("gpu", "credit", "fedwatch", "positioning"),
+        "rate_sensitivity": "real_10y",
+        "credit_exposure": "ai_hyperscaler",
+        "benchmarks": ("SMH", "QQQ", "SPY"),
+        "factor_benchmark": "SMH",
+    },
 }
 
 
@@ -339,6 +357,18 @@ PEER_GROUPS: dict[str, list[tuple[str, str]]] = {
         ("PFSI", "PennyMac"),
         ("Z", "Zillow Group"),
     ],
+    "NVDA": [
+        ("AVGO", "Broadcom"),
+        ("AMD", "AMD"),
+        ("TSM", "TSMC"),
+        ("MRVL", "Marvell"),
+    ],
+    "AVGO": [
+        ("NVDA", "NVIDIA"),
+        ("MRVL", "Marvell"),
+        ("AMD", "AMD"),
+        ("ANET", "Arista Networks"),
+    ],
 }
 
 CATALYST_RULES: list[tuple[str, re.Pattern[str]]] = [
@@ -352,7 +382,7 @@ CATALYST_RULES: list[tuple[str, re.Pattern[str]]] = [
     (
         "CAPACITY / DC",
         re.compile(
-            r"\b(data\s*center|capacity|megawatt|gigawatt|\d+\s*(?:mw|gw)\b|\bmw\b|\bgw\b|vineland|missouri|alabama|finland|pennsylvania|west\s*texas|delay|buildout|capex|cluster|gpu|blackwell|rubin|gb200|gb300|b200|b300|h200|supercomput|microgrid|bridge\s*power|onsite\s*power|behind[\s-]the[\s-]meter|modular\s*power|natural\s*gas|generator|turbine|ercot|pjm|ferc|interconnection|substation|utility\s*tariff|air[\s-]quality|permit|grid|fuel\s*cell|solid\s*oxide|nuclear|smr)\b",
+            r"\b(data\s*center|capacity|megawatt|gigawatt|\d+\s*(?:mw|gw)\b|\bmw\b|\bgw\b|vineland|missouri|alabama|finland|pennsylvania|west\s*texas|delay|buildout|capex|cluster|gpu|blackwell|rubin|gb200|gb300|b200|b300|h200|supercomput|microgrid|bridge\s*power|onsite\s*power|behind[\s-]the[\s-]meter|modular\s*power|natural\s*gas|generator|turbine|ercot|pjm|ferc|interconnection|substation|utility\s*tariff|air[\s-]quality|permit|grid|fuel\s*cell|solid\s*oxide|nuclear|smr|cowos|hbm\d?|asic|xpu|nvlink|tomahawk|tape[\s-]?out)\b",
             re.IGNORECASE,
         ),
     ),
@@ -6946,7 +6976,15 @@ def _render_stock_relval_and_macro(
             lines.append(f"- **Power Fuel Input ({energy_fuel.get('as_of') or 'session'}):** {' · '.join(ef_bits)} — _{read}_")
 
     credit_exp = profile.get("credit_exposure", "none")
-    lbl_c = "Neocloud Financing / Credit Overhang" if credit_exp == "neocloud_crwv" else "AI Data-Center Offtaker Credit"
+    lbl_c = (
+        "Neocloud Financing / Credit Overhang"
+        if credit_exp == "neocloud_crwv"
+        else (
+            "AI Hyperscaler Credit & CapEx Backdrop"
+            if credit_exp == "ai_hyperscaler"
+            else "AI Data-Center Offtaker Credit"
+        )
+    )
     if _snap_is_stale(credit):
         cr_meta = credit.get("_meta") or {}
         lines.append(
@@ -7363,6 +7401,7 @@ def build_coverage_boundary(
     sector_bullets = {
         "ai_neocloud": "- **Neocloud Cluster Delivery & Private Credit Covenants (Private):** Hyperscaler GPU cluster delivery milestones, committed MW utilization rates, and private neocloud ABS/warehouse debt covenants remain unobservable between quarterly `6-K`/`10-Q` filings.",
         "ai_power_grid": "- **Interconnection Queues & Behind-the-Meter PPA Terms (Private):** Utility grid-interconnection approvals, factory MW backlog conversion rates, and private hyperscaler PPA pricing terms remain unobservable until formally announced or filed.",
+        "ai_semis": "- **Foundry CoWoS Allocation, Custom XPU Tape-Outs & Export Licensing (Private):** TSMC CoWoS wafer allocation shifts, hyperscaler custom ASIC/XPU production ramps, rack-level NVLink/Ethernet attach rates, and sovereign/China export-control licensing volumes are unobservable in free public feeds between quarterly filings and supply-chain checks.",
         "mortgage_fintech": "- **Daily Lock Volumes, Gain-on-Sale (`GOS`) & MSR Marks (Intra-Quarter Lag):** Daily mortgage origination lock run-rates, GOS margin bps, warehouse line utilization, and MSR fair-value mark-to-market shifts are unobservable between quarterly filings.",
     }
     out.append(

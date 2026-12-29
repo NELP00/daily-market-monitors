@@ -492,9 +492,9 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
             self.assertNotIn("REAL-RATE HEADWIND", md)
 
             # INV-XM-4: Unknown ticker resolves to default profile & respects watchlist override
-            prof_default = ms.resolve_ticker_profile("NVDA")
+            prof_default = ms.resolve_ticker_profile("ACME")
             self.assertEqual(prof_default["macro_links"], ("fedwatch", "positioning"))
-            prof_custom = ms.resolve_ticker_profile("NVDA", {"theme": "ai_semis", "macro_links": ["gpu", "fedwatch"]})
+            prof_custom = ms.resolve_ticker_profile("ACME", {"theme": "ai_semis", "macro_links": ["gpu", "fedwatch"]})
             self.assertEqual(prof_custom["theme"], "ai_semis")
             self.assertEqual(prof_custom["macro_links"], ("gpu", "fedwatch"))
 
@@ -2424,6 +2424,47 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         self.assertEqual(sc_rkt_cred["sizing_score"], 2)
         self.assertEqual(sc_rkt_cred["sizing_directive"], "STANDARD WEIGHT (0.75x–1.0x)")
         self.assertFalse(any("CONTAGION" in fl for fl in sc_rkt_cred["risk_flags"]))
+
+    def test_nvda_and_avgo_ai_semis_profiles_peers_boundary_and_credit(self) -> None:
+        today = dt.date(2026, 12, 29)
+        for tk in ("NVDA", "AVGO"):
+            prof = ms.resolve_ticker_profile(tk)
+            self.assertEqual(prof["theme"], "ai_semis")
+            self.assertEqual(prof["credit_exposure"], "ai_hyperscaler")
+            self.assertEqual(prof["factor_benchmark"], "SMH")
+            self.assertEqual(prof["macro_links"], ("gpu", "credit", "fedwatch", "positioning"))
+
+        self.assertEqual([t for t, _ in ms.PEER_GROUPS["NVDA"]], ["AVGO", "AMD", "TSM", "MRVL"])
+        self.assertEqual([t for t, _ in ms.PEER_GROUPS["AVGO"]], ["NVDA", "MRVL", "AMD", "ANET"])
+
+        nvda_boundary = "\n".join(ms.build_coverage_boundary(ms.resolve_ticker_profile("NVDA")))
+        self.assertIn("CoWoS", nvda_boundary)
+        self.assertIn("XPU", nvda_boundary)
+
+        # Elevated single-name CRWV/ORCL CDS with calm hyperscaler bonds must NOT trigger neocloud/offtaker flags
+        sc_calm = ms.evaluate_stock_scorecard(
+            "NVDA",
+            {"SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            [],
+            {"credit": {"crwv_5y_bp": "1200.0", "orcl_5y_bp": "350.0", "hyperscaler_bond_5y_bp": "55.0"}},
+            today,
+        )
+        self.assertFalse(any("NEOCLOUD CREDIT" in fl for fl in sc_calm["risk_flags"]))
+        self.assertFalse(any("OFFTAKER CREDIT" in fl for fl in sc_calm["risk_flags"]))
+        self.assertFalse(any("CONTAGION" in fl for fl in sc_calm["risk_flags"]))
+
+        # Systemic hyperscaler contagion MUST engage the quarter-weight cap
+        sc_contagion = ms.evaluate_stock_scorecard(
+            "NVDA",
+            {"SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            [],
+            {"credit": {"hyperscaler_bond_5y_bp": "95.0"}},
+            today,
+        )
+        self.assertTrue(any("SYSTEMIC AI CREDIT CONTAGION" in fl for fl in sc_contagion["risk_flags"]))
+        self.assertIn("QUARTER", sc_contagion["sizing_directive"])
 
 
 if __name__ == "__main__":

@@ -88,6 +88,8 @@ const DEFAULT_WATCHLIST = [
   { ticker: 'EROC', companyName: 'ERock, Inc.', cik: '0002110029' },
   { ticker: 'BE', companyName: 'Bloom Energy', cik: '0001664703' },
   { ticker: 'RKT', companyName: 'Rocket Companies', cik: '0001805284' },
+  { ticker: 'NVDA', companyName: 'NVIDIA Corporation', cik: '0001045810' },
+  { ticker: 'AVGO', companyName: 'Broadcom Inc.', cik: '0001730168' },
 ];
 
 const MIME_TYPES = {
