@@ -88,23 +88,26 @@ TICKER_PROFILES: dict[str, dict[str, Any]] = {
         "macro_links": ("gpu", "credit", "fedwatch", "positioning"),
         "rate_sensitivity": "real_10y",
         "credit_exposure": "neocloud_crwv",
-        "benchmarks": ("QQQ", "SMH"),
+        "benchmarks": ("SMH", "QQQ", "GRID", "SPY"),
+        "factor_benchmark": "SMH",
     },
     "BE": {
         "theme": "ai_power_grid",
         "sector_type": "general",
-        "macro_links": ("credit", "fedwatch", "positioning"),
+        "macro_links": ("gpu", "credit", "fedwatch", "positioning", "energy"),
         "rate_sensitivity": "real_10y",
         "credit_exposure": "dc_offtaker",
-        "benchmarks": ("SPY", "XLU"),
+        "benchmarks": ("SMH", "GRID", "XLU", "SPY"),
+        "factor_benchmark": "GRID",
     },
     "EROC": {
         "theme": "ai_power_grid",
         "sector_type": "general",
-        "macro_links": ("credit", "fedwatch", "positioning"),
+        "macro_links": ("gpu", "credit", "fedwatch", "positioning", "energy"),
         "rate_sensitivity": "real_10y",
         "credit_exposure": "dc_offtaker",
-        "benchmarks": ("SPY", "XLU"),
+        "benchmarks": ("GRID", "SMH", "XLU", "SPY"),
+        "factor_benchmark": "GRID",
     },
     "RKT": {
         "theme": "mortgage_fintech",
@@ -113,28 +116,53 @@ TICKER_PROFILES: dict[str, dict[str, Any]] = {
         "rate_sensitivity": "nominal_10y_mortgage",
         "credit_exposure": "none",
         "benchmarks": ("SPY", "XLF"),
+        "factor_benchmark": "XLF",
     },
 }
+
+
+def load_watchlist_entry(ticker: str, repo_root: Path | None = None) -> dict[str, Any] | None:
+    """Look up a ticker's optional metadata/overrides from data/watchlist.json (safe read-only)."""
+    tk = str(ticker or "").strip().upper()
+    if not tk:
+        return None
+    root = repo_root or Path(__file__).resolve().parent.parent
+    wl_path = root / "data" / "watchlist.json"
+    if not wl_path.exists():
+        return None
+    try:
+        entries = json.loads(wl_path.read_text(encoding="utf-8"))
+        if isinstance(entries, list):
+            for entry in entries:
+                if isinstance(entry, dict) and str(entry.get("ticker") or "").strip().upper() == tk:
+                    return entry
+    except Exception:
+        return None
+    return None
 
 
 def resolve_ticker_profile(
     ticker: str,
     watchlist_entry: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Resolve config-driven theme, sector_type, macro_links, rate/credit exposure & ETF benchmarks."""
+    """Resolve config-driven theme, sector_type, macro_links, rate/credit exposure, peers & ETF benchmarks."""
     tk = str(ticker or "").strip().upper()
     prof = dict(DEFAULT_TICKER_PROFILE)
     if tk in TICKER_PROFILES:
         prof.update(TICKER_PROFILES[tk])
     if isinstance(watchlist_entry, dict):
-        for key in ("theme", "sector_type", "rate_sensitivity", "credit_exposure"):
+        for key in ("theme", "sector_type", "rate_sensitivity", "credit_exposure", "factor_benchmark"):
             val = watchlist_entry.get(key)
             if isinstance(val, str) and val.strip():
                 prof[key] = val.strip()
-        for key in ("macro_links", "benchmarks"):
+        for key in ("macro_links", "benchmarks", "peers"):
             val = watchlist_entry.get(key)
             if isinstance(val, (list, tuple)) and val:
                 prof[key] = tuple(str(x).strip() for x in val if str(x).strip())
+    if not prof.get("factor_benchmark"):
+        bms = prof.get("benchmarks") or ("SPY",)
+        non_spy = [b for b in bms if str(b).upper() != "SPY"]
+        prof["factor_benchmark"] = non_spy[0] if non_spy else str(bms[0])
     return prof
 
 
@@ -162,15 +190,23 @@ def config_from_env(
     sec_cik: str | None = None,
     lookback_hours: int | None = None,
     watchlist_entry: dict[str, Any] | None = None,
+    repo_root: Path | None = None,
 ) -> StockConfig:
-    """Build an immutable StockConfig from CLI overrides + environment variables."""
+    """Build an immutable StockConfig from CLI overrides + environment variables + data/watchlist.json."""
     raw_ticker = ticker if ticker is not None else os.getenv("MONITOR_TICKER", TICKER)
     tk = str(raw_ticker or "NBIS").strip().upper() or "NBIS"
-    raw_company = company_name if company_name is not None else os.getenv("COMPANY_NAME", COMPANY_NAME)
+    wl_entry = watchlist_entry if watchlist_entry is not None else load_watchlist_entry(tk, repo_root=repo_root)
+    raw_company = (
+        company_name
+        if company_name is not None
+        else (os.getenv("COMPANY_NAME") or (wl_entry.get("companyName") if isinstance(wl_entry, dict) else "") or COMPANY_NAME)
+    )
     if sec_cik is not None:
         cik = normalize_sec_cik(sec_cik)
     elif "SEC_CIK" in os.environ:
         cik = normalize_sec_cik(os.environ.get("SEC_CIK", ""))
+    elif isinstance(wl_entry, dict) and wl_entry.get("cik"):
+        cik = normalize_sec_cik(wl_entry.get("cik"))
     else:
         cik = normalize_sec_cik(SEC_CIK)
     lb = int(lookback_hours) if lookback_hours is not None else int(os.getenv("NEWS_LOOKBACK_HOURS", str(LOOKBACK_HOURS)))
@@ -182,7 +218,7 @@ def config_from_env(
         finnhub_api_key=os.getenv("FINNHUB_API_KEY", FINNHUB_API_KEY).strip(),
         tauric_api_key=os.getenv("TAURIC_API_KEY", TAURIC_API_KEY).strip(),
         news_query=os.getenv("NEWS_QUERY", "").strip(),
-        watchlist_entry=watchlist_entry,
+        watchlist_entry=wl_entry,
     )
 
 
@@ -203,12 +239,15 @@ FEED_PROVENANCE_ORDER = (
     "finnhub_quote",
     "finviz_positioning",
     "tauric_ohlcv",
+    "factor_benchmarks",
     "optioncharts_flow",
     "tauric_options",
+    "sec_xbrl",
     "sec_filings",
     "finnhub_sentiment",
     "peer_comps",
     "cross_monitor_csvs",
+    "energy_fuel",
     "tauric_analyst",
     "tauric_calendar",
     "tauric_digest",
@@ -244,6 +283,15 @@ STOCK_HISTORY_COLUMNS: list[str] = [
     "setup_trend",
     "sizing_directive",
     "alert_count",
+    "beta_60d_spy",
+    "beta_60d_theme",
+    "r2_theme",
+    "idio_z_1d",
+    "skew_25d_pts",
+    "oi_gex_m",
+    "xbrl_cash_m",
+    "xbrl_rpo_m",
+    "xbrl_fcf_m",
 ]
 
 
@@ -305,9 +353,10 @@ PEER_GROUPS: dict[str, list[tuple[str, str]]] = {
         ("VRT", "Vertiv"),
     ],
     "EROC": [
+        ("BE", "Bloom Energy"),
+        ("GNRC", "Generac"),
         ("GEV", "GE Vernova"),
         ("VRT", "Vertiv"),
-        ("BE", "Bloom Energy"),
         ("PWR", "Quanta Services"),
     ],
     "RKT": [
@@ -328,14 +377,14 @@ CATALYST_RULES: list[tuple[str, re.Pattern[str]]] = [
     (
         "CAPACITY / DC",
         re.compile(
-            r"\b(data\s*center|capacity|megawatt|gigawatt|\bmw\b|\bgw\b|vineland|missouri|alabama|finland|pennsylvania|west\s*texas|delay|buildout|capex|cluster|gpu|blackwell|rubin|microgrid|bridge\s*power|onsite\s*power|natural\s*gas|generator|ercot|grid|fuel\s*cell|solid\s*oxide)\b",
+            r"\b(data\s*center|capacity|megawatt|gigawatt|\d+\s*(?:mw|gw)\b|\bmw\b|\bgw\b|vineland|missouri|alabama|finland|pennsylvania|west\s*texas|delay|buildout|capex|cluster|gpu|blackwell|rubin|gb200|gb300|b200|b300|h200|supercomput|microgrid|bridge\s*power|onsite\s*power|behind[\s-]the[\s-]meter|modular\s*power|natural\s*gas|generator|turbine|ercot|pjm|ferc|interconnection|substation|utility\s*tariff|air[\s-]quality|permit|grid|fuel\s*cell|solid\s*oxide|nuclear|smr)\b",
             re.IGNORECASE,
         ),
     ),
     (
         "CONTRACTS",
         re.compile(
-            r"\b(contract|agreement|deal|partnership|backlog|rpo|sovereign|supply\s*agreement|offtake|customer\s+win)\b",
+            r"\b(contract|agreement|deal|partnership|backlog|rpo|sovereign|supply\s*agreement|offtake|ppa|power\s*purchase|hyperscaler|customer\s+win|purchase\s+order)\b",
             re.IGNORECASE,
         ),
     ),
@@ -349,14 +398,14 @@ CATALYST_RULES: list[tuple[str, re.Pattern[str]]] = [
     (
         "ANALYST",
         re.compile(
-            r"\b(upgrade|downgrade|price\s*target|rating|analyst|cantor|goldman|morgan|jpmorgan|jefferies|mizuho|outperform|overweight|underweight|neutral|buy\s*rating|sell\s*rating)\b",
+            r"\b(upgrade|downgrade|price\s*target|rating|analyst|cantor|goldman|morgan|jpmorgan|jefferies|mizuho|outperform|overweight|underweight|neutral|buy\s*rating|sell\s*rating|top\s+(?:\d{4}\s+)?(?:long|short)\s+idea)\b",
             re.IGNORECASE,
         ),
     ),
     (
         "FINANCING",
         re.compile(
-            r"\b(financing|debt|bond|convertible|prepayment|offering|dilution|credit\s*facility|asset-backed|loan|capital\s*raise|ipo|shelf|atm)\b",
+            r"\b(financing|debt|bond|convertible|capped\s*call|prepayment|offering|dilution|credit\s*facility|asset-backed|abs|warehouse\s*facility|loan|doe\s*loan|48e|45y|tax\s*credit|capital\s*raise|ipo|shelf|atm|lock[\s-]?up)\b",
             re.IGNORECASE,
         ),
     ),
@@ -570,6 +619,7 @@ def parse_form4_xml(xml_bytes: bytes) -> dict[str, Any]:
     totals: dict[str, dict[str, float]] = {}
     non_deriv_post_shares: float | None = None
     non_deriv_holding_shares: float | None = None
+    deriv_post_shares: float = 0.0
     open_market_sale_shares = 0.0
     open_market_sale_usd = 0.0
     open_market_buy_shares = 0.0
@@ -585,6 +635,13 @@ def parse_form4_xml(xml_bytes: bytes) -> dict[str, Any]:
             if h_post is not None:
                 non_deriv_holding_shares = h_post
             continue
+        if tag == "derivativeHolding":
+            dh_post = _parse_float(
+                _xml_find_direct_text(elem, ["postTransactionAmounts", "sharesOwnedFollowingTransaction", "value"])
+            )
+            if dh_post is not None and dh_post > 0:
+                deriv_post_shares += dh_post
+            continue
         if tag not in ("nonDerivativeTransaction", "derivativeTransaction"):
             continue
         code = _xml_find_direct_text(elem, ["transactionCoding", "transactionCode"]).upper() or "T"
@@ -599,6 +656,8 @@ def parse_form4_xml(xml_bytes: bytes) -> dict[str, Any]:
         # INV-SEC-1: Only nonDerivativeTransaction updates post-transaction common stock holdings
         if tag == "nonDerivativeTransaction" and post is not None:
             non_deriv_post_shares = post
+        elif tag == "derivativeTransaction" and post is not None and post > 0:
+            deriv_post_shares += post
 
         if code not in tx_codes:
             tx_codes.append(code)
@@ -633,7 +692,10 @@ def parse_form4_xml(xml_bytes: bytes) -> dict[str, Any]:
                 parts.append(f"{verb} {sh_str}")
         summary = f"{actor} " + "; ".join(parts)
         if post_common is not None:
-            summary += f" (holds {post_common:,.0f} shares after)"
+            if post_common == 0 and deriv_post_shares > 0:
+                summary += f" (holds 0 Class A + {deriv_post_shares:,.0f} derivative/Up-C units after)"
+            else:
+                summary += f" (holds {post_common:,.0f} shares after)"
         if is_10b5_1:
             summary += " [10b5-1]"
 
@@ -646,6 +708,7 @@ def parse_form4_xml(xml_bytes: bytes) -> dict[str, Any]:
         "open_market_buy_shares": open_market_buy_shares,
         "open_market_buy_usd": open_market_buy_usd,
         "post_common_shares": post_common,
+        "post_derivative_shares": deriv_post_shares,
         "tx_codes": tx_codes,
         "summary": summary,
     }
@@ -741,6 +804,13 @@ def _decode_8k_items(items: list[str] | None, text: str = "") -> str:
     return ", ".join(labels)
 
 
+SEC_FILING_EVENT_BADGES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("CONVERTIBLE / DEBT", re.compile(r"\b(convertible\s+(?:senior\s+)?notes?|capped\s+call|credit\s+agreement|revolving\s+credit|indenture|term\s+loan|warehouse\s+facility)\b", re.IGNORECASE)),
+    ("ATM / OFFERING", re.compile(r"\b(at-the-market|equity\s+distribution\s+agreement|underwriting\s+agreement|sales\s+agreement\s+with|prospectus\s+supplement)\b", re.IGNORECASE)),
+    ("PPA / CONTRACT", re.compile(r"\b(power\s+purchase\s+agreement|master\s+services\s+agreement|offtake\s+agreement|data\s+center\s+lease|capacity\s+agreement)\b", re.IGNORECASE)),
+)
+
+
 def summarize_html_filing(
     html_bytes: bytes,
     *,
@@ -768,11 +838,11 @@ def summarize_html_filing(
         re.IGNORECASE,
     )
     postal_or_addr = re.compile(
-        r"(\b\d{4}\s+[A-Z]{2}\s+[A-Za-z]+|\(address of principal executive|zip code|telephone number|area code|exact name of registrant|commission file|irs employer|date of earliest event reported)",
+        r"(\b\d{4}\s+[A-Z]{2}\s+[A-Za-z]+|\(address of principal executive|\(?former name(?:\s+or|,)\s*former address|zip code|telephone number|area code|exact name of registrant|commission file|irs employer|date of earliest event reported|state or other jurisdiction of incorporation|securities registered pursuant to section\s*12)",
         re.IGNORECASE,
     )
     boilerplate = re.compile(
-        r"^(\(?exact name of registrant|united states|securities and exchange commission|washington,\s*d\.?c\.?|form\s+[0-9a-z\-]+|report of foreign|pursuant to rule|pursuant to section|for the month of|for the (quarterly|annual|transition) period|commission file|nebius group|rocket companies|bloom energy|erock|burgerweeshuispad|amsterdam|netherlands|indicate by check|table of contents|exhibit\s+\d|signature|as filed with the securities|the securities exchange act|registration statement under|check the appropriate box|\(?address of principal executive|large accelerated filer|emerging growth company|title of each class|trading symbol|name of each exchange|information contained in this report on form|reports under cover of form|date of report\b)",
+        r"^(\(?exact name of registrant|\(?former name(?:\s+or|,)\s*former address|united states|securities and exchange commission|securities registered pursuant to|washington,\s*d\.?c\.?|form\s+[0-9a-z\-]+|(?:quarterly|annual|transition|current)\s+report\s+pursuant\s+to|report of foreign|pursuant to rule|pursuant to section|for the month of|for the (quarterly|annual|transition) period|commission file|nebius group|rocket companies|bloom energy|erock|burgerweeshuispad|amsterdam|netherlands|indicate by check|table of contents|exhibit\s+\d|signature|as filed with the securities|the securities exchange act|registration statement under|check the appropriate box|\(?address of principal executive|large accelerated filer|emerging growth company|title of each class|trading symbol|name of each exchange|class\s+[a-z0-9]+\s+common\s+stock,\s*par\s+value|common\s+stock,\s*(?:\$[\d.]+\s+)?par\s+value|information contained in this report on form|reports under cover of form|date of report\b|written communications pursuant to rule|soliciting material pursuant to rule|pre-commencement communications pursuant to)",
         re.IGNORECASE,
     )
     snippet: str | None = None
@@ -786,14 +856,319 @@ def summarize_html_filing(
         alpha = sum(c.isalpha() for c in line)
         if alpha < 20 or (alpha / max(1, len(line))) < 0.45:
             continue
-        snippet = line[:180] + ("..." if len(line) > 180 else "")
+        if len(line) > 180:
+            cut = line[:180].rsplit(" ", 1)[0].rstrip(" ,;:-(\"“‘")
+            snippet = (cut or line[:180]) + "..."
+        else:
+            snippet = re.sub(r"\s*\((?:the\s*)?[“\"']?\s*$", "", line).rstrip(" ,;:-(\"“‘")
         break
 
+    # Detect high-signal AI DC / capital-structure event badges in filing body
+    badges = [lbl for lbl, pat in SEC_FILING_EVENT_BADGES if pat.search(text[:60_000])]
+    badge_str = (" " + " ".join(f"[{b}]" for b in badges[:2])) if badges else ""
+
     if item_prefix and snippet:
-        return f"{item_prefix} — {snippet}"
+        return f"{item_prefix}{badge_str} — {snippet}"
     if item_prefix:
-        return item_prefix
-    return snippet
+        return f"{item_prefix}{badge_str}"
+    if snippet:
+        return f"{snippet}{badge_str}"
+    return None
+
+
+XBRL_VALID_FORMS = {"10-Q", "10-K", "20-F", "10-Q/A", "10-K/A", "20-F/A"}
+
+
+def parse_sec_xbrl_fundamentals(
+    payload: Any,
+    *,
+    ref_date: dt.date | None = None,
+) -> dict[str, Any]:
+    """Parse official SEC EDGAR XBRL companyfacts JSON into audited balance-sheet, RPO backlog,
+    customer prepayments, CapEx intensity, FCF burn/runway & cash-conversion metrics.
+
+    Normative spec: docs/stock-fundamentals-peers-spec.md §2.3 & docs/stock-sec-filings-spec.md §6.
+    Enforces strict same-period balance-sheet coherence (never mixes zombie historical tags with current BS)
+    and flags Foreign Private Issuer (20-F) annual lag when >180d old.
+    """
+    if not isinstance(payload, dict):
+        return {}
+    facts = payload.get("facts")
+    if not isinstance(facts, dict):
+        return {}
+    gaap = facts.get("us-gaap") or facts.get("ifrs-full") or {}
+    if not isinstance(gaap, dict) or not gaap:
+        return {}
+
+    def _collect_usd(tag: str, *, require_start: bool | None = None) -> list[dict[str, Any]]:
+        node = gaap.get(tag)
+        if not isinstance(node, dict):
+            return []
+        raw_vals = (node.get("units") or {}).get("USD") or []
+        out_v: list[dict[str, Any]] = []
+        for row in raw_vals:
+            if not isinstance(row, dict):
+                continue
+            form = str(row.get("form") or "").strip().upper()
+            if form not in XBRL_VALID_FORMS:
+                continue
+            end_s = str(row.get("end") or "").strip()[:10]
+            val = row.get("val")
+            if not end_s or not isinstance(val, (int, float)):
+                continue
+            has_start = bool(str(row.get("start") or "").strip())
+            if require_start is True and not has_start:
+                continue
+            if require_start is False and has_start:
+                continue
+            out_v.append(row)
+        return out_v
+
+    def _latest_instant(tags: tuple[str, ...], anchor_end: str = "") -> tuple[float | None, str, str]:
+        cands: list[tuple[str, str, int, float, str]] = []
+        for idx, tag in enumerate(tags):
+            for r in _collect_usd(tag, require_start=False):
+                end_s = str(r.get("end") or "")[:10]
+                if anchor_end and end_s != anchor_end:
+                    continue
+                filed_s = str(r.get("filed") or "")[:10]
+                cands.append((end_s, filed_s, -idx, float(r["val"]), str(r.get("form") or "")))
+        if not cands:
+            return None, "", ""
+        cands.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+        top = cands[0]
+        return top[3], top[0], top[4]
+
+    def _latest_flow(tags: tuple[str, ...], anchor_end: str = "") -> tuple[float | None, str, int, str]:
+        cands: list[tuple[str, int, str, int, float, str]] = []
+        for idx, tag in enumerate(tags):
+            for r in _collect_usd(tag, require_start=True):
+                end_s = str(r.get("end") or "")[:10]
+                start_s = str(r.get("start") or "")[:10]
+                if anchor_end and end_s != anchor_end:
+                    continue
+                try:
+                    dur = (dt.date.fromisoformat(end_s) - dt.date.fromisoformat(start_s)).days
+                except ValueError:
+                    continue
+                if dur < 60 or dur > 380:
+                    continue
+                filed_s = str(r.get("filed") or "")[:10]
+                # Prefer latest end date, then longer YTD/FY duration (9M/FY smoother than 1Q for CapEx/OCF), then latest filed
+                cands.append((end_s, dur, filed_s, -idx, float(r["val"]), str(r.get("form") or "")))
+        if not cands:
+            return None, "", 0, ""
+        cands.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
+        top = cands[0]
+        return top[4], top[0], top[1], top[5]
+
+    # 1. Establish latest Balance Sheet period anchor from Cash or Equity or Total Assets
+    cash_val, bs_end, bs_form = _latest_instant(
+        ("CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "CashAndCashEquivalents")
+    )
+    if not bs_end:
+        _, bs_end, bs_form = _latest_instant(("Assets", "StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"))
+    if not bs_end:
+        return {}
+
+    st_inv, _, _ = _latest_instant(
+        ("ShortTermInvestments", "MarketableSecuritiesCurrent", "AvailableForSaleSecuritiesDebtSecuritiesCurrent"),
+        anchor_end=bs_end,
+    )
+    total_cash = (cash_val or 0.0) + (st_inv or 0.0) if cash_val is not None else None
+
+    debt_lt, _, _ = _latest_instant(
+        ("LongTermDebtNoncurrent", "LongTermDebt", "LongTermDebtAndCapitalLeaseObligations", "ConvertibleLongTermNotesPayable"),
+        anchor_end=bs_end,
+    )
+    debt_st, _, _ = _latest_instant(
+        ("LongTermDebtCurrent", "ShortTermBorrowings", "DebtCurrent", "ConvertibleDebtCurrent"),
+        anchor_end=bs_end,
+    )
+    conv_debt, _, _ = _latest_instant(
+        ("ConvertibleDebt", "ConvertibleDebtNoncurrent", "ConvertibleNotesPayable", "ConvertibleSeniorNotes"),
+        anchor_end=bs_end,
+    )
+    total_debt: float | None = None
+    if debt_lt is not None or debt_st is not None:
+        total_debt = (debt_lt or 0.0) + (debt_st or 0.0)
+    elif conv_debt is not None:
+        total_debt = conv_debt
+
+    net_debt = (total_debt - total_cash) if (total_debt is not None and total_cash is not None) else None
+
+    rpo, _, _ = _latest_instant(("RevenueRemainingPerformanceObligation",), anchor_end=bs_end)
+    # Customer prepayments / deferred revenue (current + noncurrent or total contract liability)
+    cl_tot, _, _ = _latest_instant(("ContractWithCustomerLiability",), anchor_end=bs_end)
+    cl_cur, _, _ = _latest_instant(("ContractWithCustomerLiabilityCurrent", "DeferredRevenueCurrent"), anchor_end=bs_end)
+    cl_non, _, _ = _latest_instant(("ContractWithCustomerLiabilityNoncurrent", "DeferredRevenueNoncurrent"), anchor_end=bs_end)
+    customer_prepay = cl_tot if cl_tot is not None else (
+        ((cl_cur or 0.0) + (cl_non or 0.0)) if (cl_cur is not None or cl_non is not None) else None
+    )
+    lease_liab, _, _ = _latest_instant(
+        ("LesseeOperatingLeaseLiabilityPaymentsDue", "OperatingLeaseLiability"),
+        anchor_end=bs_end,
+    )
+    ar_val, _, _ = _latest_instant(("AccountsReceivableNetCurrent",), anchor_end=bs_end)
+    inv_val, _, _ = _latest_instant(("InventoryNet",), anchor_end=bs_end)
+
+    # 2. Extract Flow statement metrics anchored to latest flow period (prefer matching bs_end)
+    rev, flow_end, flow_days, flow_form = _latest_flow(
+        ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet", "Revenue"),
+        anchor_end=bs_end,
+    )
+    if not flow_end:
+        rev, flow_end, flow_days, flow_form = _latest_flow(
+            ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet", "Revenue")
+        )
+    flow_anchor = flow_end or bs_end
+    ocf, ocf_end, ocf_days, ocf_form = _latest_flow(
+        ("NetCashProvidedByUsedInOperatingActivities", "CashFlowsFromUsedInOperatingActivities"),
+        anchor_end=flow_anchor,
+    )
+    capex, _, _, _ = _latest_flow(
+        ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets", "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"),
+        anchor_end=flow_anchor,
+    )
+    investing_cf, _, _, _ = _latest_flow(
+        ("NetCashProvidedByUsedInInvestingActivities", "CashFlowsFromUsedInInvestingActivities"),
+        anchor_end=flow_anchor,
+    )
+    ni, _, _, _ = _latest_flow(("ProfitLoss", "NetIncomeLoss"), anchor_end=flow_anchor)
+    gp, _, _, _ = _latest_flow(("GrossProfit",), anchor_end=flow_anchor)
+    opinc, _, _, _ = _latest_flow(("OperatingIncomeLoss",), anchor_end=flow_anchor)
+
+    eff_days = flow_days or ocf_days
+    period_label = (
+        "FY" if eff_days >= 330 else ("9M" if eff_days >= 240 else ("6M" if eff_days >= 150 else ("Q" if eff_days >= 60 else "")))
+    )
+    eff_form = flow_form or ocf_form or bs_form
+
+    # Never fabricate FCF = OCF when CapEx tag is undisclosed; compute FCF only when both OCF and CapEx are tagged
+    fcf: float | None = (ocf - abs(capex)) if (ocf is not None and capex is not None) else None
+
+    rev_ann = (rev * 365.0 / eff_days) if (rev is not None and rev > 0 and eff_days >= 60) else None
+    capex_intensity_pct = (
+        round((abs(capex) / rev) * 100.0, 1)
+        if (capex is not None and rev is not None and rev > 0)
+        else None
+    )
+    cash_conversion_pct = (
+        round((ocf / ni) * 100.0, 1)
+        if (ocf is not None and ni is not None and ni > 0)
+        else None
+    )
+    fcf_margin_pct = (
+        round((fcf / rev) * 100.0, 1)
+        if (fcf is not None and rev is not None and rev > 0)
+        else None
+    )
+
+    cash_runway_q: float | None = None
+    burn_basis = fcf if fcf is not None else ocf
+    if burn_basis is not None and burn_basis < 0 and total_cash is not None and total_cash > 0 and eff_days >= 60:
+        q_burn = abs(burn_basis) * (91.25 / eff_days)
+        if q_burn > 0:
+            cash_runway_q = round(total_cash / q_burn, 1)
+
+    age_days: int | None = None
+    fpi_annual_lag = False
+    if ref_date is not None:
+        try:
+            age_days = max(0, (ref_date - dt.date.fromisoformat(bs_end)).days)
+            fpi_annual_lag = age_days > 180 or eff_form.startswith("20-F")
+        except ValueError:
+            pass
+
+    return {
+        "as_of": bs_end,
+        "form": eff_form,
+        "period_label": period_label,
+        "period_days": eff_days,
+        "age_days": age_days,
+        "fpi_annual_lag": fpi_annual_lag,
+        "cash": total_cash,
+        "total_debt": total_debt,
+        "conv_debt": conv_debt,
+        "net_debt": net_debt,
+        "rpo": rpo,
+        "customer_prepay": customer_prepay,
+        "lease_liab": lease_liab,
+        "ar": ar_val,
+        "inventory": inv_val,
+        "revenue": rev,
+        "revenue_ann": rev_ann,
+        "gross_profit": gp,
+        "op_income": opinc,
+        "net_income": ni,
+        "ocf": ocf,
+        "capex": abs(capex) if capex is not None else None,
+        "investing_cf": investing_cf,
+        "fcf": fcf,
+        "capex_intensity_pct": capex_intensity_pct,
+        "cash_conversion_pct": cash_conversion_pct,
+        "fcf_margin_pct": fcf_margin_pct,
+        "cash_runway_q": cash_runway_q,
+    }
+
+
+def fetch_sec_xbrl_fundamentals(
+    cik: str,
+    *,
+    ref_date: dt.date | None = None,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Fetch $0 audited SEC EDGAR XBRL Company Facts (Cash, Debt, RPO Backlog, Prepayments, CapEx, FCF)."""
+    norm_cik = normalize_sec_cik(cik)
+    if not norm_cik:
+        if feed_states is not None:
+            feed_states["sec_xbrl"] = make_feed_state(
+                "SEC EDGAR (`XBRL Financials`)",
+                "unavailable",
+                reason="cik_unconfigured",
+                retryable=False,
+            )
+        return None
+    url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{norm_cik}.json"
+    try:
+        raw = http_get(url, timeout=18, user_agent=SEC_USER_AGENT)
+        parsed = parse_sec_xbrl_fundamentals(json.loads(raw.decode("utf-8")), ref_date=ref_date)
+        if not parsed:
+            if feed_states is not None:
+                feed_states["sec_xbrl"] = make_feed_state(
+                    "SEC EDGAR (`XBRL Financials`)",
+                    "unavailable",
+                    reason="no_xbrl_facts",
+                    retryable=False,
+                )
+            return None
+        if feed_states is not None:
+            status = "degraded" if parsed.get("fpi_annual_lag") else "ok"
+            bits = [f"{parsed.get('form', '')} {parsed.get('period_label', '')}".strip()]
+            if parsed.get("cash") is not None:
+                bits.append(f"Cash {_fmt_usd_short(parsed['cash'])}")
+            if parsed.get("rpo") is not None:
+                bits.append(f"RPO {_fmt_usd_short(parsed['rpo'])}")
+            feed_states["sec_xbrl"] = make_feed_state(
+                "SEC EDGAR (`XBRL Financials`)",
+                status,
+                as_of=parsed.get("as_of") or "",
+                reason="fpi_20f_annual_lag (>180d)" if parsed.get("fpi_annual_lag") else "",
+                retryable=False,
+                detail=" · ".join(b for b in bits if b),
+            )
+        return parsed
+    except Exception as exc:
+        reason, retryable = _classify_fetch_error(exc)
+        print(f"[warn] SEC EDGAR XBRL unavailable for CIK {norm_cik}: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["sec_xbrl"] = make_feed_state(
+                "SEC EDGAR (`XBRL Financials`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None
 
 
 def summarize_sec_filing_detailed(
@@ -1300,16 +1675,33 @@ def normalize_headline_key(title: str) -> str:
     m = re.match(r"^(.{18,}?)\s+(?:-|—|\|)\s+([A-Za-z0-9&.,'’\s]{2,45})$", s)
     if m:
         s = m.group(1).strip()
+    s = re.sub(r"['’]s\b", "", s)
     norm = re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
     return norm
 
 
+HEADLINE_STOPWORDS = frozenset({
+    "the", "a", "an", "and", "or", "for", "to", "of", "in", "on", "at", "by", "as", "is", "are",
+    "was", "were", "be", "its", "it", "this", "that", "with", "from", "stock", "shares", "inc",
+    "corp", "group", "energy", "company", "why", "how", "what", "here", "heres", "after", "amid",
+})
+
+
+def _significant_tokens(stem: str) -> set[str]:
+    return {t for t in stem.split() if len(t) >= 2 and t not in HEADLINE_STOPWORDS}
+
+
 def _token_jaccard(a: str, b: str) -> float:
-    ta = set(a.split())
-    tb = set(b.split())
+    ta = _significant_tokens(a) or set(a.split())
+    tb = _significant_tokens(b) or set(b.split())
     if not ta or not tb:
         return 0.0
     return len(ta & tb) / len(ta | tb)
+
+
+def _has_non_latin_script(text: str) -> bool:
+    """Return True if text contains CJK/Hangul/Cyrillic characters (e.g. Korean aggregator reprints in US RSS)."""
+    return bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0400-\u04ff]", text or ""))
 
 
 def _is_peer_readthrough_headline(
@@ -1385,14 +1777,15 @@ def fetch_news(
         print(f"[warn] Failed to fetch RSS (Google News): {exc}", file=sys.stderr)
 
     peers = PEER_GROUPS.get(ticker.upper(), [])
-    # Publisher-suffix-invariant & token-Jaccard deduplication
+    # Publisher-suffix-invariant & semantic token-Jaccard deduplication (prefer English Latin publishers)
     kept_stems: list[str] = []
     seen_prefix: set[str] = set()
     deduped: list[dict[str, Any]] = []
-    # Prefer Finnhub over Google News when timestamps tie
+    # Prefer Finnhub over Google News, and English Latin publishers over non-Latin reprints when timestamps tie
     for item in sorted(
         all_items,
         key=lambda x: (
+            0 if _has_non_latin_script(x.get("source") or "") else 1,
             x["published"] or dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc),
             1 if x.get("_is_finnhub") else 0,
         ),
@@ -1401,11 +1794,15 @@ def fetch_news(
         is_fh = bool(item.pop("_is_finnhub", False))
         if not is_headline_relevant(item["title"], ticker, comp, is_finnhub=is_fh):
             continue
+        if _has_non_latin_script(item.get("source") or "") or _has_non_latin_script(item["title"]):
+            # Suppress foreign-script aggregator reprints whenever at least 1 clean English headline exists
+            if deduped:
+                continue
         stem = normalize_headline_key(item["title"])
         prefix = stem[:70]
         if not stem or prefix in seen_prefix:
             continue
-        if len(stem.split()) >= 4 and any(_token_jaccard(stem, prev) >= 0.80 for prev in kept_stems):
+        if len(stem.split()) >= 4 and any(_token_jaccard(stem, prev) >= 0.55 for prev in kept_stems):
             continue
         seen_prefix.add(prefix)
         kept_stems.append(stem)
@@ -1413,6 +1810,10 @@ def fetch_news(
         item["tags"] = tags
         item["is_peer_readthrough"] = _is_peer_readthrough_headline(item["title"], ticker, comp, peers)
         deduped.append(item)
+    deduped.sort(
+        key=lambda x: x["published"] or dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc),
+        reverse=True,
+    )
 
     if feed_states is not None:
         if deduped:
@@ -1785,6 +2186,7 @@ def compute_ohlcv_analytics(bars: list[dict[str, Any]]) -> dict[str, Any]:
         "perf_1m": perf_1m,
         "perf_ytd": perf_ytd,
         "rel_vol": rel_vol_ohlcv,
+        "close_series": [(x[0], round(x[1], 4)) for x in cleaned],
     }
 
 
@@ -1799,7 +2201,102 @@ def parse_tauric_ohlcv_history(payload: Any) -> dict[str, Any]:
     if not analytics:
         raise ValueError("Tauric OHLCV bars produced no analytics")
     analytics["price_basis"] = _clean_text(payload.get("price_basis"))
+    analytics["source"] = "Tauric"
     return analytics
+
+
+def parse_yahoo_chart_ohlcv(payload: Any) -> dict[str, Any]:
+    """Parse Yahoo Finance v8 chart JSON into the same schema as compute_ohlcv_analytics ($0 fallback)."""
+    if not isinstance(payload, dict):
+        raise ValueError("Yahoo chart payload not a dict")
+    results = (payload.get("chart") or {}).get("result") or []
+    if not results or not isinstance(results[0], dict):
+        raise ValueError("Yahoo chart missing result array")
+    r0 = results[0]
+    ts_list = r0.get("timestamp") or []
+    ind = r0.get("indicators") or {}
+    q0 = ((ind.get("quote") or [{}])[0]) if isinstance(ind.get("quote"), list) else {}
+    adj0 = ((ind.get("adjclose") or [{}])[0]) if isinstance(ind.get("adjclose"), list) else {}
+    opens = q0.get("open") or []
+    highs = q0.get("high") or []
+    lows = q0.get("low") or []
+    closes = q0.get("close") or []
+    adjcloses = adj0.get("adjclose") or []
+    vols = q0.get("volume") or []
+    bars: list[dict[str, Any]] = []
+    for i, ts in enumerate(ts_list):
+        if ts is None:
+            continue
+        c_val = adjcloses[i] if (i < len(adjcloses) and adjcloses[i] is not None) else (closes[i] if i < len(closes) else None)
+        if c_val is None or c_val <= 0:
+            continue
+        d_iso = dt.datetime.fromtimestamp(int(ts), tz=dt.timezone.utc).date().isoformat()
+        # Scale OHLC by adjclose/close ratio when splits/dividends occurred
+        raw_c = closes[i] if (i < len(closes) and closes[i] is not None and closes[i] > 0) else c_val
+        ratio = float(c_val) / float(raw_c) if raw_c else 1.0
+        o_val = (float(opens[i]) * ratio) if (i < len(opens) and opens[i] is not None) else None
+        h_val = (float(highs[i]) * ratio) if (i < len(highs) and highs[i] is not None) else None
+        l_val = (float(lows[i]) * ratio) if (i < len(lows) and lows[i] is not None) else None
+        v_val = int(vols[i]) if (i < len(vols) and vols[i] is not None) else 0
+        bars.append({"date": d_iso, "open": o_val, "high": h_val, "low": l_val, "close": float(c_val), "volume": v_val})
+    analytics = compute_ohlcv_analytics(bars)
+    if not analytics:
+        raise ValueError("Yahoo chart bars produced no analytics")
+    analytics["price_basis"] = "split_dividend_adjusted"
+    analytics["source"] = "YahooChart"
+    return analytics
+
+
+def _read_daily_cache(cache_key: str, ref_date: dt.date | None) -> Any | None:
+    if ref_date is None:
+        return None
+    cache_path = Path(f"/tmp/dmm_stock_cache_{ref_date.isoformat()}.json")
+    if not cache_path.exists():
+        return None
+    try:
+        blob = json.loads(cache_path.read_text(encoding="utf-8"))
+        return blob.get(cache_key) if isinstance(blob, dict) else None
+    except Exception:
+        return None
+
+
+def _write_daily_cache(cache_key: str, value: Any, ref_date: dt.date | None) -> None:
+    if ref_date is None:
+        return
+    cache_path = Path(f"/tmp/dmm_stock_cache_{ref_date.isoformat()}.json")
+    try:
+        blob: dict[str, Any] = {}
+        if cache_path.exists():
+            raw = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                blob = raw
+        blob[cache_key] = value
+        cache_path.write_text(json.dumps(blob), encoding="utf-8")
+    except Exception:
+        pass
+
+
+YAHOO_BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+
+def fetch_yahoo_chart_ohlcv(symbol: str, *, range_str: str = "1y") -> dict[str, Any] | None:
+    """Fetch $0 daily split-adjusted OHLCV via Yahoo Finance chart JSON (fallback when Tauric unset/unavailable)."""
+    sym = urllib.parse.quote(symbol.strip().upper())
+    rng = urllib.parse.quote(range_str)
+    last_exc: Exception | None = None
+    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+        url = f"https://{host}/v8/finance/chart/{sym}?range={rng}&interval=1d"
+        try:
+            raw = http_get(url, timeout=12, user_agent=YAHOO_BROWSER_UA)
+            return parse_yahoo_chart_ohlcv(json.loads(raw.decode("utf-8")))
+        except Exception as exc:
+            last_exc = exc
+    if last_exc is not None:
+        raise last_exc
+    return None
 
 
 def fetch_tauric_ohlcv(
@@ -1807,55 +2304,328 @@ def fetch_tauric_ohlcv(
     api_key: str,
     *,
     limit: int = 260,
+    allow_yahoo_fallback: bool = True,
     feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    """Fetch 260D split/dividend-adjusted daily OHLCV bars from Tauric API (optional via TAURIC_API_KEY)."""
-    if not api_key:
-        if feed_states is not None:
+    """Fetch 260D split/dividend-adjusted daily OHLCV bars from Tauric API (with optional $0 Yahoo chart fallback)."""
+    tauric_err: tuple[str, bool] | None = None
+    if api_key:
+        sym = urllib.parse.quote(ticker.strip().upper())
+        try:
+            payload = json.loads(
+                tauric_http_get(f"/v1/securities/{sym}/history?interval=1d&limit={int(limit)}", api_key).decode("utf-8")
+            )
+            res = parse_tauric_ohlcv_history(payload)
+            if feed_states is not None:
+                rv_s = f" · C2C 21D RV {res['rv_21d']:.1f}%" if res.get("rv_21d") is not None else ""
+                feed_states["tauric_ohlcv"] = make_feed_state(
+                    "Tauric (`Daily OHLCV 260D`)",
+                    "ok",
+                    as_of=res.get("as_of") or "live",
+                    detail=f"{res.get('bars', 0)} bars{rv_s}",
+                )
+            return res
+        except urllib.error.HTTPError as exc:
+            tauric_err = _parse_tauric_http_error(exc)
+            print(f"[warn] Tauric OHLCV unavailable for {ticker}: {tauric_err[0]}", file=sys.stderr)
+        except Exception as exc:
+            tauric_err = _classify_fetch_error(exc)
+            print(f"[warn] Tauric OHLCV unavailable for {ticker}: {exc}", file=sys.stderr)
+
+    # Zero-key / fallback path: Yahoo Chart JSON (free, zero API key; degrades cleanly if 429 on shared CI IPs)
+    if allow_yahoo_fallback:
+        try:
+            yres = fetch_yahoo_chart_ohlcv(ticker, range_str="1y")
+            if yres:
+                if feed_states is not None:
+                    rv_s = f" · C2C 21D RV {yres['rv_21d']:.1f}%" if yres.get("rv_21d") is not None else ""
+                    feed_states["tauric_ohlcv"] = make_feed_state(
+                        "Daily OHLCV (`Yahoo Chart $0`)",
+                        "ok",
+                        as_of=yres.get("as_of") or "live",
+                        detail=f"{yres.get('bars', 0)} bars{rv_s}",
+                    )
+                return yres
+        except Exception as exc:
+            if not api_key and feed_states is not None:
+                yr, yret = _classify_fetch_error(exc)
+                feed_states["tauric_ohlcv"] = make_feed_state(
+                    "Tauric / Yahoo (`Daily OHLCV 260D`)",
+                    "unavailable",
+                    reason=f"not_configured (TAURIC_API_KEY unset); yahoo_fallback: {yr}",
+                    retryable=yret,
+                )
+                return None
+
+    if feed_states is not None:
+        if not api_key:
             feed_states["tauric_ohlcv"] = make_feed_state(
                 "Tauric (`Daily OHLCV 260D`)",
                 "unavailable",
                 reason="not_configured (TAURIC_API_KEY unset)",
                 retryable=False,
             )
-        return None
-    sym = urllib.parse.quote(ticker.strip().upper())
-    try:
-        payload = json.loads(
-            tauric_http_get(f"/v1/securities/{sym}/history?interval=1d&limit={int(limit)}", api_key).decode("utf-8")
-        )
-        res = parse_tauric_ohlcv_history(payload)
-        if feed_states is not None:
-            rv_s = f" · C2C 21D RV {res['rv_21d']:.1f}%" if res.get("rv_21d") is not None else ""
+        elif tauric_err:
             feed_states["tauric_ohlcv"] = make_feed_state(
                 "Tauric (`Daily OHLCV 260D`)",
+                "unavailable",
+                reason=tauric_err[0],
+                retryable=tauric_err[1],
+            )
+    return None
+
+
+def fetch_benchmark_ohlcv_series(
+    symbols: tuple[str, ...] | list[str],
+    api_key: str = "",
+    *,
+    ref_date: dt.date | None = None,
+    limit: int = 100,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, list[tuple[str, float]]]:
+    """Fetch daily close series for factor-beta benchmarks (SPY + primary theme ETF), cached per day in /tmp."""
+    uniq = []
+    for s in symbols:
+        su = str(s or "").strip().upper()
+        if su and su not in uniq:
+            uniq.append(su)
+    out: dict[str, list[tuple[str, float]]] = {}
+    errors: list[tuple[str, bool]] = []
+    for sym in uniq:
+        cache_key = f"bench_ohlcv_{sym}"
+        cached = _read_daily_cache(cache_key, ref_date)
+        if isinstance(cached, list) and len(cached) >= 20:
+            out[sym] = [(str(x[0]), float(x[1])) for x in cached if isinstance(x, list) and len(x) == 2]
+            continue
+        series: list[tuple[str, float]] = []
+        if api_key:
+            try:
+                payload = json.loads(
+                    tauric_http_get(
+                        f"/v1/securities/{urllib.parse.quote(sym)}/history?interval=1d&limit={int(limit)}",
+                        api_key,
+                    ).decode("utf-8")
+                )
+                parsed = parse_tauric_ohlcv_history(payload)
+                series = parsed.get("close_series") or []
+            except Exception as exc:
+                errors.append(_classify_fetch_error(exc))
+        if not series:
+            try:
+                yres = fetch_yahoo_chart_ohlcv(sym, range_str="6mo")
+                series = (yres or {}).get("close_series") or []
+            except Exception as exc:
+                errors.append(_classify_fetch_error(exc))
+        if len(series) >= 20:
+            out[sym] = series
+            _write_daily_cache(cache_key, [[d, c] for d, c in series], ref_date)
+
+    if feed_states is not None and uniq:
+        if out:
+            as_of = max((s[-1][0] for s in out.values() if s), default="")
+            status = "ok" if len(out) == len(uniq) else "degraded"
+            feed_states["factor_benchmarks"] = make_feed_state(
+                "Factor Benchmarks (`OLS Beta/R²`)",
+                status,
+                as_of=as_of,
+                reason="" if status == "ok" else "partial_benchmark_history",
+                retryable=status != "ok",
+                detail=", ".join(sorted(out.keys())),
+            )
+        else:
+            feed_states["factor_benchmarks"] = make_feed_state(
+                "Factor Benchmarks (`OLS Beta/R²`)",
+                "unavailable",
+                reason=errors[0][0] if errors else "no_benchmark_history",
+                retryable=any(rt for _, rt in errors) if errors else True,
+            )
+    return out
+
+
+def _ols_beta_regression(
+    stock_series: list[tuple[str, float]],
+    bench_series: list[tuple[str, float]],
+    *,
+    window: int = 60,
+) -> dict[str, Any] | None:
+    """Compute trailing 60D OLS beta, R^2, residual vol & 1D/5D idiosyncratic alpha z-scores."""
+    if not stock_series or not bench_series:
+        return None
+    s_map = {d: c for d, c in stock_series if c > 0}
+    b_map = {d: c for d, c in bench_series if c > 0}
+    common = sorted(set(s_map.keys()) & set(b_map.keys()))
+    if len(common) < 21:
+        return None
+    # Keep at most window + 1 dates -> window daily return pairs
+    common = common[-(window + 1) :]
+    rs: list[float] = []
+    rb: list[float] = []
+    for i in range(1, len(common)):
+        d0, d1 = common[i - 1], common[i]
+        rs.append((s_map[d1] / s_map[d0]) - 1.0)
+        rb.append((b_map[d1] / b_map[d0]) - 1.0)
+    n = len(rs)
+    if n < 20:
+        return None
+    ms_r = sum(rs) / n
+    mb_r = sum(rb) / n
+    var_b = sum((x - mb_r) ** 2 for x in rb)
+    var_s = sum((y - ms_r) ** 2 for y in rs)
+    if var_b <= 1e-12:
+        return None
+    cov = sum((rb[i] - mb_r) * (rs[i] - ms_r) for i in range(n))
+    beta = cov / var_b
+    alpha = ms_r - beta * mb_r
+    r2 = (cov * cov) / (var_b * var_s) if var_s > 1e-12 else 0.0
+    r2 = max(0.0, min(1.0, r2))
+    resids = [rs[i] - (alpha + beta * rb[i]) for i in range(n)]
+    sse = sum(e * e for e in resids)
+    sigma_idio = math.sqrt(sse / max(1, n - 2))
+    idio_1d_pct = round(resids[-1] * 100.0, 2)
+    idio_z_1d = round(resids[-1] / sigma_idio, 2) if sigma_idio > 1e-9 else None
+    idio_5d_sum = sum(resids[-5:]) if len(resids) >= 5 else None
+    idio_5d_pct = round(idio_5d_sum * 100.0, 2) if idio_5d_sum is not None else None
+    idio_z_5d = (
+        round(idio_5d_sum / (sigma_idio * math.sqrt(5.0)), 2)
+        if (idio_5d_sum is not None and sigma_idio > 1e-9)
+        else None
+    )
+    return {
+        "n_obs": n,
+        "as_of": common[-1],
+        "beta": round(beta, 2),
+        "r2": round(r2, 2),
+        "r2_pct": round(r2 * 100.0, 0),
+        "idio_vol_ann_pct": round(sigma_idio * math.sqrt(252.0) * 100.0, 1),
+        "idio_1d_pct": idio_1d_pct,
+        "idio_z_1d": idio_z_1d,
+        "idio_5d_pct": idio_5d_pct,
+        "idio_z_5d": idio_z_5d,
+        "hedge_per_100": round(beta * 100.0) if (r2 >= 0.25 and beta > 0) else None,
+    }
+
+
+def compute_factor_beta_alpha(
+    stock_ohlcv: dict[str, Any] | None,
+    benchmark_ohlcv: dict[str, list[tuple[str, float]]] | None,
+    profile: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Decompose single-stock risk into SPY & primary AI-DC/Power theme factor beta, R^2, idio z-score & hedge ratio.
+
+    Normative spec: docs/stock-execution-vol-options-spec.md §3.5.
+    """
+    if not isinstance(stock_ohlcv, dict) or not stock_ohlcv.get("close_series") or not benchmark_ohlcv:
+        return {}
+    s_series = stock_ohlcv["close_series"]
+    prof = profile or DEFAULT_TICKER_PROFILE
+    theme_bm = str(prof.get("factor_benchmark") or "QQQ").strip().upper()
+    out: dict[str, Any] = {"theme_etf": theme_bm}
+    if "SPY" in benchmark_ohlcv:
+        spy_reg = _ols_beta_regression(s_series, benchmark_ohlcv["SPY"])
+        if spy_reg:
+            out["spy"] = spy_reg
+    if theme_bm in benchmark_ohlcv:
+        th_reg = _ols_beta_regression(s_series, benchmark_ohlcv[theme_bm])
+        if th_reg:
+            out["theme"] = th_reg
+    # Select primary regression for idiosyncratic shock attribution (prefer theme ETF if R^2 >= SPY R^2 - 0.05)
+    primary = out.get("theme") or out.get("spy")
+    if out.get("theme") and out.get("spy"):
+        if out["spy"]["r2"] > out["theme"]["r2"] + 0.10:
+            primary = out["spy"]
+            out["primary_etf"] = "SPY"
+        else:
+            out["primary_etf"] = theme_bm
+    elif out.get("theme"):
+        out["primary_etf"] = theme_bm
+    elif out.get("spy"):
+        out["primary_etf"] = "SPY"
+    if primary:
+        out["primary"] = primary
+    return out
+
+
+def fetch_natgas_fuel_context(
+    api_key: str = "",
+    *,
+    benchmark_etfs: dict[str, dict[str, str]] | None = None,
+    ref_date: dt.date | None = None,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Fetch Henry Hub Natural Gas futures (Tauric continuous NG, cached/day) + UNG ETF proxy for ai_power_grid fuel economics."""
+    out: dict[str, Any] = {}
+    cached = _read_daily_cache("natgas_ng", ref_date) if api_key else None
+    if isinstance(cached, dict) and cached.get("ng_price") is not None:
+        out.update(cached)
+    elif api_key:
+        try:
+            q = json.loads(tauric_http_get("/v1/futures/NG/continuous/quote", api_key).decode("utf-8"))
+            px = _parse_float(q.get("price"))
+            prev_obj = q.get("previous_close") if isinstance(q.get("previous_close"), dict) else {}
+            prev_c = _parse_float(prev_obj.get("value"))
+            chg_1d = round(((px / prev_c) - 1.0) * 100.0, 2) if (px and prev_c and prev_c > 0) else _parse_float(q.get("change_pct"))
+            chg_1m: float | None = None
+            try:
+                hist = json.loads(tauric_http_get("/v1/futures/NG/continuous/history?limit=25", api_key).decode("utf-8"))
+                hrows = [r for r in (hist.get("data") or []) if isinstance(r, dict) and _parse_float(r.get("close"))]
+                hrows.sort(key=lambda r: str(r.get("date") or ""))
+                if len(hrows) >= 15 and px:
+                    c_old = _parse_float(hrows[0].get("close"))
+                    if c_old and c_old > 0:
+                        chg_1m = round(((px / c_old) - 1.0) * 100.0, 2)
+            except Exception:
+                pass
+            if px is not None:
+                ng_blob = {
+                    "ng_price": round(px, 3),
+                    "ng_contract": _clean_text(q.get("contract")),
+                    "ng_chg_1d_pct": chg_1d,
+                    "ng_chg_1m_pct": chg_1m,
+                    "as_of": _clean_text(q.get("price_time"))[:10] or _clean_text(prev_obj.get("date")),
+                }
+                out.update(ng_blob)
+                _write_daily_cache("natgas_ng", ng_blob, ref_date)
+        except Exception as exc:
+            print(f"[warn] Tauric Henry Hub NG quote unavailable: {exc}", file=sys.stderr)
+
+    # Always attach $0 UNG proxy if available in benchmark_etfs or fetchable
+    ung = (benchmark_etfs or {}).get("UNG")
+    if not ung:
+        try:
+            ung_map = fetch_benchmark_etfs(("UNG",))
+            ung = ung_map.get("UNG")
+        except Exception:
+            ung = None
+    if isinstance(ung, dict) and ung:
+        out["ung_price"] = ung.get("Price")
+        out["ung_1w"] = ung.get("Perf Week")
+        out["ung_1m"] = ung.get("Perf Month")
+        out["ung_ytd"] = ung.get("Perf YTD")
+
+    if feed_states is not None:
+        if out.get("ng_price") is not None:
+            m_bit = f" ({out['ng_chg_1m_pct']:+.1f}% 1M)" if out.get("ng_chg_1m_pct") is not None else ""
+            feed_states["energy_fuel"] = make_feed_state(
+                "Fuel Input (`Henry Hub NG / UNG`)",
                 "ok",
-                as_of=res.get("as_of") or "live",
-                detail=f"{res.get('bars', 0)} bars{rv_s}",
+                as_of=out.get("as_of") or "live",
+                detail=f"NG ${out['ng_price']:.2f}/MMBtu{m_bit}",
             )
-        return res
-    except urllib.error.HTTPError as exc:
-        reason, retryable = _parse_tauric_http_error(exc)
-        print(f"[warn] Tauric OHLCV unavailable for {ticker}: {reason}", file=sys.stderr)
-        if feed_states is not None:
-            feed_states["tauric_ohlcv"] = make_feed_state(
-                "Tauric (`Daily OHLCV 260D`)",
+        elif out.get("ung_price"):
+            feed_states["energy_fuel"] = make_feed_state(
+                "Fuel Input (`UNG $0 Proxy`)",
+                "ok",
+                as_of="session",
+                detail=f"UNG ${out['ung_price']} ({out.get('ung_1m', '—')} 1M)",
+            )
+        else:
+            feed_states["energy_fuel"] = make_feed_state(
+                "Fuel Input (`Henry Hub NG / UNG`)",
                 "unavailable",
-                reason=reason,
-                retryable=retryable,
+                reason="no_energy_data",
+                retryable=True,
             )
-        return None
-    except Exception as exc:
-        reason, retryable = _classify_fetch_error(exc)
-        print(f"[warn] Tauric OHLCV unavailable for {ticker}: {exc}", file=sys.stderr)
-        if feed_states is not None:
-            feed_states["tauric_ohlcv"] = make_feed_state(
-                "Tauric (`Daily OHLCV 260D`)",
-                "unavailable",
-                reason=reason,
-                retryable=retryable,
-            )
-        return None
+    return out or None
 
 
 def compute_execution_metrics(
@@ -1864,6 +2634,7 @@ def compute_execution_metrics(
     options_flow: dict[str, str],
     *,
     tauric_ohlcv: dict[str, Any] | None = None,
+    tauric_options: dict[str, Any] | None = None,
     earnings_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute exact 20/50/200-DMA triggers & cliffs, C2C/Parkinson 1M RV vs 30d IV (VRP),
@@ -1938,9 +2709,23 @@ def compute_execution_metrics(
                 out["rv_1m"] = round(v_w * 0.60 * math.sqrt(252), 1)
                 out["rv_source"] = "Parkinson est."
 
-    iv_30d = _parse_float(options_flow.get("iv_30d", ""))
+    # 30D IV: prefer fresh OptionCharts 30d IV; fall back to Tauric ATM IV if OptionCharts missing or stale (>5d)
+    oc_stale = options_flow.get("opt_stale") == "true"
+    iv_30d = None if oc_stale else _parse_float(options_flow.get("iv_30d", ""))
+    iv_src = "OptionCharts" if iv_30d is not None else ""
+    if iv_30d is None and isinstance(tauric_options, dict):
+        t_iv = tauric_options.get("next_atm_iv_pct") or tauric_options.get("front_atm_iv_pct")
+        if t_iv is not None and t_iv > 0:
+            iv_30d = round(float(t_iv), 1)
+            iv_src = "Tauric ATM"
+    if iv_30d is None:
+        iv_30d = _parse_float(options_flow.get("iv_30d", ""))
+        if iv_30d is not None:
+            iv_src = "OptionCharts (stale)"
+
     if iv_30d is not None:
         out["iv_30d"] = iv_30d
+        out["iv_source"] = iv_src
     if iv_30d is not None and out.get("rv_1m") is not None:
         vrp = round(iv_30d - out["rv_1m"], 1)
         out["vrp"] = vrp
@@ -1982,6 +2767,66 @@ def compute_execution_metrics(
     else:
         out["thin_tape"] = False
     return out
+
+
+def recommend_stock_trade_expression(
+    scorecard: dict[str, Any],
+    exec_m: dict[str, Any],
+    options_flow: dict[str, str],
+    tauric_options: dict[str, Any] | None = None,
+    factor_beta: dict[str, Any] | None = None,
+    positioning: dict[str, str] | None = None,
+) -> str:
+    """Deterministic PM trade & options/hedge expression based on sizing directive, VRP, skew, liquidity & factor R^2.
+
+    Normative spec: docs/stock-execution-vol-options-spec.md §6.
+    """
+    directive = scorecard.get("sizing_directive") or ""
+    iv30 = exec_m.get("iv_30d")
+    vrp = exec_m.get("vrp")
+    iv_rank = _parse_float(options_flow.get("iv_rank", ""))
+    opt_illiquid = options_flow.get("opt_illiquid") == "true"
+    ba_pct = (tauric_options or {}).get("front_atm_ba_pct")
+    skew = (tauric_options or {}).get("skew_25d_pts")
+    si = _parse_float((positioning or {}).get("Short Float", ""))
+    binary = bool(exec_m.get("earnings_inside_window"))
+
+    # Pair-hedge snippet if factor R^2 >= 0.25
+    hedge_bit = ""
+    if isinstance(factor_beta, dict) and factor_beta.get("primary"):
+        p = factor_beta["primary"]
+        p_etf = factor_beta.get("primary_etf") or "SPY"
+        if p.get("hedge_per_100") is not None:
+            hedge_bit = f" · Pair hedge: ~${p['hedge_per_100']} `{p_etf}` per $100 notional (β={p['beta']:.2f}, R²={p['r2_pct']:.0f}%)"
+
+    # Liquidity veto on options execution
+    if opt_illiquid or (ba_pct is not None and ba_pct >= 12.0):
+        why = f"wide ATM spread {ba_pct:.0f}%" if (ba_pct is not None and ba_pct >= 12.0) else "thin options tape <1k"
+        return f"Cash delta only ({why} — avoid multi-leg options slippage){hedge_bit}"
+
+    if "NO NEW ADDS" in directive:
+        if vrp is not None and vrp <= -5.0 and (iv_rank is None or iv_rank <= 30.0):
+            return f"No new cash adds; if holding core, protective puts / put spreads are cheap (VRP {vrp:+.1f}%){hedge_bit}"
+        if vrp is not None and vrp >= 10.0:
+            return f"No new cash adds; collar existing longs or overwrite OTM calls into rich vol (VRP {vrp:+.1f}%){hedge_bit}"
+        return f"No new cash adds; hold reduced/hedged exposure until macro/trend veto clears{hedge_bit}"
+
+    if binary:
+        return f"Binary earnings (<14d) — defined-risk vertical spreads only; avoid naked short vol or oversized cash delta{hedge_bit}"
+
+    if si is not None and si >= 25.0 and skew is not None and skew <= -3.0:
+        return f"Upside call-skew bid ({skew:+.1f} pts) + {si:.0f}% SI — avoid naked short calls; use defined-risk call spreads{hedge_bit}"
+
+    if vrp is not None and vrp <= -5.0 and (iv_rank is None or iv_rank <= 30.0) and (iv30 is None or iv30 < 100.0):
+        return f"Options cheap vs RV (VRP {vrp:+.1f}%" + (f", IVR {iv_rank:.0f}" if iv_rank is not None else "") + f") — favor defined-risk call spreads / stock-replacement calls over cash sizing{hedge_bit}"
+
+    if vrp is not None and vrp >= 10.0:
+        return f"Vol rich vs RV (VRP {vrp:+.1f}%) — finance longs via call spreads or covered-call overwrites{hedge_bit}"
+
+    if iv30 is not None and iv30 >= 100.0:
+        return f"Extreme vol ({iv30:.0f}% IV) — vol-budget half-weight cash or capped vertical spreads; no unhedged leverage{hedge_bit}"
+
+    return f"Balanced vol — execute scaled cash delta against DMA triggers{hedge_bit}"
 
 
 FINVIZ_STOCK_PEER_COLUMNS = "1,6,8,10,11,13,23,30,38,39,42,43,44,47,65,66,144,146"
@@ -2319,7 +3164,11 @@ def fetch_peer_comps(
     feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch institutional relative-value peer comps via anti-429 Finviz batch screener."""
-    peers = PEER_GROUPS.get(ticker.upper(), [])
+    raw_override = (profile or {}).get("peers") if isinstance(profile, dict) else None
+    if isinstance(raw_override, (list, tuple)) and raw_override:
+        peers: list[tuple[str, str]] = [(str(p).strip().upper(), str(p).strip().upper()) for p in raw_override if str(p).strip()]
+    else:
+        peers = PEER_GROUPS.get(ticker.upper(), [])
     rows = fetch_finviz_batch_peers(peers) if peers else []
     if feed_states is not None:
         if not peers:
@@ -2364,13 +3213,14 @@ def _median(vals: list[float]) -> float | None:
     return s[mid] if (n % 2 == 1) else (s[mid - 1] + s[mid]) / 2.0
 
 
-def _peer_ev_sales_val(pos: dict[str, str]) -> float | None:
+def _peer_ev_sales_val(pos: dict[str, str], *, allow_ps_fallback: bool = False) -> float | None:
+    """Return strict EV/Sales multiple; never silently contaminate EV/Sales peer medians with equity P/S."""
     if pos.get("EV/Sales"):
         return _parse_float(pos["EV/Sales"])
     evs_str = compute_ev_sales(pos)
     if evs_str:
         return _parse_float(evs_str.rstrip("x"))
-    if pos.get("P/S"):
+    if allow_ps_fallback and pos.get("P/S"):
         return _parse_float(pos["P/S"])
     return None
 
@@ -2382,8 +3232,12 @@ def compute_relative_value(
     peer_comps: list[dict[str, Any]] | None,
     benchmark_etfs: dict[str, dict[str, str]] | None = None,
     profile: dict[str, Any] | None = None,
+    *,
+    sec_xbrl: dict[str, Any] | None = None,
+    tauric_analyst: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compute peer medians, subject-vs-peer multiple spreads, and excess alpha vs ETF benchmarks.
+    """Compute peer medians (strict EV/Sales — no silent P/S contamination), subject-vs-peer multiple spreads,
+    and excess alpha vs ETF benchmarks.
 
     Normative spec: docs/stock-fundamentals-peers-spec.md §5.
     """
@@ -2401,7 +3255,7 @@ def compute_relative_value(
         med["perf_1w"] = _median(_collect(lambda d: _parse_float(d.get("Perf Week", ""))))
         med["perf_1m"] = _median(_collect(lambda d: _parse_float(d.get("Perf Month", ""))))
         med["perf_ytd"] = _median(_collect(lambda d: _parse_float(d.get("Perf YTD", ""))))
-        med["ev_sales"] = _median(_collect(_peer_ev_sales_val))
+        med["ev_sales"] = _median(_collect(lambda d: _peer_ev_sales_val(d, allow_ps_fallback=False)))
         med["fwd_pe"] = _median(_collect(lambda d: _parse_float(d.get("Forward P/E", ""))))
         med["pb"] = _median(_collect(lambda d: _parse_float(d.get("P/B", ""))))
         med["sales_qoq"] = _median(_collect(lambda d: _parse_float(d.get("Sales Q/Q", ""))))
@@ -2409,10 +3263,27 @@ def compute_relative_value(
         med["debt_eq"] = _median(_collect(lambda d: _parse_float(d.get("Debt/Eq", ""))))
         med["short_float"] = _median(_collect(lambda d: _parse_float(d.get("Short Float", ""))))
 
-    subj_evs = _peer_ev_sales_val(positioning)
+    subj_evs = _peer_ev_sales_val(positioning, allow_ps_fallback=False)
+    subj_evs_basis = "EV/Sales"
+    if subj_evs is None and isinstance(sec_xbrl, dict) and not sec_xbrl.get("fpi_annual_lag"):
+        ev_num = _parse_human_number(positioning.get("Enterprise Value"))
+        rev_ann = sec_xbrl.get("revenue_ann")
+        if ev_num and ev_num > 0 and rev_ann and rev_ann > 0:
+            subj_evs = round(ev_num / rev_ann, 2)
+            subj_evs_basis = "EV/Ann.Sales (XBRL)"
+
     evs_prem_pct: float | None = None
     if subj_evs is not None and med.get("ev_sales") and med["ev_sales"] > 0:
         evs_prem_pct = round(((subj_evs / med["ev_sales"]) - 1.0) * 100.0, 1)
+
+    subj_fpe = _parse_float(positioning.get("Forward P/E", ""))
+    if subj_fpe is None and spot_px and spot_px > 0 and isinstance(tauric_analyst, dict):
+        f_eps = tauric_analyst.get("forward_eps")
+        if f_eps is not None and f_eps > 0:
+            subj_fpe = round(spot_px / f_eps, 2)
+    fpe_prem_pct: float | None = None
+    if subj_fpe is not None and med.get("fwd_pe") and med["fwd_pe"] > 0:
+        fpe_prem_pct = round(((subj_fpe / med["fwd_pe"]) - 1.0) * 100.0, 1)
 
     subj_pb = _parse_float(positioning.get("P/B", ""))
     pb_prem_pct: float | None = None
@@ -2445,7 +3316,11 @@ def compute_relative_value(
     return {
         "peer_count": len(peers),
         "medians": med,
+        "subj_evs": subj_evs,
+        "subj_evs_basis": subj_evs_basis,
+        "subj_fpe": subj_fpe,
         "evs_prem_pct": evs_prem_pct,
+        "fpe_prem_pct": fpe_prem_pct,
         "pb_prem_pct": pb_prem_pct,
         "benchmark_alpha": bench_alpha,
     }
@@ -2522,8 +3397,9 @@ def _load_csv_snapshot(
     ref_date: dt.date | None = None,
     max_age_days: int = CROSS_CONTEXT_MAX_AGE_DAYS,
     fallback_cols: tuple[str, ...] = (),
+    wow_cols: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Load the latest date-coherent row from a repo history CSV with staleness guard.
+    """Load the latest date-coherent row from a repo history CSV with staleness guard & WoW velocity deltas.
 
     Spec: docs/stock-cross-monitor-spec.md.
     Never stitches columns across different dates silently: sparse fallback columns (when declared)
@@ -2531,7 +3407,7 @@ def _load_csv_snapshot(
     When the latest row itself is older than `max_age_days`, returns only `_meta` with `stale=True`.
     """
     if not csv_path.exists():
-        return {"_meta": {"date": "", "age_days": None, "stale": False, "missing": True, "col_dates": {}}}
+        return {"_meta": {"date": "", "age_days": None, "stale": False, "missing": True, "col_dates": {}, "wow_deltas": {}}}
     dated_rows: list[tuple[dt.date, str, dict[str, str]]] = []
     try:
         with csv_path.open("r", encoding="utf-8", newline="") as f:
@@ -2552,10 +3428,10 @@ def _load_csv_snapshot(
                 dated_rows.append((d_obj, d_raw, clean_row))
     except Exception as exc:
         print(f"[warn] Could not read {csv_path}: {exc}", file=sys.stderr)
-        return {"_meta": {"date": "", "age_days": None, "stale": False, "error": str(exc), "col_dates": {}}}
+        return {"_meta": {"date": "", "age_days": None, "stale": False, "error": str(exc), "col_dates": {}, "wow_deltas": {}}}
 
     if not dated_rows:
-        return {"_meta": {"date": "", "age_days": None, "stale": False, "missing": True, "col_dates": {}}}
+        return {"_meta": {"date": "", "age_days": None, "stale": False, "missing": True, "col_dates": {}, "wow_deltas": {}}}
 
     dated_rows.sort(key=lambda x: x[0])
     latest_d, latest_str, latest_row = dated_rows[-1]
@@ -2568,6 +3444,7 @@ def _load_csv_snapshot(
                 "stale": True,
                 "missing": False,
                 "col_dates": {},
+                "wow_deltas": {},
             }
         }
 
@@ -2590,12 +3467,34 @@ def _load_csv_snapshot(
                 col_dates[col] = prev_str
                 break
 
+    # Optional ~WoW (5–12 calendar day lookback) trend velocity deltas on multi-row history CSVs
+    wow_deltas: dict[str, float] = {}
+    if wow_cols and len(dated_rows) >= 2:
+        for col in wow_cols:
+            cur_v = _parse_float(out.get(col, ""))
+            if cur_v is None:
+                continue
+            ref_val: float | None = None
+            for prev_d, _, prev_row in reversed(dated_rows[:-1]):
+                gap = (latest_d - prev_d).days
+                if gap < 4:
+                    continue
+                if gap > 14:
+                    break
+                pv = _parse_float(prev_row.get(col, ""))
+                if pv is not None:
+                    ref_val = pv
+                    break
+            if ref_val is not None:
+                wow_deltas[col] = round(cur_v - ref_val, 3)
+
     out["_meta"] = {
         "date": latest_str,
         "age_days": age,
         "stale": False,
         "missing": False,
         "col_dates": col_dates,
+        "wow_deltas": wow_deltas,
     }
     return out
 
@@ -2615,19 +3514,24 @@ def load_cross_monitor_context(
     profile: dict[str, Any] | None = None,
     feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Load relevant macro/sector CSV context with row coherence, <=7d staleness TTL & v4 column mapping.
+    """Load relevant macro/sector CSV context with row coherence, <=7d staleness TTL, WoW velocity & v4 column mapping.
 
     Normative spec: docs/stock-cross-monitor-spec.md.
     """
     root = repo_root or Path(__file__).resolve().parent.parent
     eff_profile = profile or resolve_ticker_profile(ticker)
     links = eff_profile.get("macro_links") or ("fedwatch", "positioning")
-    csv_map: dict[str, tuple[str, tuple[str, ...]]] = {
-        "gpu": ("gpu-rent-history.csv", ()),
-        "credit": ("ai-credit-history.csv", ("crwv_bond_5y_bp", "hyperscaler_bond_5y_bp")),
-        "fedwatch": ("fedwatch-history.csv", ()),
-        "positioning": ("positioning-history.csv", ()),
+    csv_map: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
+        "gpu": ("gpu-rent-history.csv", (), ("nebius_b300", "settle_b300", "settle_b200", "settle_h200")),
+        "credit": (
+            "ai-credit-history.csv",
+            ("crwv_bond_5y_bp", "hyperscaler_bond_5y_bp"),
+            ("crwv_5y_bp", "orcl_5y_bp", "crwv_bond_5y_bp"),
+        ),
+        "fedwatch": ("fedwatch-history.csv", (), ("us10y", "real_10y")),
+        "positioning": ("positioning-history.csv", (), ("vix", "skew")),
     }
+    csv_links = [lnk for lnk in links if lnk in csv_map]
 
     ctx: dict[str, Any] = {"_profile": eff_profile}
     fresh_names: list[str] = []
@@ -2635,15 +3539,14 @@ def load_cross_monitor_context(
     missing_names: list[str] = []
     latest_dates: list[str] = []
 
-    for link in links:
-        if link not in csv_map:
-            continue
-        fname, fb_cols = csv_map[link]
+    for link in csv_links:
+        fname, fb_cols, wow_cols = csv_map[link]
         snap = _load_csv_snapshot(
             root / "data" / fname,
             ref_date=ref_date,
             max_age_days=max_age_days,
             fallback_cols=fb_cols,
+            wow_cols=wow_cols,
         )
         meta = snap.get("_meta") or {}
         if link == "positioning" and not meta.get("stale") and not meta.get("missing"):
@@ -2663,6 +3566,7 @@ def load_cross_monitor_context(
 
     if feed_states is not None:
         as_of = max(latest_dates) if latest_dates else ""
+        total_csvs = max(1, len(csv_links))
         if stale_names or missing_names:
             reasons: list[str] = []
             if stale_names:
@@ -2676,14 +3580,14 @@ def load_cross_monitor_context(
                 as_of=as_of,
                 reason="; ".join(reasons),
                 retryable=False,
-                detail=f"{len(fresh_names)}/{len(links)} fresh",
+                detail=f"{len(fresh_names)}/{total_csvs} fresh",
             )
         else:
             feed_states["cross_monitor_csvs"] = make_feed_state(
                 "Local Repo CSVs (`Macro Read-Across`)",
                 "ok",
                 as_of=as_of or "live",
-                detail=f"{len(fresh_names)}/{len(links)} fresh ({', '.join(fresh_names)})",
+                detail=f"{len(fresh_names)}/{total_csvs} fresh ({', '.join(fresh_names)})",
             )
     return ctx
 
@@ -2705,6 +3609,8 @@ def evaluate_stock_scorecard(
     earnings_info: dict[str, Any] | None = None,
     insider_signals: dict[str, Any] | None = None,
     profile: dict[str, Any] | None = None,
+    sec_xbrl: dict[str, Any] | None = None,
+    factor_beta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Pure zero-I/O 8-signal setup classification, bounded PM Sizing Directive & prioritized Desk Alerts.
 
@@ -2747,13 +3653,13 @@ def evaluate_stock_scorecard(
     else:
         trend = "UNCLASSIFIED TREND"
 
-    # Signal 2: Volatility & VRP
+    # Signal 2: Volatility & VRP (never award +1 constructive VRP carry during extreme >=85% IV chaos)
     if iv30 is not None and iv30 >= 100.0:
         score -= 2
         cap_half = True
         risk_flags.append(f"**EXTREME VOL (`30d IV {iv30:.0f}%`) — size half-weight**")
     if vrp is not None:
-        if vrp <= -5.0:
+        if vrp <= -5.0 and (iv30 is None or iv30 < 85.0):
             score += 1
         elif vrp >= 15.0:
             score -= 1
@@ -2778,7 +3684,7 @@ def evaluate_stock_scorecard(
         score -= 1
         risk_flags.append(f"**HEAVY SHORT INTEREST ({si:.1f}% SI)** — elevated battleground tape")
 
-    # Signal 5: SEC insider activity & tiered dilution (INV-SC-1: routine S-8 never penalized)
+    # Signal 5: SEC insider activity, tiered dilution & audited XBRL cash-burn runway (INV-SC-1: routine S-8 never penalized)
     if ins.get("cluster_discretionary"):
         score -= 2
         n_sales = ins.get("sale_filings_count", 0)
@@ -2798,7 +3704,17 @@ def evaluate_stock_scorecard(
         score += 1
         info_notes.append(f"Insider open-market buying ({len(ins['buy_insiders'])} buyer(s) in 14d)")
 
-    # Signal 6: Execution trigger cliffs & thin-tape liquidity guard
+    if isinstance(sec_xbrl, dict) and not sec_xbrl.get("fpi_annual_lag"):
+        runway_q = sec_xbrl.get("cash_runway_q")
+        if runway_q is not None and runway_q < 6.0:
+            score -= 1
+            risk_flags.append(f"**SHORT CASH RUNWAY ({runway_q:.1f}Q at XBRL FCF burn)** — financing risk")
+        cc_pct = sec_xbrl.get("cash_conversion_pct")
+        ni_val = sec_xbrl.get("net_income") or 0.0
+        if cc_pct is not None and cc_pct < 60.0 and ni_val >= 10e6:
+            info_notes.append(f"Working-capital drag (XBRL OCF/NI {cc_pct:.0f}% — cash conversion lags GAAP)")
+
+    # Signal 6: Execution trigger cliffs, thin-tape liquidity guard & idiosyncratic factor shock
     if em.get("cliff_breach"):
         score -= 1
         risk_flags.append(f"**TRIGGER CLIFF BREACH ({', '.join(em['cliff_breach'])})**")
@@ -2808,8 +3724,15 @@ def evaluate_stock_scorecard(
         score -= 1
         rv_s = f"{rel_vol:.2f}x" if rel_vol is not None else "<0.65x"
         risk_flags.append(f"**THIN TAPE (`Rel Vol {rv_s}`) — avoid chasing illiquid moves**")
+    if isinstance(factor_beta, dict) and factor_beta.get("primary"):
+        p_reg = factor_beta["primary"]
+        z1d = p_reg.get("idio_z_1d")
+        if z1d is not None and abs(z1d) >= 2.2:
+            etf_p = factor_beta.get("primary_etf") or "SPY"
+            r1d = p_reg.get("idio_1d_pct", 0.0)
+            info_notes.append(f"IDIOSYNCRATIC SHOCK (1D resid {r1d:+.1f}%, {z1d:+.1f}σ vs `{etf_p}`)")
 
-    # Signal 7: Rates & sector credit cross-winds (fresh <=7d CSVs only)
+    # Signal 7: Rates & sector credit cross-winds (fresh <=7d CSVs only; covers BOTH neocloud_crwv & dc_offtaker)
     fw = ctx.get("fedwatch") or {}
     if not (fw.get("_meta") or {}).get("stale"):
         us10y = _parse_float(fw.get("us10y", ""))
@@ -2823,14 +3746,24 @@ def evaluate_stock_scorecard(
             risk_flags.append(f"**REAL-RATE HEADWIND (`10Y Real {real10:.2f}%`)**")
 
     credit = ctx.get("credit") or {}
-    if not (credit.get("_meta") or {}).get("stale") and eff_profile.get("credit_exposure") == "neocloud_crwv":
-        crwv_cds = _parse_float(credit.get("crwv_5y_bp", ""))
-        if crwv_cds is not None and crwv_cds >= 1300.0:
-            score -= 2
-            risk_flags.append(f"**NEOCLOUD CREDIT ACUTE STRESS (`CRWV CDS {crwv_cds:,.0f} bp`)**")
-        elif crwv_cds is not None and crwv_cds >= 1000.0:
-            score -= 1
-            risk_flags.append(f"**NEOCLOUD CREDIT OVERHANG (`CRWV CDS {crwv_cds:,.0f} bp`)**")
+    if not (credit.get("_meta") or {}).get("stale"):
+        credit_exp = eff_profile.get("credit_exposure", "none")
+        if credit_exp == "neocloud_crwv":
+            crwv_cds = _parse_float(credit.get("crwv_5y_bp", ""))
+            if crwv_cds is not None and crwv_cds >= 1300.0:
+                score -= 2
+                risk_flags.append(f"**NEOCLOUD CREDIT ACUTE STRESS (`CRWV CDS {crwv_cds:,.0f} bp`)**")
+            elif crwv_cds is not None and crwv_cds >= 1000.0:
+                score -= 1
+                risk_flags.append(f"**NEOCLOUD CREDIT OVERHANG (`CRWV CDS {crwv_cds:,.0f} bp`)**")
+        elif credit_exp == "dc_offtaker":
+            orcl_cds = _parse_float(credit.get("orcl_5y_bp", ""))
+            if orcl_cds is not None and orcl_cds >= 400.0:
+                score -= 2
+                risk_flags.append(f"**OFFTAKER CREDIT ACUTE STRESS (`ORCL CDS {orcl_cds:,.0f} bp`)**")
+            elif orcl_cds is not None and orcl_cds >= 250.0:
+                score -= 1
+                risk_flags.append(f"**OFFTAKER CREDIT OVERHANG (`ORCL CDS {orcl_cds:,.0f} bp`)**")
 
     # Signal 8: Systematic macro positioning gate (fresh <=7d CSV only)
     pos_m = ctx.get("positioning") or {}
@@ -3034,15 +3967,116 @@ def fetch_options_flow(
     return out
 
 
+def parse_tauric_options_chain_greeks(
+    chain_payload: Any,
+    *,
+    spot_fallback: float | None = None,
+) -> dict[str, Any]:
+    """Parse single-expiry Tauric /v1/securities/{symbol}/options chain with Greeks into ATM IV,
+    25-delta Put-Call IV skew, unsigned OI-GEX ($M per 1% move), ATM straddle move & bid-ask liquidity.
+
+    Normative spec: docs/stock-execution-vol-options-spec.md §5.3.
+    """
+    if not isinstance(chain_payload, dict):
+        return {}
+    rows = [r for r in (chain_payload.get("data") or []) if isinstance(r, dict) and isinstance(r.get("contract"), dict)]
+    if not rows:
+        return {}
+    underlying = chain_payload.get("underlying") if isinstance(chain_payload.get("underlying"), dict) else {}
+    spot = _parse_float(underlying.get("close")) or spot_fallback
+    if not spot or spot <= 0:
+        return {}
+
+    calls = [
+        r for r in rows
+        if str(r["contract"].get("right") or "").lower() == "call"
+        and _parse_float(r.get("implied_volatility")) is not None
+        and _parse_float(r.get("implied_volatility")) > 0
+        and _parse_float(r["contract"].get("strike")) is not None
+    ]
+    puts = [
+        r for r in rows
+        if str(r["contract"].get("right") or "").lower() == "put"
+        and _parse_float(r.get("implied_volatility")) is not None
+        and _parse_float(r.get("implied_volatility")) > 0
+        and _parse_float(r["contract"].get("strike")) is not None
+    ]
+
+    atm_iv_pct: float | None = None
+    straddle_pct: float | None = None
+    atm_ba_pct: float | None = None
+    skew_25d_pts: float | None = None
+
+    if calls and puts:
+        atm_c = min(calls, key=lambda r: abs(float(r["contract"]["strike"]) - spot))
+        atm_p = min(puts, key=lambda r: abs(float(r["contract"]["strike"]) - spot))
+        iv_c = float(atm_c["implied_volatility"]) * 100.0
+        iv_p = float(atm_p["implied_volatility"]) * 100.0
+        atm_iv_pct = round(0.5 * (iv_c + iv_p), 1)
+
+        def _mid_and_ba(r: dict[str, Any]) -> tuple[float | None, float | None]:
+            bk = r.get("book") if isinstance(r.get("book"), dict) else {}
+            bid = _parse_float(bk.get("bid"))
+            ask = _parse_float(bk.get("ask"))
+            if bid is not None and ask is not None and ask > 0 and ask >= bid:
+                mid = 0.5 * (bid + ask)
+                ba = ((ask - bid) / mid) * 100.0 if mid > 0 else None
+                return mid, ba
+            lp = _parse_float(r.get("last_price"))
+            return (lp if lp and lp > 0 else None), None
+
+        c_mid, c_ba = _mid_and_ba(atm_c)
+        p_mid, p_ba = _mid_and_ba(atm_p)
+        if c_mid is not None and p_mid is not None:
+            straddle_pct = round(((c_mid + p_mid) / spot) * 100.0, 1)
+        ba_vals = [x for x in (c_ba, p_ba) if x is not None]
+        if ba_vals:
+            atm_ba_pct = round(sum(ba_vals) / len(ba_vals), 1)
+
+        # 25-delta Put minus 25-delta Call IV skew (in vol points); guard delta proximity within ±0.15
+        c_delta = [r for r in calls if _parse_float(r.get("delta")) is not None]
+        p_delta = [r for r in puts if _parse_float(r.get("delta")) is not None]
+        if c_delta and p_delta:
+            c25 = min(c_delta, key=lambda r: abs(float(r["delta"]) - 0.25))
+            p25 = min(p_delta, key=lambda r: abs(float(r["delta"]) + 0.25))
+            if abs(float(c25["delta"]) - 0.25) <= 0.15 and abs(float(p25["delta"]) + 0.25) <= 0.15:
+                skew_25d_pts = round(
+                    (float(p25["implied_volatility"]) - float(c25["implied_volatility"])) * 100.0, 1
+                )
+
+    # Unsigned OI-GEX ($M per 1% spot move): sum(gamma * OI * multiplier * spot^2 * 0.01) / 1e6
+    gex_usd = 0.0
+    for r in rows:
+        g = _parse_float(r.get("gamma"))
+        oi = _parse_float(r.get("open_interest"))
+        mult = _parse_float(r["contract"].get("multiplier")) or 100.0
+        if g is not None and g > 0 and oi is not None and oi > 0:
+            gex_usd += g * oi * mult * (spot * spot) * 0.01
+    oi_gex_m = round(gex_usd / 1e6, 2) if gex_usd > 0 else None
+
+    return {
+        "contracts": len(rows),
+        "atm_iv_pct": atm_iv_pct,
+        "skew_25d_pts": skew_25d_pts,
+        "oi_gex_m": oi_gex_m,
+        "straddle_pct": straddle_pct,
+        "atm_ba_pct": atm_ba_pct,
+    }
+
+
 def parse_tauric_options_positioning(
     symbol: str,
     total_payload: Any,
     expiry_payload: Any,
     strike_payload: Any,
+    *,
+    front_chain_payload: Any = None,
+    next_chain_payload: Any = None,
 ) -> dict[str, Any]:
-    """Parse Tauric options breakdown into Call/Put OI Walls, Max Pain & nearest-expiry share.
+    """Parse Tauric options breakdown + optional near-expiry chain Greeks into Call/Put OI Walls,
+    Max Pain, 25D Put-Call IV Skew, Unsigned OI-GEX, Front/Next IV Term Ratio & ATM Bid-Ask spread.
 
-    Normative spec: docs/stock-execution-vol-options-spec.md §5.2.
+    Normative spec: docs/stock-execution-vol-options-spec.md §5.2–5.3.
     """
     if not isinstance(expiry_payload, dict) or not isinstance(strike_payload, dict):
         raise ValueError(f"Tauric options payload malformed for {symbol}")
@@ -3066,6 +4100,7 @@ def parse_tauric_options_positioning(
     exp_rows.sort(key=lambda r: str(r.get("expiry") or ""))
     nearest = exp_rows[0] if exp_rows else {}
     near_exp = _clean_text(nearest.get("expiry"))
+    next_exp = _clean_text(exp_rows[1].get("expiry")) if len(exp_rows) >= 2 else ""
     near_v = nearest.get("volume") if isinstance(nearest.get("volume"), dict) else {}
     near_vol = int(_parse_float(near_v.get("call")) or 0) + int(_parse_float(near_v.get("put")) or 0)
     near_share_pct = round((near_vol / tot_vol) * 100.0, 1) if tot_vol > 0 else None
@@ -3096,6 +4131,23 @@ def parse_tauric_options_positioning(
     put_wall = float(pw_row["strike"]) if pw_row and _oi_side(pw_row, "put") > 0 else None
     put_wall_oi = _oi_side(pw_row, "put") if put_wall is not None and pw_row else None
 
+    # Optional near-expiry contract Greeks (25D skew, unsigned OI-GEX, term kink, straddle, ATM spread)
+    g_front = parse_tauric_options_chain_greeks(front_chain_payload, spot_fallback=spot) if front_chain_payload else {}
+    g_next = parse_tauric_options_chain_greeks(next_chain_payload, spot_fallback=spot) if next_chain_payload else {}
+    front_iv = g_front.get("atm_iv_pct")
+    next_iv = g_next.get("atm_iv_pct")
+    iv_term_ratio = round(front_iv / next_iv, 2) if (front_iv and next_iv and next_iv > 0) else None
+    # Prefer 2nd-expiry 25D skew if available (less expiry-pin distortion), else front
+    skew_25d = g_next.get("skew_25d_pts") if g_next.get("skew_25d_pts") is not None else g_front.get("skew_25d_pts")
+    gex_parts = [x for x in (g_front.get("oi_gex_m"), g_next.get("oi_gex_m")) if x is not None]
+    oi_gex_m = round(sum(gex_parts), 2) if gex_parts else None
+
+    # Wall / Max-Pain pin proximity within 3% of spot
+    pin_notes: list[str] = []
+    for lbl, lv in (("Call Wall", call_wall), ("Put Wall", put_wall), ("Max Pain", max_pain)):
+        if lv is not None and spot > 0 and abs((lv / spot) - 1.0) <= 0.03:
+            pin_notes.append(f"near {lbl} ${lv:g} ({((lv / spot) - 1.0) * 100.0:+.1f}%)")
+
     pc_oi_ratio = round(tot_put_oi / tot_call_oi, 2) if tot_call_oi > 0 else None
     return {
         "symbol": symbol.upper(),
@@ -3105,6 +4157,7 @@ def parse_tauric_options_positioning(
         "total_oi": tot_call_oi + tot_put_oi,
         "pc_oi_ratio": pc_oi_ratio,
         "nearest_expiry": near_exp,
+        "next_expiry": next_exp,
         "nearest_vol_share_pct": near_share_pct,
         "max_pain": max_pain,
         "max_pain_dist_pct": max_pain_dist_pct,
@@ -3112,6 +4165,14 @@ def parse_tauric_options_positioning(
         "call_wall_oi": call_wall_oi,
         "put_wall": put_wall,
         "put_wall_oi": put_wall_oi,
+        "front_atm_iv_pct": front_iv,
+        "next_atm_iv_pct": next_iv,
+        "iv_term_ratio": iv_term_ratio,
+        "skew_25d_pts": skew_25d,
+        "oi_gex_m": oi_gex_m,
+        "front_straddle_pct": g_front.get("straddle_pct"),
+        "front_atm_ba_pct": g_front.get("atm_ba_pct"),
+        "pin_notes": pin_notes,
     }
 
 
@@ -3121,7 +4182,7 @@ def fetch_tauric_options(
     *,
     feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    """Fetch unsigned options OI walls, Max Pain & nearest-expiry share from Tauric API (optional)."""
+    """Fetch unsigned options OI walls, Max Pain, 25D Skew & near-expiry unsigned OI-GEX from Tauric API (optional)."""
     if not api_key:
         if feed_states is not None:
             feed_states["tauric_options"] = make_feed_state(
@@ -3138,7 +4199,34 @@ def fetch_tauric_options(
         stk_p = json.loads(
             tauric_http_get(f"/v1/securities/{sym}/options/breakdown?by=strike&sort=open_interest&limit=30", api_key).decode("utf-8")
         )
-        res = parse_tauric_options_positioning(ticker, tot_p, exp_p, stk_p)
+        # Only fetch contract-level Greeks for the nearest 2 expiries after breakdown succeeds (0 extra credits on unsupported tickers)
+        exp_dates = sorted(
+            str(r.get("expiry") or "") for r in (exp_p.get("data") or []) if isinstance(r, dict) and r.get("expiry")
+        )
+        front_ch = next_ch = None
+        if exp_dates:
+            try:
+                front_ch = json.loads(
+                    tauric_http_get(f"/v1/securities/{sym}/options?expiry={urllib.parse.quote(exp_dates[0])}&limit=100", api_key).decode("utf-8")
+                )
+            except Exception:
+                front_ch = None
+        if len(exp_dates) >= 2:
+            try:
+                next_ch = json.loads(
+                    tauric_http_get(f"/v1/securities/{sym}/options?expiry={urllib.parse.quote(exp_dates[1])}&limit=100", api_key).decode("utf-8")
+                )
+            except Exception:
+                next_ch = None
+
+        res = parse_tauric_options_positioning(
+            ticker,
+            tot_p,
+            exp_p,
+            stk_p,
+            front_chain_payload=front_ch,
+            next_chain_payload=next_ch,
+        )
         if feed_states is not None:
             bits = []
             if res.get("call_wall") is not None:
@@ -3147,6 +4235,10 @@ def fetch_tauric_options(
                 bits.append(f"PW ${res['put_wall']:g}")
             if res.get("max_pain") is not None:
                 bits.append(f"MP ${res['max_pain']:g}")
+            if res.get("skew_25d_pts") is not None:
+                bits.append(f"25Δ Skew {res['skew_25d_pts']:+.1f}pts")
+            if res.get("oi_gex_m") is not None:
+                bits.append(f"OI-GEX ${res['oi_gex_m']:.1f}M/1%")
             feed_states["tauric_options"] = make_feed_state(
                 "Tauric (`Options Breakdown & Walls`)",
                 "ok",
@@ -3916,6 +5008,9 @@ def build_stock_history_row(
     setup_trend: str,
     sizing_directive: str = "",
     alert_count: int = 0,
+    factor_beta: dict[str, Any] | None = None,
+    tauric_options: dict[str, Any] | None = None,
+    sec_xbrl: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a normalized STOCK_HISTORY_COLUMNS dict for daily snapshot persistence."""
     spot_px = exec_m.get("price") or (quote.get("price") if quote else None) or _parse_float(positioning.get("Price", ""))
@@ -3924,6 +5019,10 @@ def build_stock_history_row(
     ev_val = _parse_human_number(positioning.get("Enterprise Value"))
     sales = _parse_human_number(positioning.get("Sales"))
     ev_sales = round(ev_val / sales, 2) if (ev_val and sales and sales > 0) else None
+    if ev_sales is None and ev_val and isinstance(sec_xbrl, dict) and not sec_xbrl.get("fpi_annual_lag"):
+        rev_ann = sec_xbrl.get("revenue_ann")
+        if rev_ann and rev_ann > 0:
+            ev_sales = round(ev_val / rev_ann, 2)
     t_mean = (
         tauric_analyst.get("target_mean")
         if (tauric_analyst and tauric_analyst.get("target_mean") is not None)
@@ -3935,6 +5034,17 @@ def build_stock_history_row(
         if (tauric_analyst and tauric_analyst.get("forward_eps") is not None)
         else _parse_float(positioning.get("EPS next Y", ""))
     )
+    fwd_pe = _parse_float(positioning.get("Forward P/E", ""))
+    if fwd_pe is None and spot_px and spot_px > 0 and fwd_eps is not None and fwd_eps > 0:
+        fwd_pe = round(spot_px / fwd_eps, 2)
+
+    fb = factor_beta or {}
+    fb_spy = fb.get("spy") or {}
+    fb_th = fb.get("theme") or {}
+    fb_prim = fb.get("primary") or {}
+    t_opt = tauric_options or {}
+    xb = sec_xbrl or {}
+
     return {
         "date": market_date.isoformat(),
         "ticker": ticker.upper(),
@@ -3943,13 +5053,13 @@ def build_stock_history_row(
         "mkt_cap_bn": round(mkt_cap / 1e9, 3) if mkt_cap is not None else "",
         "ev_bn": round(ev_val / 1e9, 3) if ev_val is not None else "",
         "ev_sales": ev_sales if ev_sales is not None else "",
-        "fwd_pe": _parse_float(positioning.get("Forward P/E", "")),
+        "fwd_pe": fwd_pe if fwd_pe is not None else "",
         "pb": _parse_float(positioning.get("P/B", "")),
         "sales_qoq_pct": _parse_float(positioning.get("Sales Q/Q", "")),
         "gross_margin_pct": _parse_float(positioning.get("Gross Margin", "")),
         "short_float_pct": _parse_float(positioning.get("Short Float", "")),
         "short_ratio": _parse_float(positioning.get("Short Ratio", "")),
-        "rel_vol": _parse_float(positioning.get("Rel Volume", "")),
+        "rel_vol": exec_m.get("rel_vol") if exec_m.get("rel_vol") is not None else _parse_float(positioning.get("Rel Volume", "")),
         "iv_30d_pct": exec_m.get("iv_30d"),
         "iv_rank": _parse_float(options_flow.get("iv_rank", "")),
         "rv_1m_pct": exec_m.get("rv_1m"),
@@ -3962,6 +5072,15 @@ def build_stock_history_row(
         "setup_trend": setup_trend,
         "sizing_directive": sizing_directive,
         "alert_count": alert_count,
+        "beta_60d_spy": fb_spy.get("beta") if fb_spy.get("beta") is not None else "",
+        "beta_60d_theme": fb_th.get("beta") if fb_th.get("beta") is not None else "",
+        "r2_theme": fb_th.get("r2") if fb_th.get("r2") is not None else "",
+        "idio_z_1d": fb_prim.get("idio_z_1d") if fb_prim.get("idio_z_1d") is not None else "",
+        "skew_25d_pts": t_opt.get("skew_25d_pts") if t_opt.get("skew_25d_pts") is not None else "",
+        "oi_gex_m": t_opt.get("oi_gex_m") if t_opt.get("oi_gex_m") is not None else "",
+        "xbrl_cash_m": round(xb["cash"] / 1e6, 1) if xb.get("cash") is not None else "",
+        "xbrl_rpo_m": round(xb["rpo"] / 1e6, 1) if xb.get("rpo") is not None else "",
+        "xbrl_fcf_m": round(xb["fcf"] / 1e6, 1) if xb.get("fcf") is not None else "",
     }
 
 
@@ -3980,12 +5099,15 @@ def _build_stock_feed_states(
     tauric_research: dict[str, Any] | None = None,
     tauric_ohlcv: dict[str, Any] | None = None,
     tauric_options: dict[str, Any] | None = None,
+    sec_xbrl: dict[str, Any] | None = None,
+    factor_beta: dict[str, Any] | None = None,
+    energy_fuel: dict[str, Any] | None = None,
     sentiment: dict[str, Any] | None = None,
     peer_comps: list[dict[str, Any]] | None = None,
     cross_context: dict[str, Any] | None = None,
     config: StockConfig | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Merge explicit feed provenance records with baseline derived states for all 15 stock feeds."""
+    """Merge explicit feed provenance records with baseline derived states for all stock feeds."""
     cfg = config or _default_config()
     fh_key = cfg.finnhub_api_key
     t_key = cfg.tauric_api_key
@@ -4014,14 +5136,27 @@ def _build_stock_feed_states(
         retryable=not bool(positioning),
         detail=f"{len(positioning)} fields" if positioning else "",
     )
+    ohlcv_src_lbl = (
+        "Daily OHLCV (`Yahoo Chart $0`)"
+        if (isinstance(tauric_ohlcv, dict) and tauric_ohlcv.get("source") == "YahooChart")
+        else "Tauric (`Daily OHLCV 260D`)"
+    )
     states["tauric_ohlcv"] = make_feed_state(
-        "Tauric (`Daily OHLCV 260D`)",
+        ohlcv_src_lbl,
         "ok" if tauric_ohlcv else "unavailable",
         as_of=(tauric_ohlcv.get("as_of") or "live") if tauric_ohlcv else "",
         reason="" if tauric_ohlcv else ("not_configured (TAURIC_API_KEY unset)" if not t_key else "unavailable"),
         retryable=bool(t_key) and not bool(tauric_ohlcv),
         detail=f"{tauric_ohlcv.get('bars', 0)} bars" if tauric_ohlcv else "",
     )
+    if factor_beta and factor_beta.get("primary"):
+        fb_etfs = [k for k in ("SPY", factor_beta.get("theme_etf")) if k]
+        states["factor_benchmarks"] = make_feed_state(
+            "Factor Benchmarks (`OLS Beta/R²`)",
+            "ok",
+            as_of=factor_beta["primary"].get("as_of") or "live",
+            detail=", ".join(dict.fromkeys(fb_etfs)),
+        )
     states["optioncharts_flow"] = make_feed_state(
         "OptionCharts (`IV & OI Flow`)",
         "ok" if options_flow else "unavailable",
@@ -4038,6 +5173,15 @@ def _build_stock_feed_states(
         retryable=bool(t_key) and not bool(tauric_options),
         detail=f"expiry {tauric_options.get('nearest_expiry', '')}" if tauric_options else "",
     )
+    if sec_xbrl:
+        states["sec_xbrl"] = make_feed_state(
+            "SEC EDGAR (`XBRL Financials`)",
+            "degraded" if sec_xbrl.get("fpi_annual_lag") else "ok",
+            as_of=sec_xbrl.get("as_of") or "",
+            reason="fpi_20f_annual_lag (>180d)" if sec_xbrl.get("fpi_annual_lag") else "",
+            retryable=False,
+            detail=f"{sec_xbrl.get('form', '')} {sec_xbrl.get('period_label', '')}".strip(),
+        )
     states["sec_filings"] = make_feed_state(
         "SEC EDGAR / Finnhub (`Filings`)",
         "ok" if filings else "unavailable",
@@ -4083,20 +5227,47 @@ def _build_stock_feed_states(
     ctx = cross_context or {}
     ctx_fresh = [
         k for k in ("gpu", "credit", "fedwatch", "positioning")
-        if isinstance(ctx.get(k), dict) and any(f for f in ctx[k] if f != "_meta")
+        if isinstance(ctx.get(k), dict)
+        and not (ctx[k].get("_meta") or {}).get("stale")
+        and any(f for f in ctx[k] if f != "_meta")
+    ]
+    ctx_stale = [
+        k for k in ("gpu", "credit", "fedwatch", "positioning")
+        if isinstance(ctx.get(k), dict) and (ctx[k].get("_meta") or {}).get("stale")
     ]
     ctx_dates = [
         str((ctx[k].get("_meta") or {}).get("date") or ctx[k].get("date") or "")
         for k in ctx_fresh
     ]
-    states["cross_monitor_csvs"] = make_feed_state(
-        "Local Repo CSVs (`Macro Read-Across`)",
-        "ok" if ctx_fresh else "unavailable",
-        as_of=max((d for d in ctx_dates if d), default=""),
-        reason="" if ctx_fresh else "no_fresh_macro_csvs",
-        retryable=False,
-        detail=f"{len(ctx_fresh)} fresh ({', '.join(ctx_fresh)})" if ctx_fresh else "",
-    )
+    if ctx_stale:
+        states["cross_monitor_csvs"] = make_feed_state(
+            "Local Repo CSVs (`Macro Read-Across`)",
+            "degraded" if ctx_fresh else "unavailable",
+            as_of=max((d for d in ctx_dates if d), default=""),
+            reason="stale >7d: " + ", ".join(ctx_stale),
+            retryable=False,
+            detail=f"{len(ctx_fresh)} fresh" if ctx_fresh else "",
+        )
+    else:
+        states["cross_monitor_csvs"] = make_feed_state(
+            "Local Repo CSVs (`Macro Read-Across`)",
+            "ok" if ctx_fresh else "unavailable",
+            as_of=max((d for d in ctx_dates if d), default=""),
+            reason="" if ctx_fresh else "no_fresh_macro_csvs",
+            retryable=False,
+            detail=f"{len(ctx_fresh)} fresh ({', '.join(ctx_fresh)})" if ctx_fresh else "",
+        )
+    if energy_fuel:
+        states["energy_fuel"] = make_feed_state(
+            "Fuel Input (`Henry Hub NG / UNG`)",
+            "ok",
+            as_of=energy_fuel.get("as_of") or "session",
+            detail=(
+                f"NG ${energy_fuel['ng_price']:.2f}/MMBtu"
+                if energy_fuel.get("ng_price") is not None
+                else f"UNG ${energy_fuel.get('ung_price', '—')}"
+            ),
+        )
     states["tauric_analyst"] = make_feed_state(
         "Tauric (`Analyst Consensus`)",
         "ok" if tauric_analyst else "unavailable",
@@ -4162,6 +5333,98 @@ def _build_stock_feed_states(
     return states
 
 
+def _compute_stock_analytics_bundle(
+    quote: dict[str, Any] | None,
+    positioning: dict[str, str],
+    options_flow: dict[str, str],
+    sentiment: dict[str, Any],
+    filings: list[dict[str, Any]],
+    now_utc: dt.datetime,
+    peer_comps: list[dict[str, Any]] | None = None,
+    cross_context: dict[str, Any] | None = None,
+    *,
+    config: StockConfig | None = None,
+    benchmark_etfs: dict[str, dict[str, str]] | None = None,
+    tauric_analyst: dict[str, Any] | None = None,
+    tauric_calendar: dict[str, Any] | None = None,
+    tauric_ohlcv: dict[str, Any] | None = None,
+    tauric_options: dict[str, Any] | None = None,
+    sec_xbrl: dict[str, Any] | None = None,
+    factor_beta: dict[str, Any] | None = None,
+    prior_snapshot: dict[str, dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Single-pass computation of all stock execution, fundamental, relative-value, factor & scorecard analytics."""
+    cfg = config or _default_config()
+    ticker = cfg.ticker
+    profile = (cross_context or {}).get("_profile") or cfg.resolved_profile()
+    mkt_date = us_market_date(now_utc)
+
+    opt_flow = annotate_options_flow(options_flow, ref_date=mkt_date) if options_flow else {}
+    earnings_info = resolve_earnings_event(tauric_calendar, positioning, mkt_date)
+    spot_px = quote["price"] if (quote and quote.get("price")) else _parse_float(positioning.get("Price", ""))
+    if spot_px is None and isinstance(tauric_ohlcv, dict):
+        spot_px = tauric_ohlcv.get("close")
+
+    exec_m = compute_execution_metrics(
+        spot_px,
+        positioning,
+        opt_flow,
+        tauric_ohlcv=tauric_ohlcv,
+        tauric_options=tauric_options,
+        earnings_info=earnings_info,
+    )
+    insider_signals = extract_insider_signals(filings, mkt_date)
+    fund_health = compute_fundamental_health(spot_px, positioning, profile)
+    rel_val = compute_relative_value(
+        ticker,
+        spot_px,
+        positioning,
+        peer_comps,
+        benchmark_etfs,
+        profile,
+        sec_xbrl=sec_xbrl,
+        tauric_analyst=tauric_analyst,
+    )
+    consensus = reconcile_analyst_consensus(spot_px, positioning, sentiment, tauric_analyst, prior_snapshot)
+    scorecard = evaluate_stock_scorecard(
+        ticker,
+        positioning,
+        opt_flow,
+        filings,
+        cross_context,
+        mkt_date,
+        exec_m=exec_m,
+        earnings_info=earnings_info,
+        insider_signals=insider_signals,
+        profile=profile,
+        sec_xbrl=sec_xbrl,
+        factor_beta=factor_beta,
+    )
+    trade_expr = recommend_stock_trade_expression(
+        scorecard,
+        exec_m,
+        opt_flow,
+        tauric_options=tauric_options,
+        factor_beta=factor_beta,
+        positioning=positioning,
+    )
+    return {
+        "cfg": cfg,
+        "profile": profile,
+        "mkt_date": mkt_date,
+        "spot_px": spot_px,
+        "opt_flow": opt_flow,
+        "earnings_info": earnings_info,
+        "exec_m": exec_m,
+        "insider_signals": insider_signals,
+        "fund_health": fund_health,
+        "rel_val": rel_val,
+        "consensus": consensus,
+        "scorecard": scorecard,
+        "trade_expression": trade_expr,
+    }
+
+
 def build_markdown(
     quote: dict[str, Any] | None,
     positioning: dict[str, str],
@@ -4182,18 +5445,50 @@ def build_markdown(
     tauric_research: dict[str, Any] | None = None,
     tauric_ohlcv: dict[str, Any] | None = None,
     tauric_options: dict[str, Any] | None = None,
+    sec_xbrl: dict[str, Any] | None = None,
+    factor_beta: dict[str, Any] | None = None,
+    energy_fuel: dict[str, Any] | None = None,
     prior_snapshot: dict[str, dict[str, str]] | None = None,
     feed_states: dict[str, dict[str, Any]] | None = None,
+    _analytics: dict[str, Any] | None = None,
 ) -> str:
-    cfg = config or _default_config()
+    bundle = _analytics or _compute_stock_analytics_bundle(
+        quote,
+        positioning,
+        options_flow,
+        sentiment,
+        filings,
+        now_utc,
+        peer_comps=peer_comps,
+        cross_context=cross_context,
+        config=config,
+        benchmark_etfs=benchmark_etfs,
+        tauric_analyst=tauric_analyst,
+        tauric_calendar=tauric_calendar,
+        tauric_ohlcv=tauric_ohlcv,
+        tauric_options=tauric_options,
+        sec_xbrl=sec_xbrl,
+        factor_beta=factor_beta,
+        prior_snapshot=prior_snapshot,
+    )
+    cfg = bundle["cfg"]
     ticker = cfg.ticker
     sec_cik = cfg.sec_cik
     lookback_hours = cfg.lookback_hours
-    profile = (cross_context or {}).get("_profile") or cfg.resolved_profile()
+    profile = bundle["profile"]
+    mkt_date = bundle["mkt_date"]
+    spot_px = bundle["spot_px"]
+    opt_flow = bundle["opt_flow"]
+    earnings_info = bundle["earnings_info"]
+    exec_m = bundle["exec_m"]
+    fund_health = bundle["fund_health"]
+    rel_val = bundle["rel_val"]
+    consensus = bundle["consensus"]
+    scorecard = bundle["scorecard"]
+    trade_expr = bundle["trade_expression"]
 
     hkt = dt.timezone(dt.timedelta(hours=8))
     now_hkt = now_utc.astimezone(hkt)
-    mkt_date = us_market_date(now_utc)
     cutoff = now_utc - dt.timedelta(hours=lookback_hours)
 
     recent = [n for n in news_items if n["published"] and n["published"] >= cutoff]
@@ -4203,34 +5498,6 @@ def build_markdown(
         showing_fallback = True
 
     headline_sent = compute_headline_sentiment(recent)
-    opt_flow = annotate_options_flow(options_flow, ref_date=mkt_date) if options_flow else {}
-    earnings_info = resolve_earnings_event(tauric_calendar, positioning, mkt_date)
-    spot_px = quote["price"] if (quote and quote.get("price")) else _parse_float(positioning.get("Price", ""))
-    if spot_px is None and isinstance(tauric_ohlcv, dict):
-        spot_px = tauric_ohlcv.get("close")
-    exec_m = compute_execution_metrics(
-        spot_px,
-        positioning,
-        opt_flow,
-        tauric_ohlcv=tauric_ohlcv,
-        earnings_info=earnings_info,
-    )
-    insider_signals = extract_insider_signals(filings, mkt_date)
-    fund_health = compute_fundamental_health(spot_px, positioning, profile)
-    rel_val = compute_relative_value(ticker, spot_px, positioning, peer_comps, benchmark_etfs, profile)
-    consensus = reconcile_analyst_consensus(spot_px, positioning, sentiment, tauric_analyst, prior_snapshot)
-    scorecard = evaluate_stock_scorecard(
-        ticker,
-        positioning,
-        opt_flow,
-        filings,
-        cross_context,
-        mkt_date,
-        exec_m=exec_m,
-        earnings_info=earnings_info,
-        insider_signals=insider_signals,
-        profile=profile,
-    )
 
     lines: list[str] = [
         f"## {ticker} Daily Briefing — {now_hkt.strftime('%Y-%m-%d %H:%M HKT')}",
@@ -4238,6 +5505,7 @@ def build_markdown(
         f"**Setup Trend: `{scorecard['setup_trend']}`**",
         f"**PM Sizing Directive: `{scorecard['sizing_directive']}`** (Score **{scorecard['sizing_score']:+d}**, range -12..+5)",
         f"> **Desk Alerts:** {' · '.join(scorecard['desk_alerts'])}",
+        f"> **Trade Expression:** {trade_expr}",
         "",
     ]
 
@@ -4273,11 +5541,17 @@ def build_markdown(
         val_parts.append(f"EV **${positioning['Enterprise Value']}**")
     if positioning.get("Sales"):
         val_parts.append(f"TTM Sales ${positioning['Sales']}")
+    elif isinstance(sec_xbrl, dict) and sec_xbrl.get("revenue_ann") and not sec_xbrl.get("fpi_annual_lag"):
+        val_parts.append(f"Ann. Sales ~{_fmt_usd_short(sec_xbrl['revenue_ann'])} _(XBRL)_")
     ev_sales = compute_ev_sales(positioning)
     if ev_sales:
         val_parts.append(f"EV/Sales **{ev_sales}**")
+    elif rel_val.get("subj_evs") is not None and rel_val.get("subj_evs_basis") != "EV/Sales":
+        val_parts.append(f"EV/Ann.Sales **{rel_val['subj_evs']:.1f}x** _(XBRL)_")
     if positioning.get("Forward P/E"):
         val_parts.append(f"Fwd P/E **{positioning['Forward P/E']}x**")
+    elif rel_val.get("subj_fpe") is not None:
+        val_parts.append(f"Fwd P/E **{rel_val['subj_fpe']:.2f}x** _(Tauric EPS)_")
     if positioning.get("P/FCF"):
         val_parts.append(f"P/FCF {positioning['P/FCF']}x")
     if positioning.get("P/S"):
@@ -4343,6 +5617,58 @@ def build_markdown(
         bs_parts.append(sh_str)
     if bs_parts:
         table_rows.append(("Balance Sheet & Dilution", " · ".join(bs_parts)))
+
+    # Audited SEC EDGAR XBRL Cash Quality, Backlog/RPO, Prepayments & CapEx Intensity ($0 official GAAP)
+    if isinstance(sec_xbrl, dict) and sec_xbrl.get("as_of"):
+        xb_parts: list[str] = []
+        p_lbl = f"{sec_xbrl.get('form', 'XBRL')} {sec_xbrl.get('period_label', '')} {sec_xbrl['as_of']}".strip()
+        if sec_xbrl.get("fpi_annual_lag"):
+            xb_parts.append(f"_{p_lbl}_ ⚠️ _(FPI annual lag)_")
+        else:
+            xb_parts.append(f"_{p_lbl}_")
+        if sec_xbrl.get("cash") is not None:
+            xb_parts.append(f"Cash **{_fmt_usd_short(sec_xbrl['cash'])}**")
+        if sec_xbrl.get("total_debt") is not None:
+            if fund_health["is_financials"]:
+                xb_parts.append(f"Corp LT Debt **{_fmt_usd_short(sec_xbrl['total_debt'])}**")
+            else:
+                nd_x = sec_xbrl.get("net_debt")
+                nd_bit = ""
+                if nd_x is not None:
+                    nd_lbl = "Net Debt" if nd_x >= 0 else "Net Cash"
+                    nd_bit = f" ({nd_lbl} **{_fmt_usd_short(abs(nd_x))}**)"
+                xb_parts.append(f"Debt **{_fmt_usd_short(sec_xbrl['total_debt'])}**{nd_bit}")
+        if sec_xbrl.get("rpo") is not None and sec_xbrl["rpo"] > 0:
+            xb_parts.append(f"RPO Backlog **{_fmt_usd_short(sec_xbrl['rpo'])}**")
+        if sec_xbrl.get("customer_prepay") is not None and sec_xbrl["customer_prepay"] > 0:
+            xb_parts.append(f"Cust. Prepay **{_fmt_usd_short(sec_xbrl['customer_prepay'])}**")
+        if sec_xbrl.get("lease_liab") is not None and sec_xbrl["lease_liab"] >= 25e6:
+            xb_parts.append(f"Lease Oblig {_fmt_usd_short(sec_xbrl['lease_liab'])}")
+        if sec_xbrl.get("ocf") is not None:
+            ocf_sign = "+" if sec_xbrl["ocf"] >= 0 else "-"
+            ocf_s = f"OCF **{ocf_sign}{_fmt_usd_short(abs(sec_xbrl['ocf']))}**"
+            if sec_xbrl.get("cash_conversion_pct") is not None and (sec_xbrl.get("net_income") or 0) >= 10e6:
+                cc_w = " ⚠️" if sec_xbrl["cash_conversion_pct"] < 60.0 else ""
+                ocf_s += f" (OCF/NI **{sec_xbrl['cash_conversion_pct']:.0f}%**{cc_w})"
+            xb_parts.append(ocf_s)
+        if sec_xbrl.get("capex") is not None and sec_xbrl["capex"] > 0:
+            cx_s = f"CapEx **{_fmt_usd_short(sec_xbrl['capex'])}**"
+            if sec_xbrl.get("capex_intensity_pct") is not None:
+                cx_s += f" ({sec_xbrl['capex_intensity_pct']:.0f}% rev)"
+            xb_parts.append(cx_s)
+        if sec_xbrl.get("fcf") is not None:
+            f_sign = "+" if sec_xbrl["fcf"] >= 0 else "-"
+            fcf_s = f"FCF **{f_sign}{_fmt_usd_short(abs(sec_xbrl['fcf']))}**"
+            if sec_xbrl.get("fcf_margin_pct") is not None:
+                fcf_s += f" ({sec_xbrl['fcf_margin_pct']:+.1f}% mgn)"
+            if sec_xbrl.get("cash_runway_q") is not None and not sec_xbrl.get("fpi_annual_lag"):
+                fcf_s += f" · Runway **{sec_xbrl['cash_runway_q']:.1f}Q**"
+            xb_parts.append(fcf_s)
+        elif sec_xbrl.get("investing_cf") is not None:
+            ic_sign = "+" if sec_xbrl["investing_cf"] >= 0 else "-"
+            xb_parts.append(f"Inv. CF {ic_sign}{_fmt_usd_short(abs(sec_xbrl['investing_cf']))}")
+        if len(xb_parts) >= 2:
+            table_rows.append(("Audited XBRL & Cash Quality", " · ".join(xb_parts)))
 
     # Technicals, Drawdown & Performance
     tech_parts: list[str] = []
@@ -4456,6 +5782,8 @@ def build_markdown(
                 zero_warn = " _(verify 52W low vs. feed reset)_" if (iv_r_val == 0.0 and iv_30_val is not None and iv_30_val >= 35.0) else ""
                 iv_str += f" (IV Rank **{opt_flow['iv_rank']}**){zero_warn}"
             oi_parts.append(iv_str)
+        elif exec_m.get("iv_30d") is not None:
+            oi_parts.append(f"30d IV **{exec_m['iv_30d']:.1f}%** _(Tauric ATM)_")
         if tauric_options:
             w_bits: list[str] = []
             if tauric_options.get("call_wall") is not None:
@@ -4466,9 +5794,30 @@ def build_markdown(
                 w_bits.append(f"Max Pain **${tauric_options['max_pain']:g}** ({tauric_options.get('nearest_expiry', '')})")
             if w_bits:
                 oi_parts.append(" / ".join(w_bits) + " _(Tauric OI)_")
+            g_bits: list[str] = []
+            if tauric_options.get("skew_25d_pts") is not None:
+                sk = tauric_options["skew_25d_pts"]
+                sk_lbl = "call-squeeze bid" if sk <= -3.0 else ("crash-put skew" if sk >= 6.0 else "balanced")
+                g_bits.append(f"25Δ Skew **{sk:+.1f} pts** ({sk_lbl})")
+            if tauric_options.get("oi_gex_m") is not None:
+                g_bits.append(f"Unsigned OI-GEX **${tauric_options['oi_gex_m']:.1f}M/1%**")
+            if tauric_options.get("iv_term_ratio") is not None:
+                tr = tauric_options["iv_term_ratio"]
+                tr_lbl = "backwardation" if tr >= 1.10 else ("contango" if tr <= 0.95 else "flat")
+                g_bits.append(f"IV Term **{tr:.2f}x** ({tr_lbl})")
+            if tauric_options.get("front_straddle_pct") is not None:
+                ba_bit = ""
+                if tauric_options.get("front_atm_ba_pct") is not None:
+                    ba_w = " ⚠️" if tauric_options["front_atm_ba_pct"] >= 12.0 else ""
+                    ba_bit = f", spread {tauric_options['front_atm_ba_pct']:.1f}%{ba_w}"
+                g_bits.append(f"Front Straddle **±{tauric_options['front_straddle_pct']:.1f}%**{ba_bit}")
+            if tauric_options.get("pin_notes"):
+                g_bits.append("Pin: " + ", ".join(tauric_options["pin_notes"]))
+            if g_bits:
+                oi_parts.append(" · ".join(g_bits))
         table_rows.append(("Options OI & IV", " · ".join(oi_parts)))
 
-    if positioning.get("RSI (14)") or positioning.get("Rel Volume") or exec_m.get("rel_vol") is not None:
+    if positioning.get("RSI (14)") or positioning.get("Rel Volume") or exec_m.get("rel_vol") is not None or factor_beta:
         tape_parts = []
         if positioning.get("RSI (14)"):
             tape_parts.append(f"RSI(14) **{positioning['RSI (14)']}**")
@@ -4480,7 +5829,25 @@ def build_markdown(
             if exec_m.get("thin_tape"):
                 rv += " ⚠️ _(thin tape <0.65x)_"
             tape_parts.append(rv)
-        if positioning.get("Beta"):
+        if isinstance(factor_beta, dict) and factor_beta.get("primary"):
+            fb_bits: list[str] = []
+            th_etf = factor_beta.get("theme_etf") or ""
+            if factor_beta.get("theme"):
+                th = factor_beta["theme"]
+                fb_bits.append(f"60D β_{th_etf} **{th['beta']:.2f}** (R² {th['r2_pct']:.0f}%)")
+            if factor_beta.get("spy"):
+                sp = factor_beta["spy"]
+                fb_bits.append(f"β_SPY **{sp['beta']:.2f}** (R² {sp['r2_pct']:.0f}%)")
+            p_reg = factor_beta["primary"]
+            if p_reg.get("idio_z_1d") is not None:
+                p_etf = factor_beta.get("primary_etf") or "SPY"
+                i5_bit = f" / 5D {p_reg['idio_5d_pct']:+.1f}%" if p_reg.get("idio_5d_pct") is not None else ""
+                fb_bits.append(f"Idio 1D **{p_reg['idio_1d_pct']:+.1f}%** ({p_reg['idio_z_1d']:+.1f}σ vs `{p_etf}`{i5_bit})")
+            if fb_bits:
+                tape_parts.append(" · ".join(fb_bits))
+            if positioning.get("Beta"):
+                tape_parts.append(f"Finviz β {positioning['Beta']}")
+        elif positioning.get("Beta"):
             tape_parts.append(f"Beta {positioning['Beta']}")
         table_rows.append(("Tape / Momentum", " · ".join(tape_parts)))
 
@@ -4616,23 +5983,28 @@ def build_markdown(
     has_macro = any(
         _snap_has_data(ctx.get(k)) or _snap_is_stale(ctx.get(k))
         for k in ("gpu", "credit", "fedwatch", "positioning")
-    )
+    ) or bool(energy_fuel)
     if peer_comps or has_macro or rel_val.get("benchmark_alpha"):
         lines.append("### Institutional Relative Value & Macro Read-Across")
         if peer_comps:
             lines.append("| Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | P/B | Sales Q/Q | GM | Debt/Eq | Short Flt |")
             lines.append("| :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 
-            def _peer_row(sym: str, pos: dict[str, str], bold: bool = False) -> str:
+            def _peer_row(sym: str, pos: dict[str, str], bold: bool = False, evs_override: str = "", fpe_override: str = "") -> str:
                 px = f"${pos['Price']}" if pos.get("Price") else "—"
                 perf = " / ".join(pos.get(k, "—") for k in ("Perf Week", "Perf Month", "Perf YTD"))
                 mc = f"${pos['Market Cap']}" if pos.get("Market Cap") else "—"
-                if pos.get("EV/Sales"):
+                if evs_override:
+                    evs = evs_override
+                elif pos.get("EV/Sales"):
                     evs_raw = pos["EV/Sales"].strip()
                     evs = evs_raw if evs_raw.endswith("x") else f"{evs_raw}x"
                 else:
-                    evs = compute_ev_sales(pos) or (f"{pos['P/S']}x" if pos.get("P/S") else "—")
-                fpe = f"{pos['Forward P/E']}x" if pos.get("Forward P/E") else "—"
+                    evs = compute_ev_sales(pos) or (f"{pos['P/S']}x (P/S)" if pos.get("P/S") else "—")
+                if fpe_override:
+                    fpe = fpe_override
+                else:
+                    fpe = f"{pos['Forward P/E']}x" if pos.get("Forward P/E") else "—"
                 pb = f"{pos['P/B']}x" if pos.get("P/B") else "—"
                 sqq = pos.get("Sales Q/Q", "—")
                 gm = pos.get("Gross Margin", "—")
@@ -4644,7 +6016,17 @@ def build_markdown(
             subj_pos = dict(positioning)
             if spot_px is not None:
                 subj_pos["Price"] = f"{spot_px:.2f}"
-            lines.append(_peer_row(ticker, subj_pos, bold=True))
+            subj_evs_ovr = (
+                f"{rel_val['subj_evs']:.1f}x*"
+                if (not compute_ev_sales(subj_pos) and not subj_pos.get("EV/Sales") and rel_val.get("subj_evs") is not None)
+                else ""
+            )
+            subj_fpe_ovr = (
+                f"{rel_val['subj_fpe']:.2f}x"
+                if (not subj_pos.get("Forward P/E") and rel_val.get("subj_fpe") is not None)
+                else ""
+            )
+            lines.append(_peer_row(ticker, subj_pos, bold=True, evs_override=subj_evs_ovr, fpe_override=subj_fpe_ovr))
             for peer in peer_comps:
                 lines.append(_peer_row(peer["ticker"], peer["pos"], bold=False))
 
@@ -4668,7 +6050,10 @@ def build_markdown(
 
             rv_bits: list[str] = []
             if rel_val.get("evs_prem_pct") is not None:
-                rv_bits.append(f"EV/Sales **{rel_val['evs_prem_pct']:+.1f}%** vs peer median")
+                basis_lbl = rel_val.get("subj_evs_basis") or "EV/Sales"
+                rv_bits.append(f"{basis_lbl} **{rel_val['evs_prem_pct']:+.1f}%** vs peer median")
+            if rel_val.get("fpe_prem_pct") is not None:
+                rv_bits.append(f"Fwd P/E **{rel_val['fpe_prem_pct']:+.1f}%** vs peer median")
             if rel_val.get("pb_prem_pct") is not None:
                 rv_bits.append(f"P/B **{rel_val['pb_prem_pct']:+.1f}%** vs peer median")
             if rv_bits:
@@ -4701,6 +6086,7 @@ def build_markdown(
             )
         elif _snap_has_data(gpu):
             gpu_bits: list[str] = []
+            is_neocloud = profile.get("theme") == "ai_neocloud"
             for label, n_col, s_col, c_col in (
                 ("B300", "nebius_b300", "settle_b300", "coreweave_b300"),
                 ("B200", "nebius_b200", "settle_b200", "coreweave_b200"),
@@ -4710,7 +6096,7 @@ def build_markdown(
                 n_px = _parse_float(gpu.get(n_col, ""))
                 s_px = _parse_float(gpu.get(s_col, ""))
                 c_px = _parse_float(gpu.get(c_col, ""))
-                if n_px is not None:
+                if is_neocloud and n_px is not None:
                     bit = f"**{label}** Nebius **${n_px:.2f}**"
                     if s_px:
                         prem = ((n_px - s_px) / s_px) * 100.0
@@ -4718,8 +6104,43 @@ def build_markdown(
                     if c_px:
                         bit += f" / CRWV ${c_px:.2f}"
                     gpu_bits.append(bit)
+                elif not is_neocloud and s_px is not None:
+                    bit = f"**{label}** Settle **${s_px:.2f}/hr**"
+                    if c_px:
+                        bit += f" (CRWV ${c_px:.2f})"
+                    gpu_bits.append(bit)
             if gpu_bits:
-                lines.append(f"- **GPU Pricing Power ({gpu.get('date', 'latest')}):** " + " · ".join(gpu_bits))
+                gpu_lbl = "GPU Pricing Power" if is_neocloud else "AI Compute Demand Pulse (GPU Spot Rent)"
+                lines.append(f"- **{gpu_lbl} ({gpu.get('date', 'latest')}):** " + " · ".join(gpu_bits))
+
+        if energy_fuel:
+            ef_bits: list[str] = []
+            if energy_fuel.get("ng_price") is not None:
+                ng_s = f"Henry Hub NG **${energy_fuel['ng_price']:.2f}/MMBtu**"
+                d_bits: list[str] = []
+                if energy_fuel.get("ng_chg_1d_pct") is not None:
+                    d_bits.append(f"{energy_fuel['ng_chg_1d_pct']:+.1f}% 1D")
+                if energy_fuel.get("ng_chg_1m_pct") is not None:
+                    d_bits.append(f"{energy_fuel['ng_chg_1m_pct']:+.1f}% 1M")
+                if d_bits:
+                    ng_s += f" ({' / '.join(d_bits)})"
+                ef_bits.append(ng_s)
+            if energy_fuel.get("ung_price"):
+                ung_s = f"`UNG` ${energy_fuel['ung_price']}"
+                if energy_fuel.get("ung_1m"):
+                    ung_s += f" (1W {energy_fuel.get('ung_1w', '—')} / 1M **{energy_fuel['ung_1m']}**)"
+                ef_bits.append(ung_s)
+            if ef_bits:
+                # Fuel-cost read-across for natural-gas behind-the-meter power (SOFC / gas turbines)
+                m1 = energy_fuel.get("ng_chg_1m_pct")
+                if m1 is None:
+                    m1 = _parse_float(energy_fuel.get("ung_1m", ""))
+                read = (
+                    "lower feedstock cost tailwind for behind-the-meter fuel-cell & gas-turbine $/kWh"
+                    if (m1 is not None and m1 <= -5.0)
+                    else ("rising gas input cost watch for onsite generation margins" if (m1 is not None and m1 >= 10.0) else "stable natural-gas feedstock backdrop")
+                )
+                lines.append(f"- **Power Fuel Input ({energy_fuel.get('as_of') or 'session'}):** {' · '.join(ef_bits)} — _{read}_")
 
         credit_exp = profile.get("credit_exposure", "none")
         lbl_c = (
@@ -4735,11 +6156,17 @@ def build_markdown(
         elif _snap_has_data(credit):
             cr_bits: list[str] = []
             cr_date = credit.get("date", "latest")
-            col_dates = (credit.get("_meta") or {}).get("col_dates") or {}
+            cr_meta = credit.get("_meta") or {}
+            col_dates = cr_meta.get("col_dates") or {}
+            cr_wow = cr_meta.get("wow_deltas") or {}
 
             def _col_date_tag(col: str) -> str:
                 cd = col_dates.get(col)
                 return f" [{cd}]" if (cd and cr_date and cd != cr_date) else ""
+
+            def _wow_bp_tag(col: str) -> str:
+                dv = cr_wow.get(col)
+                return f" ({dv:+.1f} bp WoW)" if (dv is not None and abs(dv) >= 0.2) else ""
 
             crwv_cds = _parse_float(credit.get("crwv_5y_bp", ""))
             crwv_bond = _parse_float(credit.get("crwv_bond_5y_bp", ""))
@@ -4747,14 +6174,21 @@ def build_markdown(
             hyp_bond = _parse_float(credit.get("hyperscaler_bond_5y_bp", ""))
             if crwv_cds is not None and credit_exp == "neocloud_crwv":
                 regime = "NORMALIZING (<1,000 bp)" if crwv_cds < 1000 else ("ACUTE STRESS (>1,300 bp)" if crwv_cds > 1300 else "ELEVATED (1,000–1,300 bp)")
-                bit = f"CRWV 5Y CDS **{crwv_cds:,.1f} bp** [{regime}]"
+                bit = f"CRWV 5Y CDS **{crwv_cds:,.1f} bp** [{regime}]{_wow_bp_tag('crwv_5y_bp')}"
                 if crwv_bond is not None:
                     bit += f" / 5Y Bond G-Spread {crwv_bond:,.1f} bp{_col_date_tag('crwv_bond_5y_bp')}"
                 cr_bits.append(bit)
             if orcl_cds is not None:
-                cr_bits.append(f"ORCL 5Y CDS **{orcl_cds:,.1f} bp**")
+                o_reg = ""
+                if credit_exp == "dc_offtaker":
+                    o_reg = " [ACUTE STRESS (>=400 bp)]" if orcl_cds >= 400 else (" [ELEVATED (250–400 bp)]" if orcl_cds >= 250 else " [CONTAINED (<250 bp)]")
+                cr_bits.append(f"ORCL 5Y CDS **{orcl_cds:,.1f} bp**{o_reg}{_wow_bp_tag('orcl_5y_bp')}")
             if hyp_bond is not None:
                 cr_bits.append(f"Hyperscaler 5Y Bond Avg **{hyp_bond:,.1f} bp**{_col_date_tag('hyperscaler_bond_5y_bp')}")
+            ccc_oas = _parse_float(pos_m.get("ccc_oas_bp", "")) if not _snap_is_stale(pos_m) else None
+            if ccc_oas is not None and credit_exp in ("neocloud_crwv", "dc_offtaker"):
+                ccc_tag = " [DISTRESSED]" if ccc_oas >= 1100 else ""
+                cr_bits.append(f"US HY CCC OAS **{ccc_oas:,.0f} bp**{ccc_tag}")
             if cr_bits:
                 lines.append(f"- **{lbl_c} ({cr_date}):** " + " · ".join(cr_bits))
 
@@ -4767,10 +6201,13 @@ def build_markdown(
             us10y = _parse_float(fedwatch.get("us10y", ""))
             real10 = _parse_float(fedwatch.get("real_10y", ""))
             be10 = _parse_float(fedwatch.get("be_10y", ""))
+            fw_wow = (fedwatch.get("_meta") or {}).get("wow_deltas") or {}
             if us10y is not None:
-                fw_txt = f"10Y UST **{us10y:.2f}%**"
+                u_wow = f" ({fw_wow['us10y'] * 100:+.0f} bp WoW)" if fw_wow.get("us10y") is not None else ""
+                fw_txt = f"10Y UST **{us10y:.2f}%**{u_wow}"
                 if real10 is not None:
-                    fw_txt += f" (Real **{real10:.2f}%**"
+                    r_wow = f" {fw_wow['real_10y'] * 100:+.0f}bp" if fw_wow.get("real_10y") is not None else ""
+                    fw_txt += f" (Real **{real10:.2f}%**{r_wow}"
                     if be10 is not None:
                         fw_txt += f" / BE {be10:.2f}%"
                     fw_txt += ")"
@@ -4912,6 +6349,9 @@ def build_markdown(
         tauric_research=tauric_research,
         tauric_ohlcv=tauric_ohlcv,
         tauric_options=tauric_options,
+        sec_xbrl=sec_xbrl,
+        factor_beta=factor_beta,
+        energy_fuel=energy_fuel,
         sentiment=sentiment,
         peer_comps=peer_comps,
         cross_context=cross_context,
@@ -4940,8 +6380,10 @@ def build_markdown(
         build_coverage_boundary(
             profile,
             tauric_ohlcv_active=bool(tauric_ohlcv),
+            ohlcv_source=(tauric_ohlcv.get("source") or "") if isinstance(tauric_ohlcv, dict) else "",
             tauric_options_active=bool(tauric_options),
             tauric_analyst_active=bool(tauric_analyst or tauric_calendar),
+            xbrl_fpi_lag=bool(isinstance(sec_xbrl, dict) and sec_xbrl.get("fpi_annual_lag")),
         )
     )
     lines.append("")
@@ -4954,8 +6396,10 @@ def build_coverage_boundary(
     profile: dict[str, Any] | None = None,
     *,
     tauric_ohlcv_active: bool = False,
+    ohlcv_source: str = "",
     tauric_options_active: bool = False,
     tauric_analyst_active: bool = False,
+    xbrl_fpi_lag: bool = False,
 ) -> list[str]:
     """Build mode- and sector-aware Coverage Boundary bullets (spec: docs/stock-data-audit-and-paid-roadmap.md)."""
     prof = profile or DEFAULT_TICKER_PROFILE
@@ -4968,7 +6412,7 @@ def build_coverage_boundary(
 
     if tauric_options_active:
         out.append(
-            "- **Signed Options Flow & Dealer Gamma (`GEX`) (Unsigned OI Only):** OptionCharts IV/OI and Tauric Call/Put OI Walls & Max Pain are unsigned — they cannot separate customer buy-to-open from sell-to-open direction or confirm true signed dealer gamma-flip strikes (requires paid OPRA / CBOE Open-Close data)."
+            "- **Signed Options Flow & Dealer Gamma (`GEX`) (Unsigned OI Only):** OptionCharts IV/OI and Tauric Call/Put OI Walls & Max Pain are unsigned (as are near-expiry OI-GEX & 25Δ skew) — they cannot separate customer buy-to-open from sell-to-open direction or confirm true signed dealer gamma-flip strikes (requires paid OPRA / CBOE Open-Close data)."
         )
     else:
         out.append(
@@ -4976,8 +6420,9 @@ def build_coverage_boundary(
         )
 
     if tauric_ohlcv_active:
+        ohlcv_label = "Yahoo Chart (`$0`) 260D split-adjusted OHLCV" if ohlcv_source == "YahooChart" else "Tauric 260D split-adjusted OHLCV"
         out.append(
-            "- **Intraday Microstructure & Order-Book Liquidity (EOD Bars Only):** Tauric 260D split-adjusted OHLCV resolves true close-to-close `21D RV` and overnight gap share, but intraday order-book depth, dark-pool institutional block direction, and 15:50 ET MOC auction imbalances remain invisible."
+            f"- **Intraday Microstructure & Order-Book Liquidity (EOD Bars Only):** {ohlcv_label} resolves true close-to-close `21D RV`, overnight gap share, and 60D OLS factor beta/idiosyncratic alpha, but intraday order-book depth, dark-pool institutional block direction, and 15:50 ET MOC auction imbalances remain invisible."
         )
     else:
         out.append(
@@ -4986,11 +6431,16 @@ def build_coverage_boundary(
 
     if tauric_analyst_active:
         out.append(
-            "- **Daily Estimate Revision Velocity & Buy-Side Whispers (Snapshot Only):** Tauric supplies consensus target dispersion and next-quarter EPS/revenue estimates, but daily FactSet/Visible Alpha NTM revision trajectories, segment KPI consensus, and buy-side whisper expectations are not observable."
+            "- **Daily Estimate Revision Velocity & Buy-Side Whispers (Snapshot Only):** Tauric supplies consensus target dispersion and next-quarter EPS/revenue estimates, but daily FactSet/Visible Alpha NTM revision trajectories, segment KPI consensus, and buy-side whisper expectations are not observable (and third-party AI thesis narratives should always be verified against primary SEC filings)."
         )
     else:
         out.append(
             "- **Consensus Estimate Revision Velocity & Buy-Side Whispers (Snapshot Only):** Finviz/Finnhub report point-in-time consensus ratings and targets rather than daily FactSet/Visible Alpha NTM revision trajectories, segment KPI consensus, or buy-side whisper expectations."
+        )
+
+    if xbrl_fpi_lag:
+        out.append(
+            "- **Foreign Private Issuer (`20-F`) XBRL Cadence (Annual Lag):** Foreign Private Issuers file audited XBRL on annual Form `20-F` rather than quarterly `10-Q` — intra-year quarterly cash burn, debt draws, and backlog updates reside in Form `6-K` exhibits until the next `20-F`."
         )
 
     sector_bullets = {
@@ -5011,6 +6461,7 @@ def format_webhook_summary(markdown: str, max_chars: int = 1900) -> str:
     """Build a compact, line-aligned Discord/Slack summary without splitting Markdown tables mid-row."""
     keep_table_keys = (
         "**Last Price**",
+        "**Audited XBRL & Cash Quality**",
         "**Execution & Risk Sizing**",
         "**Earnings Calendar**",
         "**Short Interest**",
@@ -5026,7 +6477,7 @@ def format_webhook_summary(markdown: str, max_chars: int = 1900) -> str:
 
     for raw in markdown.splitlines():
         line = raw.rstrip()
-        if line.startswith("## ") or line.startswith("**Setup Trend:") or line.startswith("**PM Sizing Directive:") or line.startswith("> **Desk Alerts:") or line.startswith("> **Tauric Research Stance:") or line.startswith("> **Daily Digest"):
+        if line.startswith("## ") or line.startswith("**Setup Trend:") or line.startswith("**PM Sizing Directive:") or line.startswith("> **Desk Alerts:") or line.startswith("> **Trade Expression:") or line.startswith("> **Tauric Research Stance:") or line.startswith("> **Daily Digest"):
             out_lines.append(line)
             continue
         if line.startswith("| "):
@@ -5106,6 +6557,7 @@ def main() -> int:
     now_utc = dt.datetime.now(dt.timezone.utc)
     mkt_date = us_market_date(now_utc)
     feed_states: dict[str, dict[str, Any]] = {}
+    profile = cfg.resolved_profile()
 
     quote = fetch_quote_finnhub(cfg.ticker, cfg.finnhub_api_key, feed_states=feed_states)
     positioning = fetch_finviz_positioning(cfg.ticker, feed_states=feed_states)
@@ -5124,6 +6576,7 @@ def main() -> int:
         skip_analyst=bool(tauric_analyst),
         feed_states=feed_states,
     )
+    sec_xbrl = fetch_sec_xbrl_fundamentals(cfg.sec_cik, ref_date=mkt_date, feed_states=feed_states)
     filings = fetch_sec_filings(
         cfg.ticker,
         cfg.sec_cik,
@@ -5141,7 +6594,6 @@ def main() -> int:
         lookback_hours=cfg.lookback_hours,
         feed_states=feed_states,
     )
-    profile = cfg.resolved_profile()
     peer_comps = fetch_peer_comps(cfg.ticker, profile=profile, feed_states=feed_states)
     benchmark_etfs = fetch_benchmark_etfs(profile.get("benchmarks") or ())
     if benchmark_etfs and "peer_comps" in feed_states:
@@ -5152,6 +6604,29 @@ def main() -> int:
             if prev_det
             else f"{len(benchmark_etfs)} benchmarks ({b_list})"
         )
+
+    # Factor Beta & Idiosyncratic Alpha (SPY + primary theme ETF, cached per day in /tmp)
+    factor_beta: dict[str, Any] | None = None
+    if isinstance(tauric_ohlcv, dict) and tauric_ohlcv.get("close_series"):
+        fb_syms = ("SPY", str(profile.get("factor_benchmark") or "QQQ"))
+        bench_ohlcv = fetch_benchmark_ohlcv_series(
+            fb_syms,
+            cfg.tauric_api_key,
+            ref_date=mkt_date,
+            feed_states=feed_states,
+        )
+        factor_beta = compute_factor_beta_alpha(tauric_ohlcv, bench_ohlcv, profile)
+
+    # Power fuel input (Henry Hub NG / UNG) for ai_power_grid / energy-linked names
+    energy_fuel: dict[str, Any] | None = None
+    if "energy" in (profile.get("macro_links") or ()):
+        energy_fuel = fetch_natgas_fuel_context(
+            cfg.tauric_api_key,
+            benchmark_etfs=benchmark_etfs,
+            ref_date=mkt_date,
+            feed_states=feed_states,
+        )
+
     cross_context = load_cross_monitor_context(
         cfg.ticker,
         ref_date=mkt_date,
@@ -5163,6 +6638,27 @@ def main() -> int:
         load_prior_stock_snapshot(Path(args.history_csv), cfg.ticker, mkt_date.isoformat())
         if args.history_csv
         else None
+    )
+
+    # Single-pass analytics computation shared by Markdown rendering & history CSV persistence
+    analytics = _compute_stock_analytics_bundle(
+        quote,
+        positioning,
+        options_flow,
+        sentiment,
+        filings,
+        now_utc,
+        peer_comps=peer_comps,
+        cross_context=cross_context,
+        config=cfg,
+        benchmark_etfs=benchmark_etfs,
+        tauric_analyst=tauric_analyst,
+        tauric_calendar=tauric_calendar,
+        tauric_ohlcv=tauric_ohlcv,
+        tauric_options=tauric_options,
+        sec_xbrl=sec_xbrl,
+        factor_beta=factor_beta,
+        prior_snapshot=prior_snapshot,
     )
 
     md = build_markdown(
@@ -5184,47 +6680,29 @@ def main() -> int:
         tauric_research=tauric_research,
         tauric_ohlcv=tauric_ohlcv,
         tauric_options=tauric_options,
+        sec_xbrl=sec_xbrl,
+        factor_beta=factor_beta,
+        energy_fuel=energy_fuel,
         prior_snapshot=prior_snapshot,
         feed_states=feed_states,
+        _analytics=analytics,
     )
 
     if args.history_csv:
-        opt_flow = annotate_options_flow(options_flow, ref_date=mkt_date) if options_flow else {}
-        earnings_info = resolve_earnings_event(tauric_calendar, positioning, mkt_date)
-        spot_px = quote["price"] if (quote and quote.get("price")) else _parse_float(positioning.get("Price", ""))
-        if spot_px is None and isinstance(tauric_ohlcv, dict):
-            spot_px = tauric_ohlcv.get("close")
-        exec_m = compute_execution_metrics(
-            spot_px,
-            positioning,
-            opt_flow,
-            tauric_ohlcv=tauric_ohlcv,
-            earnings_info=earnings_info,
-        )
-        insider_signals = extract_insider_signals(filings, mkt_date)
-        scorecard = evaluate_stock_scorecard(
-            cfg.ticker,
-            positioning,
-            opt_flow,
-            filings,
-            cross_context,
-            mkt_date,
-            exec_m=exec_m,
-            earnings_info=earnings_info,
-            insider_signals=insider_signals,
-            profile=profile,
-        )
         hist_row = build_stock_history_row(
             market_date=mkt_date,
             ticker=cfg.ticker,
             quote=quote,
             positioning=positioning,
-            options_flow=opt_flow,
-            exec_m=exec_m,
+            options_flow=analytics["opt_flow"],
+            exec_m=analytics["exec_m"],
             tauric_analyst=tauric_analyst,
-            setup_trend=scorecard["setup_trend"],
-            sizing_directive=scorecard["sizing_directive"],
-            alert_count=scorecard["alert_count"],
+            setup_trend=analytics["scorecard"]["setup_trend"],
+            sizing_directive=analytics["scorecard"]["sizing_directive"],
+            alert_count=analytics["scorecard"]["alert_count"],
+            factor_beta=factor_beta,
+            tauric_options=tauric_options,
+            sec_xbrl=sec_xbrl,
         )
         update_stocks_history_csv(Path(args.history_csv), hist_row)
 

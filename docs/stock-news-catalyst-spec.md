@@ -1,15 +1,15 @@
-# Stock Monitor (`v3`) — News Disambiguation, Deduplication, Sentiment & Tauric Brief Spec
+# Stock Monitor (`v4`) — News Disambiguation, Semantic Deduplication, Sentiment & Tauric Brief Spec
 
-**Document Version:** `3.0`  
+**Document Version:** `4.0`  
 **Effective Date:** `2026-12-28`  
-**Status:** Normative logic specification for [`build_google_news_query`](../scripts/monitor_stock.py), [`is_headline_relevant`](../scripts/monitor_stock.py), [`normalize_headline_key`](../scripts/monitor_stock.py), [`fetch_news`](../scripts/monitor_stock.py), [`compute_headline_sentiment`](../scripts/monitor_stock.py), and staleness validation in [`fetch_tauric_digest`](../scripts/monitor_stock.py) / [`fetch_tauric_thesis`](../scripts/monitor_stock.py) / [`fetch_tauric_research`](../scripts/monitor_stock.py)  
-**Verified By:** [`tests/test_monitor_stock_institutional.py`](../tests/test_monitor_stock_institutional.py) (`test_wave3_news_disambiguation_dedup_sentiment_and_tauric_staleness`)
+**Status:** Normative logic specification for [`build_google_news_query`](../scripts/monitor_stock.py), [`is_headline_relevant`](../scripts/monitor_stock.py), [`normalize_headline_key`](../scripts/monitor_stock.py), [`_significant_tokens`](../scripts/monitor_stock.py), [`_token_jaccard`](../scripts/monitor_stock.py), [`_has_non_latin_script`](../scripts/monitor_stock.py), [`fetch_news`](../scripts/monitor_stock.py), [`compute_headline_sentiment`](../scripts/monitor_stock.py), and staleness validation in [`fetch_tauric_digest`](../scripts/monitor_stock.py) / [`fetch_tauric_thesis`](../scripts/monitor_stock.py) / [`fetch_tauric_research`](../scripts/monitor_stock.py)  
+**Verified By:** [`tests/test_monitor_stock_institutional.py`](../tests/test_monitor_stock_institutional.py) (`test_wave3_news_disambiguation_dedup_sentiment_and_tauric_staleness`, `test_v4_news_semantic_dedup_nonlatin_and_ai_dc_catalysts`)
 
 ---
 
 ## 1. Single Purpose
 
-This spec governs **single-stock news & qualitative brief hygiene**: verified news sources (zero blocked Yahoo RSS), entity disambiguation and anti-collision filtering, publisher-suffix-invariant deduplication, subject-vs-peer catalyst classification, calibrated headline sentiment, and staleness bounds on optional Tauric AI Digest / Thesis / Research outputs.
+This spec governs **single-stock news & qualitative brief hygiene**: verified news sources (zero blocked Yahoo RSS), entity disambiguation and anti-collision filtering, AI Datacenter & Power catalyst rules, publisher-invariant & stop-word-filtered semantic Jaccard deduplication, non-Latin reprint suppression, subject-vs-peer catalyst classification, calibrated headline sentiment, and staleness bounds on optional Tauric AI Digest / Thesis / Research outputs.
 
 It is intentionally separate from:
 - **System provenance state machine** (`docs/stock-architecture-provenance-spec.md`).
@@ -19,7 +19,7 @@ It is intentionally separate from:
 
 ## 2. Verified Free News Sources (Zero Blocked Feeds)
 
-- **Removed:** Yahoo Finance RSS (`https://feeds.finance.yahoo.com/rss/2.0/headline`) **MUST NOT** be called (listed under *Known Blocked / Unreliable Sources* in `free-market-data-sources` due to cloud-IP HTTP 429s).
+- **Removed:** Yahoo Finance RSS (`https://feeds.finance.yahoo.com/rss/2.0/headline`) **MUST NOT** be called (cloud-IP HTTP 429 blocks).
 - **Active Sources:**
   1. Finnhub `/api/v1/company-news` (structured ticker-keyed feed when `FINNHUB_API_KEY` is configured).
   2. Google News RSS (`https://news.google.com/rss/search?q=...&hl=en-US&gl=US&ceid=US:en`).
@@ -30,51 +30,46 @@ It is intentionally separate from:
 
 ### 3.1 Strict Disambiguated Google News Query (`build_google_news_query`)
 - Never query a bare short ticker (`<= 4` chars, e.g., `EROC` or `RKT`) without finance/company disambiguation.
-- Default query when `company_name` is set (and no `NEWS_QUERY` override):
-  ```text
-  "{company_name}" OR "{ticker} stock" OR "NYSE:{ticker}" OR "NASDAQ:{ticker}" when:3d
-  ```
+- Default query when `company_name` is set: `"{company_name}" OR "{ticker} stock" OR "NYSE:{ticker}" OR "NASDAQ:{ticker}" when:3d`.
 - When `company_name` is blank: `"{ticker} stock" OR "NYSE:{ticker}" OR "NASDAQ:{ticker}" when:3d`.
 
 ### 3.2 Exclusion & Noise Filters
-- **`TICKER_EXCLUDE_PATTERNS`:**
-  - `EROC`: `\b(race\s+of\s+champions|formula\s*1|\bf1\b|vettel|loeb|motorsport|esports|sim\s+racing)\b`
-  - `RKT`: `\b(reckitt|benckiser|lse:\s*rkt|dettol|durex|lysol|enfamil|spacex|starship|blue\s+origin|nasa|amazon\s+leo|launch\s+vehicle|orbital|reusability|artemis|missile)\b`
-  - `BE`: `\b(be\.ne|belgium)\b`
-- **`NOISE_PATTERN`:** Rejects option contract tickers, Yahoo quote/history nav pages (`stock\s+price,\s*news,\s*quote\s*(?:&|and)\s*history`), 2x leveraged ETF wrappers, auto-generated SEO fluff (`what\s+is\s+driving\s+fresh\s+attention\s+now\s*-\s*simply\s+wall\s+st`, `stocks\s+to\s+(?:add\s+to\s+your\s+watchlist|research)\s*-\s*marketbeat`, `breaks?\s+below\s+\$[\d.]+\s+support\s*-\s*stock\s+traders\s+daily`).
-- **Generic Relevance Guard (`is_headline_relevant(title, ticker, company_name, source)`):**
-  - Finnhub `/company-news` items are pre-tagged by ticker (still subject to `TICKER_EXCLUDE_PATTERNS` & `NOISE_PATTERN`).
-  - Google News RSS items **MUST** match either:
-    - The full `company_name` (or its distinctive non-generic core phrase, e.g. `"Nebius"`, `"Bloom Energy"`, `"Rocket Companies"`, `"ERock"`), OR
-    - The exact uppercase/boundary ticker alongside a finance context word (`stock`, `shares`, `nyse`, `nasdaq`, `earnings`, `quarter`, `guidance`, `analyst`, `target`, `ipo`, `sec`, `short`, `puts`, `calls`, `rally`, `selloff`, `inc`, `corp`, `group`, `holdings`, `ceo`, `cfo`), OR
-    - A ticker wrapped in parentheses `(NBIS)` / `(EROC)` / `(RKT)` / `(BE)` or exchange prefix `NYSE:RKT` / `NASDAQ:NBIS`.
-  - Headlines failing this check (e.g., `"Amazon Leo needs rockets!"`, `"Vettel loses out to Loeb in Race Of Champions"`) are dropped automatically for **every** watchlist ticker.
+- **`TICKER_EXCLUDE_PATTERNS`:** Rejects Formula 1 / *Race Of Champions* (`EROC`), *Reckitt* / *SpaceX Starship* / *Amazon Leo* (`RKT`), and Belgium/domain collisions (`BE`).
+- **`NOISE_PATTERN`:** Rejects option contract tickers, Yahoo quote/history nav pages, 2x leveraged ETF wrappers, and auto-generated SEO fluff.
+- **Generic Relevance Guard (`is_headline_relevant`):** Google News RSS items **MUST** match the company core phrase, `(TICKER)` / exchange prefix, or standalone ticker + finance context token.
 
 ---
 
-## 4. Publisher-Suffix-Invariant Deduplication (`normalize_headline_key`)
+## 4. Publisher-Invariant Semantic Deduplication & Non-Latin Reprint Suppression (`v4.0`)
 
-Google News appends ` - <Publisher>` or ` | <Publisher>` to titles, causing short titles (`< 60` chars) to bypass prefix deduplication against Finnhub/Yahoo copies (e.g., `"Why Nebius Stock Is Likely to Struggle in 2027"` vs. `"Why Nebius Stock Is Likely to Struggle in 2027 - The Motley Fool"`).
-
-1. Strip trailing ` - <Publisher>` / ` — <Publisher>` / ` | <Publisher>` suffix (up to 45 chars after final separator).
-2. Lowercase, collapse non-alphanumerics to single spaces, and check **both**:
-   - Exact normalized stem match (`stem[:70]`), AND
-   - Token-Jaccard similarity `>= 0.80` against previously kept headlines (for stems with `>= 4` tokens).
-3. Keep the earliest-sorted (newest / primary Finnhub) copy; dropped duplicates **MUST NOT** double-count headline sentiment.
+1. **Publisher Suffix & Possessive Normalization (`normalize_headline_key`):**
+   - Strip trailing ` - <Publisher>` / ` — <Publisher>` / ` | <Publisher>` suffix (up to 45 chars).
+   - Strip English possessives (`'s` / `’s`) before non-alphanumeric folding so `"Mizuho’s ..."` and `"Mizuho ..."` align on the same token.
+2. **Stop-Word-Filtered Semantic Token Jaccard (`_significant_tokens`, `_token_jaccard`, `v4.0`):**
+   - Remove `HEADLINE_STOPWORDS` (`the`, `a`, `an`, `stock`, `shares`, `inc`, `corp`, `group`, `energy`, `company`, `why`, `how`, `after`, `amid`, etc.) and 1-char tokens before computing Jaccard overlap (`|A ∩ B| / |A ∪ B|`).
+   - Collapse syndicated rewrites whenever **either**:
+     - Exact normalized stem prefix `stem[:70]` matches, **OR**
+     - `len(stem.split()) >= 4` and `_token_jaccard(stem, prev) >= 0.55` (tightened from `v3`'s raw `0.80` to merge cross-wire rewrites of the same story).
+3. **Non-Latin Aggregator Reprint Suppression (`_has_non_latin_script`, `v4.0`):**
+   - Sort Latin-script publishers ahead of CJK/Hangul/Cyrillic (`[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0400-\u04ff]`) aggregator reprints before deduplication.
+   - Drop non-Latin publisher/headline reprints whenever at least `1` clean English headline has already been kept (preserving fallback coverage if zero English headlines exist).
 
 ---
 
-## 5. Subject vs. Peer Read-Through Catalyst Tagging & Calibrated Sentiment
+## 5. AI Datacenter & Power Catalyst Tagging & Calibrated Sentiment
 
-### 5.1 Subject vs. Peer Read-Through Tagging
-- Every headline is checked against `CATALYST_RULES` (`EARNINGS`, `CAPACITY / DC`, `CONTRACTS`, `SOTP / ASSETS`, `ANALYST`, `FINANCING`).
-- If a headline has catalyst tags AND explicitly mentions a configured peer (e.g., `CoreWeave` / `CRWV`) while **not** mentioning the subject ticker or company name, tag it with `item["is_peer_readthrough"] = True` and prefix `[PEER READ-THROUGH]` so peer backlog news is never confused with the subject company's own contract win.
+### 5.1 Subject vs. Peer Read-Through Catalyst Tagging (`CATALYST_RULES`, `v4.0`)
+`CATALYST_RULES` classifies headlines across 6 institutional buckets, enriched in `v4.0` for AI Datacenter & Power workflows:
+- **`EARNINGS`:** earnings, guidance, results, revenue, EPS, ARR, backlog, beat, miss, pre-announcement.
+- **`CAPACITY / DC`:** data center, GPU, Nvidia, Blackwell, `GB200`/`GB300`, `B200`/`B300`, `H200`, megawatt/`MW`, gigawatt/`GW`, power, grid, `FERC`, `ERCOT`, `PJM`, interconnection, behind-the-meter, modular power, fuel cell, solid oxide, turbine, substation, transformer, cluster, capacity.
+- **`CONTRACTS`:** contract, deal, partnership, `PPA`, power purchase, hyperscaler, Microsoft, Meta, Google, AWS, Oracle, OpenAI, SpaceX, xAI, CoreWeave, order, backlog, signed, off-take, `48E`/`45Y`/ITC tax credit.
+- **`SOTP / ASSETS`:** Avride, ClickHouse, Toloka, TripleTen, stake, spin-off, sum-of-the-parts, subsidiary, divestiture.
+- **`ANALYST`:** upgrade, downgrade, initiates, price target, overweight, underweight, outperform, buy/sell rating, top pick/idea.
+- **`FINANCING`:** offering, convertible, capped call, senior notes, dilution, secondary, `ATM`, shelf, `S-3`/`F-3`, `424B`, credit facility, debt, financing, lock-up.
+- **Peer Read-Through Separation:** Headlines mentioning a configured peer without the subject ticker/company name are tagged `[PEER READ-THROUGH]` and excluded from subject headline sentiment tallies.
 
 ### 5.2 Calibrated Headline Sentiment (`compute_headline_sentiment`)
-- Expanded `BEARISH_WORDS` includes: `struggle|struggling|burst|bubble|puts|short|shorts|breaks?\s+below|plunge|plunges|lawsuit|probe|investigation|overvalued|cash\s+burn|insolven|default|bankrupt|layoffs?|caution` (in addition to `sell|downgrade|miss|cut|delay|crater|tumble|slump|dilution|risk|concern|warning|headwind|selloff|drop`).
-- Expanded `BULLISH_WORDS` includes: `breakout|breaks?\s+above|expansion|expands|ramp|ramping|backlog|accelerating|raises?\s+guidance|record\s+revenue` (in addition to `buy|upgrade|outperform|beat|surge|rally|undervalued|bullish|deal|contract|partnership|breakeven|prepayment|funding|growth|soar`).
-- Peer read-through headlines are excluded from subject headline sentiment tallies so peer rallies/selloffs don't corrupt the subject's headline sentiment score.
-- When `tauric_digest` bullets are present, render Tauric digest polarity summary (`Tauric Digest: X+ / Y−`) alongside headline sentiment in `Headline Sentiment`.
+- Preserves expanded `BEARISH_WORDS` and `BULLISH_WORDS`, excludes peer read-through items from subject tallies, and appends `Tauric Digest: X+ / Y−` polarity when Tauric digest bullets exist.
 
 ---
 
@@ -82,9 +77,9 @@ Google News appends ` - <Publisher>` or ` | <Publisher>` to titles, causing shor
 
 | Feed | Date Field | Staleness Threshold | Provenance / Rendering Action |
 | :--- | :--- | :---: | :--- |
-| `tauric_digest` | `digest_date` (or `generated_at[:10]`) | `> 14` days | Mark `status="degraded"`, `reason="stale_digest (>14d)"`, render `_(stale >14d)_` |
-| `tauric_thesis` | `generated_at[:10]` | `> 30` days | Mark `status="degraded"`, `reason="stale_thesis (>30d)"`, render `_(stale >30d)_` |
-| `tauric_research` | `prepared_for` (or `generated_at[:10]`) | `> 30` days | Mark `status="degraded"`, `reason="stale_research (>30d)"`, render `_(stale >30d)_` |
+| `tauric_digest` | `digest_date` (or `generated_at[:10]`) | `> 14` days | `degraded`, `reason="stale_digest (>14d)"`, render `_(stale >14d)_` |
+| `tauric_thesis` | `generated_at[:10]` | `> 30` days | `degraded`, `reason="stale_thesis (>30d)"`, render `_(stale >30d)_` |
+| `tauric_research` | `prepared_for` (or `generated_at[:10]`) | `> 30` days | `degraded`, `reason="stale_research (>30d)"`, render `_(stale >30d)_` |
 
 ---
 
@@ -93,7 +88,8 @@ Google News appends ` - <Publisher>` or ` | <Publisher>` to titles, causing shor
 | ID | Invariant | Enforcing Unit Test (`tests/test_monitor_stock_institutional.py`) |
 | :--- | :--- | :--- |
 | **INV-NEWS-1** | **Zero Yahoo RSS Calls:** `fetch_news` never requests `feeds.finance.yahoo.com`. | `test_wave3_news_disambiguation_dedup_sentiment_and_tauric_staleness` |
-| **INV-NEWS-2** | **Entity Anti-Collision:** Formula 1 *Race Of Champions* (`EROC`), *SpaceX Starship* & *Amazon Leo needs rockets!* (`RKT`), and Yahoo *quote and history* are all rejected. | `test_wave3_news_disambiguation_dedup_sentiment_and_tauric_staleness` |
-| **INV-NEWS-3** | **Publisher-Suffix Dedup:** `"Why Nebius Stock Is Likely to Struggle in 2027"` and `"... - The Motley Fool"` collapse to 1 item. | `test_wave3_news_disambiguation_dedup_sentiment_and_tauric_staleness` |
-| **INV-NEWS-4** | **Peer Read-Through & Sentiment Calibration:** CoreWeave backlog on `NBIS` gets `is_peer_readthrough=True`; `"Why Nebius Stock Is Likely to Struggle in 2027"` + `"AI Bubble May Burst"` score `Bearish` (`>= 2` bearish). | `test_wave3_news_disambiguation_dedup_sentiment_and_tauric_staleness` |
-| **INV-NEWS-5** | **Tauric Qualitative Staleness:** A 20-day-old Tauric digest or 45-day-old thesis marks provenance `degraded` and annotates `_(stale >14d)_` / `_(stale >30d)_`. | `test_wave3_news_disambiguation_dedup_sentiment_and_tauric_staleness` |
+| **INV-NEWS-2** | **Entity Anti-Collision:** Formula 1 *Race Of Champions* (`EROC`), *SpaceX Starship* & *Amazon Leo* (`RKT`), and Yahoo *quote and history* are rejected. | `test_wave3_news_disambiguation_dedup_sentiment_and_tauric_staleness` |
+| **INV-NEWS-3** | **Publisher-Suffix & Semantic Jaccard (`0.55`) Dedup (`v4`):** Exact publisher-suffix copies AND stop-word-filtered syndicated rewrites (`Jaccard >= 0.55`, including possessives like `Mizuho's` vs `Mizuho`) collapse cleanly to 1 item. | `test_wave3_news_disambiguation_dedup_sentiment_and_tauric_staleness`, `test_v4_news_semantic_dedup_nonlatin_and_ai_dc_catalysts` |
+| **INV-NEWS-4** | **Peer Read-Through & Sentiment Calibration:** CoreWeave backlog on `NBIS` gets `is_peer_readthrough=True`; bearish headlines calibrate cleanly. | `test_wave3_news_disambiguation_dedup_sentiment_and_tauric_staleness` |
+| **INV-NEWS-5** | **Tauric Qualitative Staleness:** Stale digest (`>14d`) or thesis (`>30d`) marks provenance `degraded` and annotates `_(stale >...)_`. | `test_wave3_news_disambiguation_dedup_sentiment_and_tauric_staleness` |
+| **INV-NEWS-6** | **Non-Latin Reprint Suppression & AI DC/Power Catalysts (`v4`):** Korean/CJK aggregator reprints are suppressed whenever English headlines exist; `ERCOT`/`FERC`/`PPA`/`GB300`/`capped call` match `CAPACITY / DC`, `CONTRACTS`, and `FINANCING`. | `test_v4_news_semantic_dedup_nonlatin_and_ai_dc_catalysts` |

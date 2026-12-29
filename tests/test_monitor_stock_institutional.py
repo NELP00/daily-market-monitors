@@ -1159,6 +1159,608 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         fin = "\n".join(ms.build_coverage_boundary(ms.resolve_ticker_profile("RKT")))
         self.assertIn("Daily Lock Volumes, Gain-on-Sale", fin)
 
+    # ── v4.0 Institutional AI Datacenter & Power Upgrade Tests ──
+
+    def test_v4_watchlist_wiring_and_provenance_fixes(self) -> None:
+        import tempfile
+
+        # INV-ARCH-7 & INV-XM-4: load_watchlist_entry + config_from_env auto-load overrides from data/watchlist.json
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data").mkdir(parents=True)
+            wl_data = [
+                {
+                    "ticker": "VRT",
+                    "companyName": "Vertiv Holdings",
+                    "cik": "1674101",
+                    "theme": "ai_power_grid",
+                    "factor_benchmark": "GRID",
+                    "benchmarks": ["GRID", "SMH", "SPY"],
+                    "peers": ["ETN", "GEV", "BE"],
+                    "macro_links": ["gpu", "credit", "fedwatch", "positioning", "energy"],
+                }
+            ]
+            (root / "data" / "watchlist.json").write_text(json.dumps(wl_data), encoding="utf-8")
+            entry = ms.load_watchlist_entry("vrt", repo_root=root)
+            self.assertIsNotNone(entry)
+            cfg = ms.config_from_env(ticker="VRT", repo_root=root)
+            self.assertEqual(cfg.sec_cik, "0001674101")
+            prof = cfg.resolved_profile()
+            self.assertEqual(prof["theme"], "ai_power_grid")
+            self.assertEqual(prof["factor_benchmark"], "GRID")
+            self.assertEqual(list(prof["peers"]), ["ETN", "GEV", "BE"])
+
+            # fetch_peer_comps honors profile["peers"] override
+            with mock.patch.object(ms, "fetch_finviz_batch_peers", return_value=[{"ticker": "ETN", "name": "ETN", "data": {}}]) as m_batch:
+                peers = ms.fetch_peer_comps("VRT", profile=prof)
+                self.assertEqual(len(peers), 1)
+                passed_peers = m_batch.call_args[0][0]
+                self.assertEqual([t for t, _ in passed_peers], ["ETN", "GEV", "BE"])
+
+            # INV-ARCH-4: 26-column legacy stocks-history.csv upgrades cleanly to 35-column v4 schema
+            csv_path = root / "data" / "stocks-history.csv"
+            legacy_cols = ms.STOCK_HISTORY_COLUMNS[:26]
+            legacy_row = ",".join(["2026-12-27", "BE", "200.0", "1.5"] + [""] * 22)
+            csv_path.write_text(",".join(legacy_cols) + "\n" + legacy_row + "\n", encoding="utf-8")
+            v4_row = ms.build_stock_history_row(
+                market_date=dt.date(2026, 12, 28),
+                ticker="BE",
+                quote={"price": 209.7, "change_pct": -1.28},
+                positioning={"Market Cap": "62.00B", "Enterprise Value": "62.33B"},
+                options_flow={"iv_30d": "73.4%"},
+                exec_m={"rv_1m": 109.0, "vrp": -35.6},
+                tauric_analyst={"target_mean": 274.68, "forward_eps": 5.38},
+                setup_trend="COUNTER-TREND BOUNCE (>50D, <200D)",
+                sizing_directive="NO NEW ADDS / MACRO & EVENT VETO",
+                alert_count=5,
+                factor_beta={"spy": {"beta": 3.92}, "theme": {"beta": 2.91, "r2": 0.76}, "primary": {"idio_z_1d": -1.19}},
+                tauric_options={"skew_25d_pts": 2.0, "oi_gex_m": 19.3},
+                sec_xbrl={"cash": 2486.7e6, "rpo": 1800e6, "fcf": 41.6e6},
+            )
+            ms.update_stocks_history_csv(csv_path, v4_row)
+            lines = csv_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines[0].split(","), ms.STOCK_HISTORY_COLUMNS)
+            self.assertEqual(len(lines), 3)
+            self.assertIn("2.91,0.76,-1.19,2,19.3,2486.7,1800,41.6", lines[2])
+
+        # INV-ARCH-3 & INV-XM-2: _build_stock_feed_states fallback flags stale cross_monitor_csvs as degraded
+        stale_ctx = {
+            "fedwatch": {"_meta": {"date": "2026-12-01", "age_days": 27, "stale": True}},
+            "positioning": {"_meta": {"date": "2026-12-24", "age_days": 4, "stale": False}, "regime": "BALANCED"},
+        }
+        fb_states = ms._build_stock_feed_states(
+            None, {"Price": "100"}, {}, [], [], None, None, cross_context=stale_ctx
+        )
+        self.assertEqual(fb_states["cross_monitor_csvs"]["status"], "degraded")
+        self.assertIn("stale", fb_states["cross_monitor_csvs"]["reason"])
+
+        # INV-ARCH-7: Single-pass _compute_stock_analytics_bundle matches inline build_markdown identically
+        now_utc = dt.datetime(2026, 12, 28, 22, 45, tzinfo=dt.timezone.utc)
+        cfg_be = ms.StockConfig(ticker="BE", company_name="Bloom Energy", sec_cik="0001664703")
+        pos_be = {"Price": "210.00", "Market Cap": "62.00B", "Enterprise Value": "62.33B", "Sales": "3.83B", "SMA50": "6.0%", "SMA200": "-8.0%", "Short Float": "8.57%"}
+        bundle = ms._compute_stock_analytics_bundle(
+            None, pos_be, {}, {}, [], now_utc, [], None, config=cfg_be
+        )
+        md_inline = ms.build_markdown(None, pos_be, {}, {}, [], [], now_utc, [], None, config=cfg_be)
+        md_bundled = ms.build_markdown(None, pos_be, {}, {}, [], [], now_utc, [], None, config=cfg_be, _analytics=bundle)
+        self.assertEqual(md_inline, md_bundled)
+
+    def test_v4_sec_xbrl_fundamentals_and_strict_peer_valuation(self) -> None:
+        ref = dt.date(2026, 12, 28)
+
+        # INV-FUND-6: Same-period BS coherence rejects zombie historical tags + ProfitLoss beats older NetIncomeLoss
+        be_payload = {
+            "facts": {
+                "us-gaap": {
+                    "CashAndCashEquivalentsAtCarryingValue": {
+                        "units": {"USD": [{"end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 2_486_700_000}]}
+                    },
+                    "ShortTermInvestments": {
+                        # Zombie 2019 tag — MUST NOT be added to 2026-09-30 cash!
+                        "units": {"USD": [{"end": "2019-12-31", "filed": "2020-03-01", "form": "10-K", "val": 999_000_000}]}
+                    },
+                    "LongTermDebtNoncurrent": {
+                        "units": {"USD": [{"end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 2_477_000_000}]}
+                    },
+                    "ConvertibleDebtNoncurrent": {
+                        # Zombie 2021 tag — MUST be ignored
+                        "units": {"USD": [{"end": "2021-12-31", "filed": "2022-03-01", "form": "10-K", "val": 500_000_000}]}
+                    },
+                    "Revenues": {
+                        "units": {"USD": [{"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 3_050_000_000}]}
+                    },
+                    "NetIncomeLoss": {
+                        # Retired tag from 2023 — must lose to newer ProfitLoss
+                        "units": {"USD": [{"start": "2023-01-01", "end": "2023-09-30", "filed": "2023-11-05", "form": "10-Q", "val": -100_000_000}]}
+                    },
+                    "ProfitLoss": {
+                        "units": {"USD": [{"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 521_500_000}]}
+                    },
+                    "NetCashProvidedByUsedInOperatingActivities": {
+                        "units": {"USD": [{"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 272_900_000}]}
+                    },
+                    "PaymentsToAcquirePropertyPlantAndEquipment": {
+                        "units": {"USD": [{"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 231_300_000}]}
+                    },
+                }
+            }
+        }
+        be_x = ms.parse_sec_xbrl_fundamentals(be_payload, ref_date=ref)
+        self.assertAlmostEqual(be_x["cash"], 2_486_700_000.0)
+        self.assertAlmostEqual(be_x["total_debt"], 2_477_000_000.0)
+        self.assertAlmostEqual(be_x["fcf"], 41_600_000.0)
+        self.assertAlmostEqual(be_x["cash_conversion_pct"], 52.3, places=1)
+        self.assertFalse(be_x["fpi_annual_lag"])
+
+        # INV-FUND-6: Untagged CapEx MUST leave fcf=None (never fabricate FCF = OCF) and extract investing_cf + RPO + Prepay
+        eroc_payload = {
+            "facts": {
+                "us-gaap": {
+                    "CashAndCashEquivalentsAtCarryingValue": {
+                        "units": {"USD": [{"end": "2026-09-30", "filed": "2026-11-12", "form": "10-Q", "val": 548_700_000}]}
+                    },
+                    "LongTermDebt": {
+                        "units": {"USD": [{"end": "2026-09-30", "filed": "2026-11-12", "form": "10-Q", "val": 0}]}
+                    },
+                    "RevenueRemainingPerformanceObligation": {
+                        "units": {"USD": [{"end": "2026-09-30", "filed": "2026-11-12", "form": "10-Q", "val": 1_800_000_000}]}
+                    },
+                    "ContractWithCustomerLiabilityCurrent": {
+                        "units": {"USD": [{"end": "2026-09-30", "filed": "2026-11-12", "form": "10-Q", "val": 490_600_000}]}
+                    },
+                    "OperatingLeaseLiability": {
+                        "units": {"USD": [{"end": "2026-09-30", "filed": "2026-11-12", "form": "10-Q", "val": 37_788_000}]}
+                    },
+                    "Revenues": {
+                        "units": {"USD": [{"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-12", "form": "10-Q", "val": 224_500_000}]}
+                    },
+                    "NetCashProvidedByUsedInOperatingActivities": {
+                        "units": {"USD": [{"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-12", "form": "10-Q", "val": 248_168_000}]}
+                    },
+                    "NetCashProvidedByUsedInInvestingActivities": {
+                        "units": {"USD": [{"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-12", "form": "10-Q", "val": -29_586_000}]}
+                    },
+                }
+            }
+        }
+        eroc_x = ms.parse_sec_xbrl_fundamentals(eroc_payload, ref_date=ref)
+        self.assertIsNone(eroc_x["capex"])
+        self.assertIsNone(eroc_x["fcf"])
+        self.assertAlmostEqual(eroc_x["investing_cf"], -29_586_000.0)
+        self.assertAlmostEqual(eroc_x["rpo"], 1_800_000_000.0)
+        self.assertAlmostEqual(eroc_x["customer_prepay"], 490_600_000.0)
+        self.assertAlmostEqual(eroc_x["lease_liab"], 37_788_000.0)
+
+        # FPI 20-F annual lag (>180d) & negative-FCF runway calculation
+        fpi_payload = {
+            "facts": {
+                "us-gaap": {
+                    "CashAndCashEquivalentsAtCarryingValue": {
+                        "units": {"USD": [{"end": "2025-12-31", "filed": "2026-04-15", "form": "20-F", "val": 1_000_000_000}]}
+                    },
+                    "Revenues": {
+                        "units": {"USD": [{"start": "2025-01-01", "end": "2025-12-31", "filed": "2026-04-15", "form": "20-F", "val": 500_000_000}]}
+                    },
+                    "NetCashProvidedByUsedInOperatingActivities": {
+                        "units": {"USD": [{"start": "2025-01-01", "end": "2025-12-31", "filed": "2026-04-15", "form": "20-F", "val": -200_000_000}]}
+                    },
+                    "PaymentsToAcquirePropertyPlantAndEquipment": {
+                        "units": {"USD": [{"start": "2025-01-01", "end": "2025-12-31", "filed": "2026-04-15", "form": "20-F", "val": 800_000_000}]}
+                    },
+                }
+            }
+        }
+        fpi_x = ms.parse_sec_xbrl_fundamentals(fpi_payload, ref_date=ref)
+        self.assertTrue(fpi_x["fpi_annual_lag"])
+        self.assertAlmostEqual(fpi_x["cash_runway_q"], 4.0, places=1)
+
+        # INV-FUND-7: Strict EV/Sales vs P/S separation + subject XBRL EV/Ann.Sales & Tauric Fwd P/E fallbacks
+        peers = [
+            {"ticker": "GEV", "name": "GE Vernova", "pos": {"EV/Sales": "4.0", "P/S": "3.8", "Forward P/E": "30.0", "P/B": "10.0"}},
+            {"ticker": "VRT", "name": "Vertiv", "pos": {"EV/Sales": "6.0", "P/S": "5.5", "Forward P/E": "20.0", "P/B": "12.0"}},
+            # Peer with ONLY P/S (no EV/Sales) — MUST NOT contaminate EV/Sales median (must remain 5.0, not 6.0!)
+            {"ticker": "NOEV", "name": "NoEV Corp", "pos": {"P/S": "99.0", "Forward P/E": "40.0", "P/B": "14.0"}},
+        ]
+        rv = ms.compute_relative_value(
+            "EROC",
+            8.40,
+            {"Enterprise Value": "1.55B", "Market Cap": "1.85B", "P/B": "7.95"},
+            peers,
+            sec_xbrl=eroc_x,
+            tauric_analyst={"forward_eps": 1.05},
+        )
+        self.assertAlmostEqual(rv["medians"]["ev_sales"], 5.0, places=2)
+        self.assertEqual(rv["subj_evs_basis"], "EV/Ann.Sales (XBRL)")
+        self.assertAlmostEqual(rv["subj_evs"], 1.55e9 / eroc_x["revenue_ann"], places=2)
+        self.assertAlmostEqual(rv["subj_fpe"], 8.0, places=2)
+
+        # FPI annual lag MUST suppress XBRL EV/Ann.Sales fallback
+        rv_lag = ms.compute_relative_value(
+            "NBIS", 90.0, {"Enterprise Value": "35.0B"}, peers, sec_xbrl=fpi_x
+        )
+        self.assertIsNone(rv_lag["subj_evs"])
+
+    def test_v4_factor_beta_yahoo_ohlcv_and_options_greeks(self) -> None:
+        # INV-EX-2: Yahoo Chart v8 JSON parser computes split/dividend-adjusted close_series & RV
+        base_ts = int(dt.datetime(2026, 9, 1, 14, 30, tzinfo=dt.timezone.utc).timestamp())
+        ts_list = [base_ts + i * 86400 for i in range(45)]
+        closes = [100.0 * (1.005 if i % 2 == 0 else 0.997) ** (i % 7 + 1) for i in range(45)]
+        y_payload = {
+            "chart": {
+                "result": [
+                    {
+                        "timestamp": ts_list,
+                        "indicators": {
+                            "quote": [{"open": closes, "high": [c * 1.01 for c in closes], "low": [c * 0.99 for c in closes], "close": closes, "volume": [1_000_000] * 45}],
+                            "adjclose": [{"adjclose": [c * 0.5 for c in closes]}],  # 2:1 split adjustment
+                        },
+                    }
+                ]
+            }
+        }
+        y_parsed = ms.parse_yahoo_chart_ohlcv(y_payload)
+        self.assertEqual(y_parsed["source"], "YahooChart")
+        self.assertEqual(y_parsed["bars"], 45)
+        self.assertAlmostEqual(y_parsed["close"], closes[-1] * 0.5, places=3)
+        self.assertIsNotNone(y_parsed["rv_21d"])
+
+        # INV-EX-7: 60D OLS Factor Beta, R^2, Idiosyncratic z-score & R^2 >= 0.25 hedge ratio gate
+        start_d = dt.date(2026, 10, 1)
+        dates = [(start_d + dt.timedelta(days=i)).isoformat() for i in range(62)]
+        b_rets = [0.01 * ((-1) ** i) + (0.004 if i % 3 == 0 else -0.002) for i in range(61)]
+        bench_px = [100.0]
+        stock_hi_r2 = [100.0]
+        stock_lo_r2 = [100.0]
+        for i, rb in enumerate(b_rets):
+            bench_px.append(bench_px[-1] * (1.0 + rb))
+            # High-R^2 theme stock: beta=2.5 + tiny noise, plus +5% idiosyncratic shock on final day
+            noise = 0.001 * ((i % 3) - 1) if i < 60 else 0.05
+            stock_hi_r2.append(stock_hi_r2[-1] * (1.0 + 2.5 * rb + noise))
+            # Orthogonal low-R^2 stock (uncorrelated pattern)
+            orth = 0.015 if (i % 5 in (0, 1)) else -0.01
+            stock_lo_r2.append(stock_lo_r2[-1] * (1.0 + orth))
+
+        bench_series = list(zip(dates, bench_px))
+        hi_fb = ms.compute_factor_beta_alpha(
+            {"close_series": list(zip(dates, stock_hi_r2))},
+            {"GRID": bench_series, "SPY": bench_series},
+            {"factor_benchmark": "GRID"},
+        )
+        self.assertEqual(hi_fb["primary_etf"], "GRID")
+        self.assertAlmostEqual(hi_fb["theme"]["beta"], 2.5, delta=0.15)
+        self.assertGreater(hi_fb["theme"]["r2"], 0.85)
+        self.assertGreater(hi_fb["theme"]["idio_z_1d"], 2.5)
+        self.assertIsNotNone(hi_fb["theme"]["hedge_per_100"])
+
+        lo_reg = ms._ols_beta_regression(list(zip(dates, stock_lo_r2)), bench_series)
+        self.assertLess(lo_reg["r2"], 0.25)
+        self.assertIsNone(lo_reg["hedge_per_100"])
+
+        # INV-EX-6: Tauric near-expiry options chain Greeks (25D skew, unsigned OI-GEX, term ratio, straddle, ATM spread)
+        front_chain = {
+            "underlying": {"close": 200.0},
+            "data": [
+                {"contract": {"right": "call", "strike": 200.0, "multiplier": 100}, "implied_volatility": 0.60, "delta": 0.52, "gamma": 0.02, "open_interest": 1000, "book": {"bid": 5.8, "ask": 6.2}},
+                {"contract": {"right": "put", "strike": 200.0, "multiplier": 100}, "implied_volatility": 0.62, "delta": -0.48, "gamma": 0.02, "open_interest": 1000, "book": {"bid": 5.8, "ask": 6.2}},
+                {"contract": {"right": "call", "strike": 220.0, "multiplier": 100}, "implied_volatility": 0.58, "delta": 0.24, "gamma": 0.01, "open_interest": 500, "book": {"bid": 2.0, "ask": 2.2}},
+                {"contract": {"right": "put", "strike": 180.0, "multiplier": 100}, "implied_volatility": 0.64, "delta": -0.26, "gamma": 0.01, "open_interest": 500, "book": {"bid": 2.1, "ask": 2.3}},
+            ],
+        }
+        next_chain = {
+            "underlying": {"close": 200.0},
+            "data": [
+                {"contract": {"right": "call", "strike": 200.0, "multiplier": 100}, "implied_volatility": 0.70, "delta": 0.53, "gamma": 0.015, "open_interest": 800, "book": {"bid": 9.8, "ask": 10.2}},
+                {"contract": {"right": "put", "strike": 200.0, "multiplier": 100}, "implied_volatility": 0.70, "delta": -0.47, "gamma": 0.015, "open_interest": 800, "book": {"bid": 9.8, "ask": 10.2}},
+                {"contract": {"right": "call", "strike": 225.0, "multiplier": 100}, "implied_volatility": 0.68, "delta": 0.25, "gamma": 0.008, "open_interest": 400, "book": {"bid": 3.0, "ask": 3.2}},
+                {"contract": {"right": "put", "strike": 175.0, "multiplier": 100}, "implied_volatility": 0.72, "delta": -0.25, "gamma": 0.008, "open_interest": 400, "book": {"bid": 3.2, "ask": 3.4}},
+            ],
+        }
+        parsed_opt = ms.parse_tauric_options_positioning(
+            "BE",
+            {"data": [{"volume": {"call": 10000, "put": 8000}, "open_interest": {"call": 50000, "put": 40000}}]},
+            {"underlying": {"close": 200.0}, "session_date": "2026-12-24", "data": [{"expiry": "2026-12-31", "max_pain": 202.0, "volume": {"call": 5000, "put": 4000}}, {"expiry": "2027-01-08", "max_pain": 205.0, "volume": {"call": 2000, "put": 2000}}]},
+            {"underlying": {"close": 200.0}, "session_date": "2026-12-24", "data": [{"strike": 220.0, "open_interest": {"call": 9000, "put": 100}}, {"strike": 195.0, "open_interest": {"call": 200, "put": 8500}}]},
+            front_chain_payload=front_chain,
+            next_chain_payload=next_chain,
+        )
+        self.assertAlmostEqual(parsed_opt["front_atm_iv_pct"], 61.0, places=1)
+        self.assertAlmostEqual(parsed_opt["next_atm_iv_pct"], 70.0, places=1)
+        self.assertAlmostEqual(parsed_opt["iv_term_ratio"], 0.87, places=2)
+        self.assertAlmostEqual(parsed_opt["skew_25d_pts"], 4.0, places=1)  # next expiry 72 - 68 = +4.0 pts
+        self.assertAlmostEqual(parsed_opt["front_straddle_pct"], 6.0, places=1)  # (6+6)/200 = 6.0%
+        self.assertAlmostEqual(parsed_opt["front_atm_ba_pct"], 6.7, places=1)  # 0.4/6.0 = 6.67%
+        self.assertGreater(parsed_opt["oi_gex_m"], 0.0)
+        self.assertTrue(any("Max Pain" in p for p in parsed_opt["pin_notes"]))
+
+        # Live Tauric ATM IV fallback when OptionCharts IV is missing/stale
+        em_fb = ms.compute_execution_metrics(
+            200.0, {"Price": "200.00"}, {"iv_30d": "99.0%", "opt_stale": "true"}, tauric_options=parsed_opt
+        )
+        self.assertAlmostEqual(em_fb["iv_30d"], 70.0, places=1)
+        self.assertEqual(em_fb["iv_source"], "Tauric ATM")
+
+    def test_v4_trade_expression_selector(self) -> None:
+        hedge = {"primary_etf": "GRID", "primary": {"beta": 2.91, "r2_pct": 76.0, "hedge_per_100": 291}}
+
+        # INV-EX-8: Liquidity veto overrides everything else while retaining pair-hedge suffix
+        ex_thin = ms.recommend_stock_trade_expression(
+            {"sizing_directive": "FULL WEIGHT / CORE ADD (1.0x)"},
+            {"vrp": -20.0, "iv_30d": 65.0},
+            {"opt_illiquid": "true"},
+            None,
+            hedge,
+        )
+        self.assertIn("Cash delta only", ex_thin)
+        self.assertIn("Pair hedge: ~$291 `GRID`", ex_thin)
+
+        ex_wide = ms.recommend_stock_trade_expression(
+            {"sizing_directive": "STANDARD WEIGHT (0.75x–1.0x)"},
+            {"vrp": -10.0, "iv_30d": 45.0},
+            {},
+            {"front_atm_ba_pct": 25.0},
+        )
+        self.assertIn("wide ATM spread 25%", ex_wide)
+
+        # NO NEW ADDS + cheap VRP -> protective puts / put spreads
+        ex_veto_cheap = ms.recommend_stock_trade_expression(
+            {"sizing_directive": "NO NEW ADDS / MACRO & EVENT VETO"},
+            {"vrp": -22.0, "iv_30d": 73.0},
+            {"iv_rank": "10"},
+            {"front_atm_ba_pct": 3.0},
+            hedge,
+        )
+        self.assertIn("protective puts / put spreads are cheap", ex_veto_cheap)
+
+        # Binary earnings -> defined-risk vertical spreads
+        ex_bin = ms.recommend_stock_trade_expression(
+            {"sizing_directive": "HALF WEIGHT / TACTICAL ONLY (0.5x)"},
+            {"earnings_inside_window": True, "iv_30d": 70.0},
+            {},
+        )
+        self.assertIn("Binary earnings", ex_bin)
+
+        # Short crowding + call-skew bid -> avoid naked short calls
+        ex_sqz = ms.recommend_stock_trade_expression(
+            {"sizing_directive": "STANDARD WEIGHT (0.75x–1.0x)"},
+            {"iv_30d": 75.0, "vrp": 0.0},
+            {},
+            {"skew_25d_pts": -5.0, "front_atm_ba_pct": 4.0},
+            positioning={"Short Float": "32.0%"},
+        )
+        self.assertIn("avoid naked short calls", ex_sqz)
+
+        # Cheap VRP in normal vol -> call spreads / stock-replacement
+        ex_cheap = ms.recommend_stock_trade_expression(
+            {"sizing_directive": "FULL WEIGHT / CORE ADD (1.0x)"},
+            {"vrp": -12.0, "iv_30d": 65.0},
+            {"iv_rank": "15"},
+        )
+        self.assertIn("stock-replacement calls", ex_cheap)
+
+        # Rich VRP -> finance longs / covered-call overwrites
+        ex_rich = ms.recommend_stock_trade_expression(
+            {"sizing_directive": "STANDARD WEIGHT (0.75x–1.0x)"},
+            {"vrp": 14.0, "iv_30d": 60.0},
+            {},
+        )
+        self.assertIn("covered-call overwrites", ex_rich)
+
+    def test_v4_scorecard_vol_guard_offtaker_cds_and_xbrl_runway(self) -> None:
+        today = dt.date(2026, 12, 28)
+
+        # INV-SC-6: VRP <= -5% awards +1 at IV 70%, but 0 at IV 90% (chaos guard)
+        sc_ok_iv = ms.evaluate_stock_scorecard(
+            "BE", {"SMA50": "5.0%", "SMA200": "10.0%"}, {}, [], {}, today, exec_m={"vrp": -10.0, "iv_30d": 70.0}
+        )
+        sc_hi_iv = ms.evaluate_stock_scorecard(
+            "BE", {"SMA50": "5.0%", "SMA200": "10.0%"}, {}, [], {}, today, exec_m={"vrp": -10.0, "iv_30d": 90.0}
+        )
+        self.assertEqual(sc_ok_iv["sizing_score"], 3)
+        self.assertEqual(sc_hi_iv["sizing_score"], 2)
+
+        # INV-SC-7: dc_offtaker ORCL CDS >= 250 bp (-1) & >= 400 bp (-2)
+        sc_orcl_250 = ms.evaluate_stock_scorecard(
+            "BE", {}, {}, [], {"credit": {"orcl_5y_bp": "356.5"}}, today
+        )
+        sc_orcl_400 = ms.evaluate_stock_scorecard(
+            "EROC", {}, {}, [], {"credit": {"orcl_5y_bp": "425.0"}}, today
+        )
+        self.assertEqual(sc_orcl_250["sizing_score"], -1)
+        self.assertTrue(any("OFFTAKER CREDIT OVERHANG" in a for a in sc_orcl_250["desk_alerts"]))
+        self.assertEqual(sc_orcl_400["sizing_score"], -2)
+        self.assertTrue(any("OFFTAKER CREDIT ACUTE STRESS" in a for a in sc_orcl_400["desk_alerts"]))
+
+        # INV-SC-7: Fresh XBRL <6Q runway deducts -1; FPI lag suppresses it; OCF/NI <60% + |idio_z|>=2.2 emit info notes
+        sc_xbrl_fresh = ms.evaluate_stock_scorecard(
+            "BE",
+            {},
+            {},
+            [],
+            {},
+            today,
+            sec_xbrl={"fpi_annual_lag": False, "cash_runway_q": 4.2, "cash_conversion_pct": 52.3, "net_income": 521e6},
+            factor_beta={"primary_etf": "GRID", "primary": {"idio_1d_pct": -8.4, "idio_z_1d": -2.6}},
+        )
+        self.assertEqual(sc_xbrl_fresh["sizing_score"], -1)
+        joined = " ".join(sc_xbrl_fresh["desk_alerts"])
+        self.assertIn("SHORT CASH RUNWAY (4.2Q", joined)
+        self.assertIn("Working-capital drag (XBRL OCF/NI 52%", joined)
+        self.assertIn("IDIOSYNCRATIC SHOCK", joined)
+
+        sc_xbrl_fpi = ms.evaluate_stock_scorecard(
+            "NBIS",
+            {},
+            {},
+            [],
+            {},
+            today,
+            sec_xbrl={"fpi_annual_lag": True, "cash_runway_q": 3.5, "cash_conversion_pct": 40.0, "net_income": 100e6},
+        )
+        self.assertEqual(sc_xbrl_fpi["sizing_score"], 0)
+        self.assertFalse(any("SHORT CASH RUNWAY" in a for a in sc_xbrl_fpi["desk_alerts"]))
+
+    def test_v4_cross_monitor_wow_deltas_and_energy_fuel(self) -> None:
+        import tempfile
+
+        # INV-XM-5: _load_csv_snapshot computes exact WoW deltas from [4, 14]-day prior row
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "ai-credit-history.csv"
+            p.write_text(
+                "date,crwv_5y_bp,orcl_5y_bp\n"
+                "2026-12-17,1175.2,355.5\n"
+                "2026-12-24,1154.4,356.5\n",
+                encoding="utf-8",
+            )
+            snap = ms._load_csv_snapshot(
+                p, ref_date=dt.date(2026, 12, 28), wow_cols=("crwv_5y_bp", "orcl_5y_bp")
+            )
+            wow = snap["_meta"]["wow_deltas"]
+            self.assertAlmostEqual(wow["crwv_5y_bp"], -20.8, places=1)
+            self.assertAlmostEqual(wow["orcl_5y_bp"], 1.0, places=1)
+
+        # INV-XM-5: fetch_natgas_fuel_context isolates zero-key mode from cached Tauric NG quotes
+        ref = dt.date(2026, 12, 28)
+        fs: dict[str, dict[str, object]] = {}
+        with mock.patch.object(ms, "_read_daily_cache", return_value={"ng_price": 2.75, "ng_chg_1m_pct": -15.0}):
+            res_zero = ms.fetch_natgas_fuel_context(
+                "",
+                benchmark_etfs={"UNG": {"Price": "8.96", "Perf Week": "-11.8%", "Perf Month": "-13.0%"}},
+                ref_date=ref,
+                feed_states=fs,
+            )
+        self.assertIsNotNone(res_zero)
+        self.assertNotIn("ng_price", res_zero)
+        self.assertEqual(res_zero["ung_price"], "8.96")
+        self.assertEqual(fs["energy_fuel"]["source"], "Fuel Input (`UNG $0 Proxy`)")
+
+        # INV-XM-3: Rendered BE markdown surfaces GPU demand pulse, Power Fuel Input, and US HY CCC OAS
+        now_utc = dt.datetime(2026, 12, 28, 22, 45, tzinfo=dt.timezone.utc)
+        cfg_be = ms.StockConfig(ticker="BE", company_name="Bloom Energy", sec_cik="0001664703")
+        ctx = {
+            "gpu": {"date": "2026-12-28", "settle_b300": "8.08", "coreweave_b300": "18.80", "_meta": {"date": "2026-12-28", "stale": False, "col_dates": {}, "wow_deltas": {}}},
+            "credit": {"date": "2026-12-24", "orcl_5y_bp": "356.5", "_meta": {"date": "2026-12-24", "stale": False, "col_dates": {}, "wow_deltas": {"orcl_5y_bp": 1.0}}},
+            "positioning": {"date": "2026-12-24", "regime": "FRAGILE / TRIGGER CLIFF", "vix": "14.8", "skew": "152.3", "cta_weighted_score": "-7", "pm_score": "-11", "ccc_oas_bp": "1332", "_meta": {"date": "2026-12-24", "stale": False, "col_dates": {}, "wow_deltas": {}}},
+        }
+        md = ms.build_markdown(
+            None,
+            {"Price": "209.70", "Short Float": "8.57%"},
+            {},
+            {},
+            [],
+            [],
+            now_utc,
+            [],
+            ctx,
+            config=cfg_be,
+            energy_fuel={"ung_price": "8.96", "ung_1w": "-11.8%", "ung_1m": "-13.0%"},
+        )
+        self.assertIn("AI Compute Demand Pulse (GPU Spot Rent)", md)
+        self.assertIn("Power Fuel Input", md)
+        self.assertIn("US HY CCC OAS **1,332 bp** [DISTRESSED]", md)
+
+    def test_v4_form4_upc_derivatives_and_html_badges(self) -> None:
+        # INV-SEC-7: Up-C Form 4 with 0 Class A remaining + 1,925,460 derivative/Up-C units
+        upc_xml = b"""<?xml version="1.0"?>
+        <ownershipDocument>
+          <aff10b5One>1</aff10b5One>
+          <reportingOwner>
+            <reportingOwnerId><rptOwnerName>Froutan Paul</rptOwnerName></reportingOwnerId>
+            <reportingOwnerRelationship><isOfficer>1</isOfficer><officerTitle>Chief Operating Officer</officerTitle></reportingOwnerRelationship>
+          </reportingOwner>
+          <nonDerivativeTable>
+            <nonDerivativeTransaction>
+              <transactionCoding><transactionCode>S</transactionCode></transactionCoding>
+              <transactionAmounts>
+                <transactionShares><value>100000</value></transactionShares>
+                <transactionPricePerShare><value>8.14</value></transactionPricePerShare>
+                <transactionAcquiredDisposedCode><value>D</value></transactionAcquiredDisposedCode>
+              </transactionAmounts>
+              <postTransactionAmounts><sharesOwnedFollowingTransaction><value>0</value></sharesOwnedFollowingTransaction></postTransactionAmounts>
+            </nonDerivativeTransaction>
+          </nonDerivativeTable>
+          <derivativeTable>
+            <derivativeHolding>
+              <postTransactionAmounts><sharesOwnedFollowingTransaction><value>1925460</value></sharesOwnedFollowingTransaction></postTransactionAmounts>
+            </derivativeHolding>
+          </derivativeTable>
+        </ownershipDocument>"""
+        parsed = ms.parse_form4_xml(upc_xml)
+        self.assertEqual(parsed["post_common_shares"], 0)
+        self.assertEqual(parsed["post_derivative_shares"], 1_925_460)
+        self.assertIn("holds 0 Class A + 1,925,460 derivative/Up-C units after", parsed["summary"])
+        self.assertIn("[10b5-1]", parsed["summary"])
+
+        # INV-SEC-4 & INV-SEC-7: Cover-page boilerplate rejection + SEC_FILING_EVENT_BADGES
+        html_doc = b"""<html><body>
+          <p>Former name, former address and former fiscal year, if changed since last report: N/A</p>
+          <p>Securities registered pursuant to Section 12(b) of the Act:</p>
+          <p>Class A common stock, par value $0.01 per share</p>
+          <p>Company entered into a 400 MW power purchase agreement and priced $1.0 billion convertible senior notes with capped call transactions.</p>
+        </body></html>"""
+        summary = ms.summarize_html_filing(html_doc, form="8-K", items=["1.01"])
+        self.assertIsNotNone(summary)
+        self.assertNotIn("Former name", summary)
+        self.assertNotIn("Securities registered", summary)
+        self.assertNotIn("par value", summary)
+        self.assertIn("Item 1.01", summary)
+        self.assertIn("[CONVERTIBLE / DEBT]", summary)
+        self.assertIn("[PPA / CONTRACT]", summary)
+
+    def test_v4_news_semantic_dedup_nonlatin_and_ai_dc_catalysts(self) -> None:
+        # INV-NEWS-3: Possessive normalization + stop-word Jaccard >= 0.55 collapses cross-wire rewrites
+        s1 = ms.normalize_headline_key("Mizuho’s Jordan Klein Names Bloom Energy Top Long Idea for 2027 - Yahoo Finance")
+        s2 = ms.normalize_headline_key("Bloom Energy stock: Mizuho names top 2027 long idea - AD HOC NEWS")
+        self.assertGreaterEqual(ms._token_jaccard(s1, s2), 0.55)
+
+        # INV-NEWS-6: Non-Latin reprint suppression when English headline exists
+        rss_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel>
+          <item><title>Bloom Energy signs 500 MW ERCOT behind-the-meter PPA with hyperscaler - Reuters</title><link>https://ex.com/1</link><pubDate>Mon, 28 Dec 2026 15:00:00 GMT</pubDate><source>Reuters</source></item>
+          <item><title>Bloom Energy \xeb\xb8\x94\xeb\xa3\xb8\xec\x97\x90\xeb\x84\x88\xec\xa7\x80 PPA - \xed\x95\x9c\xea\xb5\xad\xea\xb2\xbd\xec\xa0\x9c</title><link>https://ex.com/2</link><pubDate>Mon, 28 Dec 2026 16:00:00 GMT</pubDate><source>\xed\x95\x9c\xea\xb5\xad\xea\xb2\xbd\xec\xa0\x9c</source></item>
+          <item><title>Bloom Energy prices convertible senior notes with capped call financing - Bloomberg</title><link>https://ex.com/3</link><pubDate>Mon, 28 Dec 2026 14:00:00 GMT</pubDate><source>Bloomberg</source></item>
+        </channel></rss>"""
+        with mock.patch.object(ms, "http_get", return_value=rss_xml):
+            items = ms.fetch_news(
+                "BE",
+                dt.datetime(2026, 12, 28, 18, 0, tzinfo=dt.timezone.utc),
+                company_name="Bloom Energy",
+                api_key="",
+            )
+        self.assertEqual(len(items), 2)
+        self.assertFalse(any(ms._has_non_latin_script(it["title"]) for it in items))
+        all_tags = {t for it in items for t in it["tags"]}
+        self.assertIn("CAPACITY / DC", all_tags)
+        self.assertIn("CONTRACTS", all_tags)
+        self.assertIn("FINANCING", all_tags)
+
+    def test_v4_coverage_boundary_fpi_and_yahoo_ohlcv(self) -> None:
+        # INV-AUD-1 & INV-AUD-2: YahooChart $0 OHLCV label, FPI 20-F XBRL lag disclosure, and AI thesis verification caveat
+        y_boundary = "\n".join(
+            ms.build_coverage_boundary(
+                ms.resolve_ticker_profile("BE"),
+                tauric_ohlcv_active=True,
+                ohlcv_source="YahooChart",
+                tauric_options_active=False,
+                tauric_analyst_active=False,
+                xbrl_fpi_lag=False,
+            )
+        )
+        self.assertIn("Yahoo Chart (`$0`) 260D split-adjusted OHLCV", y_boundary)
+        self.assertNotIn("Foreign Private Issuer (`20-F`)", y_boundary)
+
+        fpi_boundary = "\n".join(
+            ms.build_coverage_boundary(
+                ms.resolve_ticker_profile("NBIS"),
+                tauric_ohlcv_active=True,
+                ohlcv_source="Tauric",
+                tauric_options_active=True,
+                tauric_analyst_active=True,
+                xbrl_fpi_lag=True,
+            )
+        )
+        self.assertIn("Foreign Private Issuer (`20-F`) XBRL Cadence", fpi_boundary)
+        self.assertIn("third-party AI thesis narratives should always be verified against primary SEC filings", fpi_boundary)
+
 
 if __name__ == "__main__":
     unittest.main()
