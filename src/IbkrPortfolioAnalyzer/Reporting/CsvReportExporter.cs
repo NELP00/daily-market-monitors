@@ -12,7 +12,8 @@ public sealed class CsvReportExporter
         sb.AppendLine(
             "Symbol,DisplayName,SecType,AssetClass,Sector,Industry,Currency,Quantity," +
             $"MarketPriceNative,MarketValueNative,FxRateTo{report.BaseCurrency}," +
-            $"MarketValue{report.BaseCurrency},UnrealizedPnl{report.BaseCurrency},WeightOfNavPercent,WeightOfGrossPercent");
+            $"MarketValue{report.BaseCurrency},UnrealizedPnl{report.BaseCurrency},WeightOfNavPercent,WeightOfGrossPercent," +
+            $"UnderlyingSymbol,DeltaAdjustedExposure{report.BaseCurrency}");
 
         foreach (var p in report.Positions)
         {
@@ -31,7 +32,9 @@ public sealed class CsvReportExporter
                 p.MarketValueBase.ToString("F2", CultureInfo.InvariantCulture),
                 p.UnrealizedPnlBase.ToString("F2", CultureInfo.InvariantCulture),
                 p.WeightOfNavPercent.ToString("F4", CultureInfo.InvariantCulture),
-                p.WeightOfGrossPercent.ToString("F4", CultureInfo.InvariantCulture)));
+                p.WeightOfGrossPercent.ToString("F4", CultureInfo.InvariantCulture),
+                Escape(p.UnderlyingSymbol),
+                p.DeltaAdjustedExposureBase.ToString("F2", CultureInfo.InvariantCulture)));
         }
 
         string? dir = Path.GetDirectoryName(Path.GetFullPath(filePath));

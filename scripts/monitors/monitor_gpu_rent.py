@@ -27,10 +27,12 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from scripts.common.csv_history import load_csv_by_date, write_csv_rows
+from scripts.common.feed_state import classify_fetch_error, make_feed_state, render_feed_provenance_markdown
 from scripts.common.html_parsers import extract_html_tables, extract_visible_text
 from scripts.common.http import http_request as _common_http_request
 from scripts.common.http import run_parallel
 from scripts.common.http import send_webhook as _common_send_webhook
+from scripts.common.parsing import parse_float
 from scripts.common.svg import render_svg_document
 from scripts.common.templates import render_template
 from scripts.common.time_utils import HKT
@@ -39,6 +41,8 @@ USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
+
+FEED_PROVENANCE_ORDER = ("gloom_index", "nebius", "coreweave", "lambda", "runpod", "vast", "gpu_news")
 
 HISTORY_COLUMNS = [
     "date",
@@ -114,7 +118,7 @@ def http_request(
     )
 
 
-def fetch_nebius_prices() -> dict[str, dict[str, float | None]]:
+def fetch_nebius_prices(*, feed_states: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, float | None]]:
     """Parse official GPU hourly pricing from https://nebius.com/prices."""
     out: dict[str, dict[str, float | None]] = {}
     try:
@@ -135,12 +139,23 @@ def fetch_nebius_prices() -> dict[str, dict[str, float | None]]:
                     "spot_from": float(m.group(1)),
                     "on_demand": float(m.group(2)),
                 }
+        if feed_states is not None:
+            feed_states["nebius"] = make_feed_state(
+                "Nebius (`nebius.com/prices`)",
+                "ok" if out else "degraded",
+                detail=f"{len(out)} GPU tiers parsed" if out else "",
+                reason="" if out else "no_matching_tiers",
+                retryable=False,
+            )
     except Exception as exc:
         print(f"[warn] Nebius pricing unavailable: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            reason, retryable = classify_fetch_error(exc)
+            feed_states["nebius"] = make_feed_state("Nebius (`nebius.com/prices`)", "unavailable", reason=reason, retryable=retryable)
     return out
 
 
-def fetch_runpod_prices() -> dict[str, dict[str, float | None]]:
+def fetch_runpod_prices(*, feed_states: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, float | None]]:
     """Fetch live Secure & Community GPU pricing from RunPod public GraphQL API."""
     out: dict[str, dict[str, float | None]] = {}
     name_map = {
@@ -172,12 +187,23 @@ def fetch_runpod_prices() -> dict[str, dict[str, float | None]]:
                     "community": float(com) if com and float(com) > 0 else None,
                     "vram_gb": g.get("memoryInGb"),
                 }
+        if feed_states is not None:
+            feed_states["runpod"] = make_feed_state(
+                "RunPod (`GraphQL`)",
+                "ok" if out else "degraded",
+                detail=f"{len(out)} GPU types" if out else "",
+                reason="" if out else "empty_gpu_types",
+                retryable=False,
+            )
     except Exception as exc:
         print(f"[warn] RunPod pricing unavailable: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            reason, retryable = classify_fetch_error(exc)
+            feed_states["runpod"] = make_feed_state("RunPod (`GraphQL`)", "unavailable", reason=reason, retryable=retryable)
     return out
 
 
-def fetch_vast_spot_prices() -> dict[str, dict[str, Any]]:
+def fetch_vast_spot_prices(*, feed_states: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
     """Fetch live verified GPU rental offers from Vast.ai public marketplace API."""
     out: dict[str, dict[str, Any]] = {}
     gpu_groups = {
@@ -231,12 +257,23 @@ def fetch_vast_spot_prices() -> dict[str, dict[str, Any]]:
                     "offers": len(prices),
                     "avail_gpus": per_key_gpus[key],
                 }
+        if feed_states is not None:
+            feed_states["vast"] = make_feed_state(
+                "Vast.ai (`Spot Bundles`)",
+                "ok" if out else "degraded",
+                detail=f"{len(out)} GPU groups ({sum(per_key_gpus.values()):,} GPUs)" if out else "",
+                reason="" if out else "no_offers",
+                retryable=False,
+            )
     except Exception as exc:
         print(f"[warn] Vast.ai spot pricing unavailable: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            reason, retryable = classify_fetch_error(exc)
+            feed_states["vast"] = make_feed_state("Vast.ai (`Spot Bundles`)", "unavailable", reason=reason, retryable=retryable)
     return out
 
 
-def fetch_gpu_pricing_news(limit: int = 5) -> list[dict[str, Any]]:
+def fetch_gpu_pricing_news(limit: int = 5, *, feed_states: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     query = '("GPU rental" OR "H100 price" OR "H200" OR "B200" OR "neocloud") (pricing OR rent OR cloud OR compute) when:3d'
     url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=en-US&gl=US&ceid=US:en"
     items: list[dict[str, Any]] = []
@@ -260,8 +297,20 @@ def fetch_gpu_pricing_news(limit: int = 5) -> list[dict[str, Any]]:
             if title and link and norm not in seen:
                 seen.add(norm)
                 items.append({"title": title, "link": link, "source": source, "published": pub_dt})
+        if feed_states is not None:
+            feed_states["gpu_news"] = make_feed_state(
+                "Google News RSS (`GPU Pricing`)",
+                "ok" if items else "degraded",
+                as_of="3d rolling",
+                detail=f"{min(len(items), limit)} headlines" if items else "",
+                reason="" if items else "no_matching_headlines",
+                retryable=False,
+            )
     except Exception as exc:
         print(f"[warn] GPU rental news unavailable: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            reason, retryable = classify_fetch_error(exc)
+            feed_states["gpu_news"] = make_feed_state("Google News RSS (`GPU Pricing`)", "unavailable", reason=reason, retryable=retryable)
 
     items.sort(key=lambda x: x["published"] or dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc), reverse=True)
     return items[:limit]
@@ -279,7 +328,7 @@ def _parse_price(raw: str | None) -> float | None:
         return None
 
 
-def fetch_coreweave_prices() -> dict[str, dict[str, float | None]]:
+def fetch_coreweave_prices(*, feed_states: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, float | None]]:
     """Parse per-GPU On-Demand & Spot pricing from https://www.coreweave.com/pricing."""
     out: dict[str, dict[str, float | None]] = {}
     node_map = {
@@ -310,12 +359,23 @@ def fetch_coreweave_prices() -> dict[str, dict[str, float | None]]:
                 "on_demand": round(od_node / gpu_cnt, 2) if od_node is not None else None,
                 "spot": round(sp_node / gpu_cnt, 2) if sp_node is not None else None,
             }
+        if feed_states is not None:
+            feed_states["coreweave"] = make_feed_state(
+                "CoreWeave (`coreweave.com/pricing`)",
+                "ok" if out else "degraded",
+                detail=f"{len(out)} GPU tiers parsed" if out else "",
+                reason="" if out else "no_matching_tiers",
+                retryable=False,
+            )
     except Exception as exc:
         print(f"[warn] CoreWeave pricing unavailable: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            reason, retryable = classify_fetch_error(exc)
+            feed_states["coreweave"] = make_feed_state("CoreWeave (`coreweave.com/pricing`)", "unavailable", reason=reason, retryable=retryable)
     return out
 
 
-def fetch_lambda_prices() -> dict[str, Any]:
+def fetch_lambda_prices(*, feed_states: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Parse on-demand & reserved cluster GPU pricing from https://lambda.ai/pricing."""
     on_demand: dict[str, float] = {}
     reserved: dict[str, list[dict[str, str]]] = {}
@@ -363,8 +423,19 @@ def fetch_lambda_prices() -> dict[str, Any]:
                         target = "A100 SXM"
                     if target and (target not in on_demand or px < on_demand[target]):
                         on_demand[target] = px
+        if feed_states is not None:
+            feed_states["lambda"] = make_feed_state(
+                "Lambda (`lambda.ai/pricing`)",
+                "ok" if (on_demand or reserved) else "degraded",
+                detail=f"{len(on_demand)} OD / {len(reserved)} reserved" if (on_demand or reserved) else "",
+                reason="" if (on_demand or reserved) else "no_matching_tiers",
+                retryable=False,
+            )
     except Exception as exc:
         print(f"[warn] Lambda pricing unavailable: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            reason, retryable = classify_fetch_error(exc)
+            feed_states["lambda"] = make_feed_state("Lambda (`lambda.ai/pricing`)", "unavailable", reason=reason, retryable=retryable)
     return {"on_demand": on_demand, "reserved": reserved}
 
 
@@ -461,9 +532,10 @@ def update_history_csv(
     return write_csv_rows(history_path, HISTORY_COLUMNS, sorted_rows)
 
 
-def fetch_gloom_gpu_index() -> dict[str, dict[str, Any]]:
+def fetch_gloom_gpu_index(*, feed_states: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
     """Fetch public GPU rental price index, monthly history & daily clearing settle from Gloom Data."""
     out: dict[str, dict[str, Any]] = {}
+    errors: list[tuple[str, bool]] = []
     for gpu_key, (slug, _col) in GLOOM_GPU_SLUGS.items():
         url = f"https://gloom.sh/gpu-prices/{slug}"
         try:
@@ -514,6 +586,29 @@ def fetch_gloom_gpu_index() -> dict[str, dict[str, Any]]:
             }
         except Exception as exc:
             print(f"[warn] Gloom GPU index unavailable for {gpu_key}: {exc}", file=sys.stderr)
+            errors.append(classify_fetch_error(exc))
+    if feed_states is not None:
+        if len(out) == len(GLOOM_GPU_SLUGS):
+            feed_states["gloom_index"] = make_feed_state(
+                "Gloom Data (`GPU Index & Settle`)",
+                "ok",
+                detail=f"{len(out)}/{len(GLOOM_GPU_SLUGS)} tiers loaded",
+            )
+        elif out:
+            feed_states["gloom_index"] = make_feed_state(
+                "Gloom Data (`GPU Index & Settle`)",
+                "degraded",
+                detail=f"{len(out)}/{len(GLOOM_GPU_SLUGS)} tiers loaded",
+                reason=errors[0][0] if errors else "partial_scrape",
+                retryable=any(r for _, r in errors),
+            )
+        else:
+            feed_states["gloom_index"] = make_feed_state(
+                "Gloom Data (`GPU Index & Settle`)",
+                "unavailable",
+                reason=errors[0][0] if errors else "empty_index",
+                retryable=any(r for _, r in errors) if errors else True,
+            )
     return out
 
 
@@ -852,6 +947,174 @@ def _build_pricing_signals(
     return signals
 
 
+def _pct_col_drift(
+    rows: list[dict[str, str]],
+    col: str,
+    *,
+    min_days: int = 14,
+    max_days: int = 65,
+    target_days: int = 30,
+) -> float | None:
+    """Compute ~30D % drift for a dated CSV column using the nearest prior row inside [min_days, max_days]."""
+    pts: list[tuple[dt.date, float]] = []
+    for r in rows:
+        ds = str(r.get("date") or "").strip()[:10]
+        v = parse_float(r.get(col))
+        if not ds or v is None or v <= 0:
+            continue
+        try:
+            pts.append((dt.date.fromisoformat(ds), v))
+        except ValueError:
+            continue
+    if len(pts) < 2:
+        return None
+    pts.sort(key=lambda x: x[0])
+    lat_d, lat_v = pts[-1]
+    cands = [
+        (abs((lat_d - d).days - target_days), d, v)
+        for d, v in pts[:-1]
+        if min_days <= (lat_d - d).days <= max_days
+    ]
+    if not cands:
+        return None
+    _, _pd, prev_v = min(cands, key=lambda x: x[0])
+    if prev_v <= 0:
+        return None
+    return round(((lat_v / prev_v) - 1.0) * 100.0, 1)
+
+
+def evaluate_gpu_collateral_regime(
+    gloom_index: dict[str, dict[str, Any]],
+    history_rows: list[dict[str, str]],
+    market_rows: list[dict[str, str]],
+) -> dict[str, Any]:
+    """Classify GPU rental collateral regime per docs/specs/pm-decision-framework.md §4.1."""
+    settle_drifts: list[float] = []
+    settle_cols = (("settle_b300", "B300"), ("settle_b200", "B200"), ("settle_h100", "H100 SXM"))
+    valid_hist_days = sum(1 for r in history_rows if any(parse_float(r.get(c)) for c, _ in settle_cols))
+    if valid_hist_days >= 5:
+        for col, _lbl in settle_cols:
+            d = _pct_col_drift(history_rows, col, min_days=5, max_days=65, target_days=30)
+            if d is not None:
+                settle_drifts.append(d)
+    if not settle_drifts and market_rows:
+        for col in ("b300_idx", "b200_idx", "h100_idx"):
+            d = _pct_col_drift(market_rows, col, min_days=14, max_days=65, target_days=30)
+            if d is not None:
+                settle_drifts.append(d)
+
+    lts_vals: list[float] = []
+    has_gloom_data = False
+    for gpu_key in ("B300", "B200", "H100 SXM"):
+        gd = gloom_index.get(gpu_key) or {}
+        lat = gd.get("latest")
+        st = gd.get("settle_latest")
+        if lat is not None and lat > 0:
+            has_gloom_data = True
+        if st is not None and st > 0:
+            has_gloom_data = True
+            if lat is not None and lat > 0:
+                lts_vals.append(round(((st / lat) - 1.0) * 100.0, 1))
+
+    worst_drift = min(settle_drifts) if settle_drifts else None
+    worst_lts = min(lts_vals) if lts_vals else None
+
+    if not has_gloom_data and not settle_drifts:
+        return {
+            "regime": "DATA UNAVAILABLE",
+            "detail": "Freeze new ai_neocloud adds (fail-closed) — Gloom index/settle and history drifts unavailable.",
+            "impaired": False,
+            "worst_drift_pct": None,
+            "worst_lts_pct": None,
+        }
+
+    parts: list[str] = []
+    if worst_drift is not None:
+        parts.append(f"worst ~30D drift {worst_drift:+.1f}%")
+    if worst_lts is not None:
+        parts.append(f"worst List→Settle {worst_lts:+.1f}%")
+    metric_s = " · ".join(parts) if parts else "building ≥5d clearing-settle history"
+
+    if (worst_drift is not None and worst_drift <= -8.0) or (worst_lts is not None and worst_lts <= -30.0):
+        return {
+            "regime": "IMPAIRED — 0.75x NEOCLOUD HAIRCUT",
+            "detail": f"Apply 0.75× `ai_neocloud` sub-cap haircut ({metric_s}; triggers at drift ≤ -8% or List→Settle ≤ -30%).",
+            "impaired": True,
+            "worst_drift_pct": worst_drift,
+            "worst_lts_pct": worst_lts,
+        }
+    if (worst_drift is not None and worst_drift <= -5.0) or (worst_lts is not None and worst_lts <= -20.0):
+        return {
+            "regime": "SOFTENING — WATCH",
+            "detail": f"Collateral softening ({metric_s}); watch -8% drift / -30% List→Settle impairment threshold.",
+            "impaired": False,
+            "worst_drift_pct": worst_drift,
+            "worst_lts_pct": worst_lts,
+        }
+    return {
+        "regime": "STABLE / FIRM",
+        "detail": f"No collateral impairment detected ({metric_s}).",
+        "impaired": False,
+        "worst_drift_pct": worst_drift,
+        "worst_lts_pct": worst_lts,
+    }
+
+
+def _derive_default_feed_states(
+    nebius: dict[str, Any],
+    coreweave: dict[str, Any],
+    lambda_data: dict[str, Any],
+    runpod: dict[str, Any],
+    vast: dict[str, Any],
+    gloom_index: dict[str, Any],
+    news: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    return {
+        "gloom_index": make_feed_state(
+            "Gloom Data (`GPU Index & Settle`)",
+            "ok" if len(gloom_index) == len(GLOOM_GPU_SLUGS) else ("degraded" if gloom_index else "unavailable"),
+            detail=f"{len(gloom_index)}/{len(GLOOM_GPU_SLUGS)} tiers loaded" if gloom_index else "",
+            reason="" if gloom_index else "unavailable",
+        ),
+        "nebius": make_feed_state(
+            "Nebius (`nebius.com/prices`)",
+            "ok" if nebius else "unavailable",
+            detail=f"{len(nebius)} GPU tiers" if nebius else "",
+            reason="" if nebius else "unavailable",
+        ),
+        "coreweave": make_feed_state(
+            "CoreWeave (`coreweave.com/pricing`)",
+            "ok" if coreweave else "unavailable",
+            detail=f"{len(coreweave)} GPU tiers" if coreweave else "",
+            reason="" if coreweave else "unavailable",
+        ),
+        "lambda": make_feed_state(
+            "Lambda (`lambda.ai/pricing`)",
+            "ok" if (lambda_data.get("on_demand") or lambda_data.get("reserved")) else "unavailable",
+            detail=f"{len(lambda_data.get('on_demand') or {})} OD" if lambda_data.get("on_demand") else "",
+            reason="" if (lambda_data.get("on_demand") or lambda_data.get("reserved")) else "unavailable",
+        ),
+        "runpod": make_feed_state(
+            "RunPod (`GraphQL`)",
+            "ok" if runpod else "unavailable",
+            detail=f"{len(runpod)} GPU types" if runpod else "",
+            reason="" if runpod else "unavailable",
+        ),
+        "vast": make_feed_state(
+            "Vast.ai (`Spot Bundles`)",
+            "ok" if vast else "unavailable",
+            detail=f"{len(vast)} GPU groups" if vast else "",
+            reason="" if vast else "unavailable",
+        ),
+        "gpu_news": make_feed_state(
+            "Google News RSS (`GPU Pricing`)",
+            "ok" if news else "degraded",
+            detail=f"{len(news)} headlines" if news else "",
+            reason="" if news else "no_matching_headlines",
+        ),
+    }
+
+
 def build_markdown(
     nebius: dict[str, dict[str, float | None]],
     coreweave: dict[str, dict[str, float | None]],
@@ -865,8 +1128,20 @@ def build_markdown(
     history_rows: list[dict[str, str]],
     now_utc: dt.datetime,
     chart_url: str | None = None,
+    feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> str:
     now_hkt = now_utc.astimezone(HKT)
+    collateral = evaluate_gpu_collateral_regime(gloom_index, history_rows, market_rows)
+    resolved_states = (
+        feed_states
+        if feed_states is not None
+        else _derive_default_feed_states(nebius, coreweave, lambda_data, runpod, vast, gloom_index, news)
+    )
+    provenance_md = render_feed_provenance_markdown(
+        resolved_states,
+        preferred_order=FEED_PROVENANCE_ORDER,
+        heading="### Feed Provenance & Health",
+    ).strip()
     overview_rows = [
         {
             "gpu": row["gpu"],
@@ -889,6 +1164,8 @@ def build_markdown(
     return render_template(
         "gpu_rent_report.md.j2",
         now_hkt_str=now_hkt.strftime("%Y-%m-%d %H:%M HKT"),
+        collateral=collateral,
+        provenance_md=provenance_md,
         chart_url=chart_url,
         market_rows_count=len(market_rows),
         history_rows_count=len(history_rows),
@@ -919,25 +1196,38 @@ def main() -> int:
     hkt = dt.timezone(dt.timedelta(hours=8))
     date_str = now_utc.astimezone(hkt).date().isoformat()
 
+    def _wrap(fn: Any, *fn_args: Any, **fn_kwargs: Any) -> Any:
+        def _call() -> tuple[Any, dict[str, dict[str, Any]]]:
+            fs: dict[str, dict[str, Any]] = {}
+            return fn(*fn_args, feed_states=fs, **fn_kwargs), fs
+        return _call
+
+    def _fetch_gloom_pair() -> tuple[tuple[dict[str, dict[str, Any]], list[dict[str, Any]]], dict[str, dict[str, Any]]]:
+        fs: dict[str, dict[str, Any]] = {}
+        return (fetch_gloom_gpu_index(feed_states=fs), fetch_gloom_overview()), fs
+
     fetched = run_parallel(
         {
-            "nebius": fetch_nebius_prices,
-            "coreweave": fetch_coreweave_prices,
-            "lambda_data": fetch_lambda_prices,
-            "runpod": fetch_runpod_prices,
-            "vast": fetch_vast_spot_prices,
-            "gloom": lambda: (fetch_gloom_gpu_index(), fetch_gloom_overview()),
-            "news": lambda: fetch_gpu_pricing_news(limit=5),
+            "nebius": _wrap(fetch_nebius_prices),
+            "coreweave": _wrap(fetch_coreweave_prices),
+            "lambda_data": _wrap(fetch_lambda_prices),
+            "runpod": _wrap(fetch_runpod_prices),
+            "vast": _wrap(fetch_vast_spot_prices),
+            "gloom": _fetch_gloom_pair,
+            "news": _wrap(fetch_gpu_pricing_news, limit=5),
         },
         max_workers=7,
     )
-    nebius = fetched["nebius"]
-    coreweave = fetched["coreweave"]
-    lambda_data = fetched["lambda_data"]
-    runpod = fetched["runpod"]
-    vast = fetched["vast"]
-    gloom_index, gloom_overview = fetched["gloom"]
-    news = fetched["news"]
+    nebius, fs_nb = fetched["nebius"]
+    coreweave, fs_cw = fetched["coreweave"]
+    lambda_data, fs_lam = fetched["lambda_data"]
+    runpod, fs_rp = fetched["runpod"]
+    vast, fs_va = fetched["vast"]
+    (gloom_index, gloom_overview), fs_gl = fetched["gloom"]
+    news, fs_news = fetched["news"]
+    feed_states: dict[str, dict[str, Any]] = {}
+    for sub in (fs_nb, fs_cw, fs_lam, fs_rp, fs_va, fs_gl, fs_news):
+        feed_states.update(sub)
 
     history_rows = update_history_csv(
         Path(args.history), date_str, nebius, coreweave, lambda_data, runpod, vast, gloom_index
@@ -963,6 +1253,7 @@ def main() -> int:
         history_rows,
         now_utc,
         chart_url=chart_url,
+        feed_states=feed_states,
     )
 
     if args.output:

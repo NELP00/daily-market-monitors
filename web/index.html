@@ -102,6 +102,10 @@
             <span class="muted small">Cash ($ USD):</span>
             <input id="cashUsdInput" type="number" step="100" value="0" placeholder="0" aria-label="Cash balance in USD (local only)" />
           </label>
+          <label class="cash-input-wrap" for="peakNavUsdInput" title="Optional 20D Peak NAV in USD for client-side drawdown circuit breaker checks (in-memory only, never saved)">
+            <span class="muted small">20D Peak NAV ($ USD):</span>
+            <input id="peakNavUsdInput" type="number" step="100" value="" placeholder="Optional" aria-label="20-day peak NAV in USD (in-memory only)" />
+          </label>
           <button id="loadDemoBtn" class="btn-secondary">Load Sample Portfolio</button>
           <label class="btn-primary file-btn">
             Upload IBKR CSV

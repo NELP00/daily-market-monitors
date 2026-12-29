@@ -97,7 +97,9 @@ Evaluated strictly top-to-bottom (first match wins):
 ### 3.3 Dual-Venue FOMC Probability Reconciliation
 - Primary venue: Kalshi FOMC binary event contracts (`fetch_fomc_probabilities`).
 - Cross-check venue: Polymarket FOMC markets (`parse_polymarket_fomc_payload`, `fetch_polymarket_fomc_odds`), including malformed JSON and HTTP-error provenance isolation.
-- `compare_venue_odds` computes per-meeting probability divergence across venues so thin-book or stale pricing flags visibly rather than silently distorting `baseCase` or `implied_terminal`.
+- `compare_venue_odds` computes per-meeting probability divergence across venues; whenever any meeting is `divergent`, `_render_executive_snapshot` emits a `> **Venue Divergence Alert:**` banner directly below `> **Desk Stance:**`.
+- **Cross-Monitor Credit-Stress Handoff (`read_prior_credit_stress`):** `--ai-credit-csv` (default `data/ai-credit-history.csv`) checks the latest fresh row (`<= 7d` vs `us_market_date(now_utc)`) for `ACUTE STRESS`/`HYPERSCALER CONTAGION`, `SYSTEMIC HYPERSCALER CONTAGION`, or spread breaches (`ORCL >= 400`, `CRWV >= 1300`, `hyperscaler >= 85`, `CCC >= 1000`) and passes `credit_stress` into `classify_rates_regime` (flipping `<= -50 bp` cuts to `EASING / RECESSIONARY FLIGHT-TO-SAFETY`).
+- **US-Market-Date Fallback:** When `treasury` is unavailable, `overlay["date"]` falls back to `us_market_date(now_utc).isoformat()` (rather than HKT calendar date).
 
 ---
 
@@ -168,4 +170,5 @@ Free public data cannot observe live CME FedWatch SOFR futures order-book depth,
 | Polymarket parsing & Kalshi divergence | `test_parse_polymarket_fomc_payload_and_divergence` in [`test_monitor_fedwatch.py`](../../../tests/python/monitors/test_monitor_fedwatch.py) |
 | Polymarket malformed/HTTP error provenance | `test_polymarket_malformed_and_http_error_provenance` in [`test_monitor_fedwatch.py`](../../../tests/python/monitors/test_monitor_fedwatch.py) |
 | Markdown v2 structure, provenance, SVG & Coverage Boundary | `test_build_markdown_v2_polymarket_provenance_and_svg` in [`test_monitor_fedwatch.py`](../../../tests/python/monitors/test_monitor_fedwatch.py) |
+| Prior AI credit stress handoff, Venue Divergence Alert & US market date fallback | `test_p2_credit_stress_venue_alert_and_market_date` in [`test_monitor_fedwatch.py`](../../../tests/python/monitors/test_monitor_fedwatch.py) |
 | `web/server.js` summary regexes (6 fields) | `node tests/web/check_summary_contract.js` |

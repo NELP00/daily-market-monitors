@@ -28,8 +28,12 @@ public sealed class ConsoleReportRenderer
         sb.AppendLine($"  Short Exposure:          {FormatMoney(report.ShortExposureBase, ccy),18}   ({SafePercent(report.ShortExposureBase, report.NetLiquidation),6:F2}% of NAV)");
         sb.AppendLine($"  Gross Exposure:          {FormatMoney(report.GrossExposureBase, ccy),18}   (Gross Leverage: {report.GrossLeverage:F2}x)");
         sb.AppendLine($"  Net Exposure:            {FormatMoney(report.NetExposureBase, ccy),18}   ({report.NetExposurePercent,6:F2}% of NAV)");
+        sb.AppendLine($"  Delta-Adj Gross:         {FormatMoney(report.DeltaAdjustedGrossExposureBase, ccy),18}   ({SafePercent(report.DeltaAdjustedGrossExposureBase, report.NetLiquidation),6:F2}% of NAV)");
+        sb.AppendLine($"  Delta-Adj Net:           {FormatMoney(report.DeltaAdjustedNetExposureBase, ccy),18}   ({SafePercent(report.DeltaAdjustedNetExposureBase, report.NetLiquidation),6:F2}% of NAV)");
+        sb.AppendLine($"  Long Option Premium:     {FormatMoney(report.LongOptionPremiumBase, ccy),18}   ({SafePercent(report.LongOptionPremiumBase, report.NetLiquidation),6:F2}% of NAV)");
         sb.AppendLine($"  Total Unrealized P&L:    {FormatSignedMoney(report.TotalUnrealizedPnlBase, ccy),18}");
         sb.AppendLine($"  Positions:               {report.Positions.Count,18}   (Top 5: {report.Top5ConcentrationPercent:F1}%, Top 10: {report.Top10ConcentrationPercent:F1}%, Eff. N: {report.EffectivePositionCount:F1})");
+        sb.AppendLine($"  Underlying Eff. N / HHI: {report.EffectiveUnderlyingCount,18:F2}   (HHI: {report.UnderlyingHerfindahlIndex:F4})");
         sb.AppendLine();
 
         // 2. Asset Class Allocation

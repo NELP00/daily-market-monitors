@@ -1,6 +1,6 @@
 # Portfolio-Level PM & Trader Decision Specification
 
-**Document Version:** `1.2`  
+**Document Version:** `1.3`  
 **Effective Date:** `2026-12-29`  
 **Status:** Normative cross-monitor decision, capital-allocation, trade-lifecycle, and client-side IBKR reconciliation specification  
 **Companion Domain Specs:**
@@ -222,7 +222,7 @@ Daily scores oscillate around discrete band boundaries (e.g., `-3` vs. `-2`). Ri
 | **Slow Re-Risk (Upgrade)** | Moving up to a higher book, theme, or single-name sizing band | Require **`2` consecutive daily runs** in the higher band **AND** either a **`>= 1`-point score buffer** past the cutoff (deadband) or explicit clearance of the triggering event/cap (e.g., post-earnings `delta == -1`, `VIX/VIX3M < 0.95` for 2 consecutive sessions). |
 | **Rebalance Drift Deadband** | Small mark-to-market drift around `W_target(i)` | **Skip rebalance trade** when `|W_current - W_target| < max(1.0% NAV, 20% of W_target)` to suppress churn and thin-tape slippage. |
 
-*(Live enforcement: [`evaluate_hysteresis`](../../scripts/common/analytics.py) executes across prior dated CSV rows in both [`monitor_positioning.py`](../../scripts/monitors/monitor_positioning.py) and [`monitor_stock.py`](../../scripts/monitors/monitor_stock.py) — with `sizing_score` persisted in `stocks-history.csv` — emitting `> **Hysteresis / Confirmation:**` banners directly in published briefings.)*
+*(Live enforcement: [`evaluate_hysteresis`](../../scripts/common/analytics.py) executes across prior dated CSV rows in [`monitor_positioning.py`](../../scripts/monitors/monitor_positioning.py), [`monitor_ai_credit.py`](../../scripts/monitors/monitor_ai_credit.py), [`monitor_cybersecurity.py`](../../scripts/monitors/monitor_cybersecurity.py), and [`monitor_stock.py`](../../scripts/monitors/monitor_stock.py) — with `sizing_score` persisted in `stocks-history.csv` — emitting `> **Hysteresis / Confirmation:**` banners directly in published briefings.)*
 
 ---
 
@@ -361,6 +361,6 @@ Even when all 6 daily monitors are green (`OK`), this decision framework **canno
 | **`INV-PM-9`** | **Dual-Scale IBKR Reconciliation:** Reconciling across [`web/app.js`](../../web/app.js) (`hhi` `0..10,000`, CSV `CASH` + `#cashUsdInput` NAV, `FXRateToBase`, delta-adjusted Gross/Net, live compliance box) and [`PortfolioAnalyzer.cs`](../../src/IbkrPortfolioAnalyzer/Analysis/PortfolioAnalyzer.cs) (`UnderlyingHerfindahlIndex` `0..1`, `DeltaAdjusted*`, `LongOptionPremiumBase`, `NetLiquidation`) keeps underlying-grouped concentration and Cash `% NAV` aligned. | Section 8, `tests/web/test_portfolio_reconciliation.js` & `PortfolioAnalyzerTests.cs`. |
 | **`INV-PM-10`** | **Tier C Governance & Spec Indexing:** All discretionary parameters carry explicit Tier C disclosure (not backtested), and this spec remains indexed in `docs/README.md` with valid relative links. | `python3 scripts/ops/verify_gates.py` (`architecture-and-docs`). |
 
-### 11.4 Client-Side Compliance Overlay (Live as of `v1.2`)
+### 11.4 Client-Side Compliance Overlay (Live as of `v1.3`)
 
-As of `v1.2`, [`web/app.js`](../../web/app.js) implements the **100% client-side compliance overlay** (`#pmComplianceBox`, `#cashUsdInput`, `#portfolioWarnings`), joining public `/api/reports` summary directives (`positioning`, `fedwatch`, `ai-credit`, and watchlist stocks) with browser-parsed IBKR CSV holdings to display live Cash/FX-normalized `nav`, delta-adjusted Gross/Net/Cash `% NAV`, Level 1 / Level 2 / Level 3 limits, `INV-PM-7` option premium caps, and `INV-PM-3/8` held-name veto flags without ever transmitting brokerage data off-device. Remaining future enhancements: live `W_target(i)` vol-sizing targets per held ticker and automated trailing 20-session NAV drawdown tracking.
+As of `v1.3`, [`web/app.js`](../../web/app.js) implements the full **100% client-side compliance overlay** (`#pmComplianceBox`, `#cashUsdInput`, in-memory `#peakNavUsdInput`, `#portfolioWarnings`), joining public `/api/reports` summary directives (`positioning`, `fedwatch`, `ai-credit`, `gpu-rent`, `cybersecurity`, and watchlist stocks) with browser-parsed IBKR CSV holdings to display live Cash/FX-normalized `nav`, delta-adjusted Gross/Net/Cash `% NAV`, Level 1 / Level 2 / Level 3 cluster caps (AI/Power + `11.25%` GPU-impaired neocloud sub-cap, Cyber, Rates/Housing), non-USD FX exposure cap (`<= 15%`), `INV-PM-7` option premium caps + `<= 14 DTE` pin-risk warnings, `INV-PM-3/8` held-name veto flags, in-memory 20D Peak NAV drawdown circuit breakers (`-5% / -8% / -12%`), and per-ticker `W_target(i)` + drift deadband sizing guides — without ever transmitting brokerage data off-device or persisting dollar NAV/cash/`peakNavUsd` in `localStorage`. Remaining future enhancement: optional opt-in client-only historical NAV curve upload (never stored server-side).

@@ -51,6 +51,7 @@ python3 scripts/ops/verify_gates.py
 # Web dashboard syntax + Markdown -> dashboard summary contract (runs the real extractSummaryMetrics)
 node --check web/server.js && node --check web/app.js
 node tests/web/check_summary_contract.js
+node tests/web/test_portfolio_reconciliation.js
 
 # C# unit tests
 dotnet test --nologo

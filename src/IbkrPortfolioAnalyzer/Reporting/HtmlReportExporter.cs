@@ -54,8 +54,13 @@ public sealed class HtmlReportExporter
         sb.AppendLine("  <div class=\"kpis\">");
         AppendKpi(sb, "Net Liquidation (NAV)", $"{FormatNum(report.NetLiquidation)} {ccy}", $"{report.Positions.Count} open positions");
         AppendKpi(sb, "Net / Gross Exposure", $"{report.NetExposurePercent:F1}% / {report.GrossLeverage:F2}x", $"Long {FormatNum(report.LongExposureBase)} | Short {FormatNum(report.ShortExposureBase)}");
+        decimal dGrossPct = report.NetLiquidation != 0m ? (report.DeltaAdjustedGrossExposureBase / report.NetLiquidation) * 100m : 0m;
+        decimal dNetPct = report.NetLiquidation != 0m ? (report.DeltaAdjustedNetExposureBase / report.NetLiquidation) * 100m : 0m;
+        decimal optPremPct = report.NetLiquidation != 0m ? (report.LongOptionPremiumBase / report.NetLiquidation) * 100m : 0m;
+        AppendKpi(sb, "Delta-Adj Gross / Net", $"{dGrossPct:F1}% / {dNetPct:F1}%", $"Long Opt Prem: {FormatNum(report.LongOptionPremiumBase)} {ccy} ({optPremPct:F1}% NAV)");
         AppendKpi(sb, "Total Cash", $"{FormatNum(report.TotalCashBase)} {ccy}", $"{(report.NetLiquidation != 0m ? (report.TotalCashBase / report.NetLiquidation) * 100m : 0m):F1}% of NAV");
         AppendKpi(sb, "Unrealized P&L", $"{(report.TotalUnrealizedPnlBase >= 0m ? "+" : "")}{FormatNum(report.TotalUnrealizedPnlBase)} {ccy}", $"Top 5 Conc: {report.Top5ConcentrationPercent:F1}% | Eff. N: {report.EffectivePositionCount:F1}", report.TotalUnrealizedPnlBase >= 0m ? "pos" : "neg");
+        AppendKpi(sb, "Underlying Eff. N / HHI", $"{report.EffectiveUnderlyingCount:F2}", $"Underlying HHI: {report.UnderlyingHerfindahlIndex:F4} ({report.UnderlyingExposures.Count} underlyings)");
         sb.AppendLine("  </div>");
 
         // Allocation charts
@@ -69,7 +74,7 @@ public sealed class HtmlReportExporter
         sb.AppendLine("  <div class=\"card\">");
         sb.AppendLine("    <h2>All Holdings</h2>");
         sb.AppendLine("    <table>");
-        sb.AppendLine($"      <thead><tr><th>Symbol</th><th>Name</th><th>Asset Class</th><th>Sector</th><th>CCY</th><th class=\"num\">Qty</th><th class=\"num\">Value ({ccy})</th><th class=\"num\">% NAV</th><th class=\"num\">Unrl P&amp;L ({ccy})</th></tr></thead>");
+        sb.AppendLine($"      <thead><tr><th>Symbol</th><th>Name</th><th>Asset Class</th><th>Sector</th><th>CCY</th><th class=\"num\">Qty</th><th class=\"num\">Value ({ccy})</th><th class=\"num\">Delta-Adj ({ccy})</th><th class=\"num\">% NAV</th><th class=\"num\">Unrl P&amp;L ({ccy})</th></tr></thead>");
         sb.AppendLine("      <tbody>");
         foreach (var p in report.Positions)
         {
@@ -82,6 +87,7 @@ public sealed class HtmlReportExporter
                 $"<td>{WebUtility.HtmlEncode(p.Currency)}</td>" +
                 $"<td class=\"num\">{p.Quantity.ToString("N2", CultureInfo.InvariantCulture)}</td>" +
                 $"<td class=\"num\">{FormatNum(p.MarketValueBase)}</td>" +
+                $"<td class=\"num\">{FormatNum(p.DeltaAdjustedExposureBase)}</td>" +
                 $"<td class=\"num\">{p.WeightOfNavPercent:F2}%</td>" +
                 $"<td class=\"num {pnlClass}\">{(p.UnrealizedPnlBase >= 0m ? "+" : "")}{FormatNum(p.UnrealizedPnlBase)}</td></tr>");
         }

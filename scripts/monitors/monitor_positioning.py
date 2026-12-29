@@ -701,18 +701,26 @@ def recommend_hedge_structure(
     vrp: float | None = None,
 ) -> str:
     """Deterministic vol-surface-aware institutional hedge expression (spec: docs/specs/positioning/vol-options.md)."""
+    if all(v is None for v in (vix, vix_ratio, vvix, skew, cor1m, vrp)):
+        return "Hold existing hedges — vol-surface feeds unavailable; verify live VIX/SKEW before sizing new options"
     if (vix_ratio is not None and vix_ratio >= 1.00) or (vix is not None and vix >= 25.0):
         return (
             "Monetize / roll existing hedges — avoid paying peak backwardation vol; "
             "use put-spread collars or call overwrites rather than fresh naked puts"
         )
     if vrp is not None and vrp <= -2.0 and (vix is None or vix < 22.0):
-        wing = (
-            "use ATM/25Δ `SPX`/`QQQ` put spreads (sell rich OTM wing as `SKEW` >= 145) + `VIX` call spreads"
-            if (skew is not None and skew >= 145.0)
-            else "own outright ATM/25Δ `SPX`/`QQQ` puts or calendar put spreads"
-        )
+        allow_vix_calls = vvix is None or vvix < 110.0
+        if skew is not None and skew >= 145.0:
+            vix_leg = " + `VIX` call spreads" if allow_vix_calls else " (skip `VIX` calls with elevated `VVIX`)"
+            wing = f"use ATM/25Δ `SPX`/`QQQ` put spreads (sell rich OTM wing as `SKEW` >= 145){vix_leg}"
+        else:
+            wing = "own outright ATM/25Δ `SPX`/`QQQ` puts or calendar put spreads"
         return f"Negative VRP ({vrp:+.1f} pts: VIX below realized vol) — index gamma is underpriced; {wing}"
+    if vvix is not None and vvix >= 115.0:
+        return (
+            f"Elevated vol-of-vol (`VVIX` {vvix:.1f}) — use defined-risk `SPX`/`QQQ` put spreads or collars; "
+            "avoid buying expensive `VIX` calls"
+        )
     if skew is not None and skew >= 145.0:
         vix_leg = (
             " or `VIX` call spreads (exploiting depressed `VVIX` < 90)"

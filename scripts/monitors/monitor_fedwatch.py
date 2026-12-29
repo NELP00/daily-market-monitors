@@ -48,7 +48,7 @@ from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.svg import render_svg_document
 from scripts.common.tauric import TAURIC_MAX_BYTES, fetch_tauric_move_series
 from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
-from scripts.common.time_utils import HKT
+from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -1008,6 +1008,46 @@ def classify_rates_regime(
     )
 
 
+def read_prior_credit_stress(
+    csv_path: Path,
+    *,
+    ref_date: dt.date | None = None,
+    max_age_days: int = 7,
+) -> bool:
+    """Return True if the latest fresh row of ai-credit-history.csv flags credit stress."""
+    if not csv_path.exists():
+        return False
+    try:
+        with csv_path.open("r", encoding="utf-8", newline="") as f:
+            rows = [r for r in csv.DictReader(f) if (r.get("date") or "").strip()]
+    except (OSError, csv.Error, ValueError):
+        return False
+    if not rows:
+        return False
+    latest = max(rows, key=lambda r: (r.get("date") or "").strip()[:10])
+    d_str = (latest.get("date") or "").strip()[:10]
+    if ref_date is not None:
+        age = iso_date_age_days(d_str, ref_date, clamp_non_negative=True)
+        if age is None or age > max_age_days:
+            return False
+    regime = (latest.get("stress_regime") or "").strip().upper()
+    stage = (latest.get("transmission_stage") or "").strip().upper()
+    if regime in ("ACUTE STRESS", "HYPERSCALER CONTAGION"):
+        return True
+    if stage == "SYSTEMIC HYPERSCALER CONTAGION":
+        return True
+    orcl = _common_parse_float(latest.get("orcl_5y_bp") or "")
+    crwv = _common_parse_float(latest.get("crwv_5y_bp") or "")
+    hyp = _common_parse_float(latest.get("hyperscaler_bond_5y_bp") or "")
+    ccc = _common_parse_float(latest.get("tauric_ccc_oas_bp") or "")
+    return (
+        (orcl is not None and orcl >= 400.0)
+        or (crwv is not None and crwv >= 1300.0)
+        or (hyp is not None and hyp >= 85.0)
+        or (ccc is not None and ccc >= 1000.0)
+    )
+
+
 def fetch_fed_news(
     limit: int = 6,
     *,
@@ -1325,17 +1365,29 @@ def _render_executive_snapshot(
     treasury: dict[str, Any] | None,
     move_data: dict[str, Any] | None,
     chart_url: str,
+    venue_cmp: dict[str, dict[str, Any]] | None = None,
 ) -> list[str]:
     lines: list[str] = [
         f"## FedWatch & US Rates Daily Briefing — {now_hkt.strftime('%Y-%m-%d %H:%M HKT')}",
         "",
         f"**Rates Regime: `{regime}`**",
         f"> **Desk Stance:** {stance}",
+    ]
+    if venue_cmp:
+        div_labels = [c["label"] for c in venue_cmp.values() if c.get("divergent")]
+        if div_labels:
+            labels_str = ", ".join(div_labels[:4])
+            if len(div_labels) > 4:
+                labels_str += f" (+{len(div_labels) - 4} more)"
+            lines.append(
+                f"> **Venue Divergence Alert:** Kalshi vs. Polymarket diverge on {labels_str} — verify against SOFR/OIS curve before sizing rate bets."
+            )
+    lines.extend([
         "",
         "### Executive Rates & Liquidity Snapshot",
         "| Pillar | Live Signal | Institutional Read |",
         "| :--- | :--- | :--- |",
-    ]
+    ])
     if effr is not None:
         tgt_s = f"Target **{t_low:.2f}%–{t_high:.2f}%**" if (t_low is not None and t_high is not None) else ""
         term_s = (
@@ -1590,6 +1642,7 @@ def build_markdown(
     polymarket: list[dict[str, Any]] | None = None,
     move_data: dict[str, Any] | None = None,
     feed_states: dict[str, dict[str, Any]] | None = None,
+    credit_stress: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     now_hkt = now_utc.astimezone(HKT)
     plumbing = plumbing or {}
@@ -1626,6 +1679,7 @@ def build_markdown(
     regime, stance = classify_rates_regime(
         y10, real10, be10, fwd5y5y, peak_cum_bps, y2_mom,
         move_spot=(move_data or {}).get("spot"),
+        credit_stress=credit_stress,
     )
 
     lines: list[str] = []
@@ -1637,6 +1691,7 @@ def build_markdown(
             rrp_bn=rrp_bn, implied_terminal=implied_terminal, peak_cum_bps=peak_cum_bps,
             peak_label=peak_label, y2=y2, y10=y10, real10=real10, be10=be10,
             fwd5y5y=fwd5y5y, treasury=treasury, move_data=move_data, chart_url=chart_url,
+            venue_cmp=venue_cmp,
         )
     )
     lines.extend(_render_fomc_section(meetings, polymarket, venue_cmp, effr))
@@ -1665,7 +1720,7 @@ def build_markdown(
     lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitors/monitor_fedwatch.py`). Sources: Kalshi (`KXFEDDECISION`), Polymarket (`gamma-api`), U.S. Treasury Nominal & Real (TIPS) curves, NY Fed Markets API (EFFR/SOFR/ON RRP), optional Tauric API (`MOVE`), Finviz, Google News RSS._")
 
     overlay = {
-        "date": treasury["iso_date"] if treasury else now_hkt.strftime("%Y-%m-%d"),
+        "date": treasury["iso_date"] if treasury else us_market_date(now_utc).isoformat(),
         "effr": f"{effr:.2f}" if effr is not None else "",
         "sofr": f"{sofr:.2f}" if sofr is not None else "",
         "rrp_bn": f"{rrp_bn:.2f}" if rrp_bn is not None else "",
@@ -1685,9 +1740,15 @@ def main() -> int:
     parser.add_argument("--history", default="", help="Optional CSV history path (e.g. data/fedwatch-history.csv)")
     parser.add_argument("--chart", default="", help="Optional SVG trend chart path (e.g. data/fedwatch-trend.svg)")
     parser.add_argument("--chart-url", default="", help="Public SVG URL to embed in Markdown")
+    parser.add_argument("--ai-credit-csv", default="data/ai-credit-history.csv", help="Optional prior AI credit history CSV path")
     args = parser.parse_args()
 
     now_utc = dt.datetime.now(dt.timezone.utc)
+    credit_stress = (
+        read_prior_credit_stress(Path(args.ai_credit_csv), ref_date=us_market_date(now_utc))
+        if args.ai_credit_csv
+        else False
+    )
     feed_states: dict[str, dict[str, Any]] = {}
     def _wrap(fn: Any, *args: Any, **kwargs: Any) -> Any:
         def _call() -> tuple[Any, dict[str, dict[str, Any]]]:
@@ -1731,6 +1792,7 @@ def main() -> int:
         polymarket=polymarket,
         move_data=move_data,
         feed_states=feed_states,
+        credit_stress=credit_stress,
     )
 
     if args.history and treasury:

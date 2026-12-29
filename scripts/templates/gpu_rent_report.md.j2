@@ -1,5 +1,7 @@
 ## Cloud GPU Rental Pricing Briefing — {{ now_hkt_str }}
 
+> **Collateral Regime: `{{ collateral.regime }}`** — {{ collateral.detail }}
+
 {% if chart_url %}
 ### Public Market Trend & Nebius Benchmark ({{ market_rows_count }} pts · {{ history_rows_count }}d provider log)
 ![Cloud GPU Rental Price Trend]({{ chart_url }})
@@ -53,6 +55,10 @@
 _No recent headlines found._
 {% endif %}
 
+{% if provenance_md %}
+{{ provenance_md }}
+
+{% endif %}
 ### Coverage Boundary — What Free Public Data Cannot Observe
 {% for line in coverage_boundary %}
 {{ line }}

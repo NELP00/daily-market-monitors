@@ -32,9 +32,10 @@ In `v3`, the scorecard double-penalized flat `ELEVATED` sessions into `DEFENSIVE
   - `SYSTEMIC HYPERSCALER CONTAGION` (`hyp_5y_bp >= 85`)
   - `INFRASTRUCTURE CONTAGION WATCH` (`power_ipp_avg_bp >= 175` or `dc_reit_avg_bp >= 165`)
   - `CONTAINED TO NEOCLOUD / SPV` (default — Tier 1 Hyperscalers/GEV & Tier 2 Power IPPs/DC REITs intact while Tier 3 ORCL/CRWV/OBDC absorb stress).
+- **Asymmetric Hysteresis (`evaluate_hysteresis`):** Evaluates `desk_directive` rank and `credit_stress_score` across prior dated `ai-credit-history.csv` rows (`band_cut = {4: 3.0, 3: 1.0, 2: -2.0, 1: -5.0}`, `fast_derisk` on `ACUTE STRESS`/`HYPERSCALER CONTAGION`/`DATA UNAVAILABLE`/`PARTIAL DATA / VERIFY CDS` or `SYSTEMIC HYPERSCALER CONTAGION`), rendering `> **Hysteresis / Confirmation:**` immediately below `> **Transmission Stage:**`.
 
 ### `INV-AC-WEB-1` — Backward-Compatible Dashboard Summary Contract
 - Preserve all required and optional keys parsed by [`web/server.js`](../../../web/server.js) `extractSummaryMetrics`: `regime`, `orclCds`, `orclWow`, `crwvCds`, `crwvWow`, `creditScore`, `deskDirective`, `orclFordPrem`, `crwvBondPx`.
 
 ## 3. Verification
-- Unit tests `test_wave3_regime_safety_scorecard_directives_and_web_contract`, `test_v4_tauric_oas_history_attribution_jan1_drawdown_gpu_fallback_and_scorecard`, and `test_p0_p1_fail_closed_b300_lts_and_transmission_stage` in [`tests/python/monitors/test_monitor_ai_credit.py`](../../../tests/python/monitors/test_monitor_ai_credit.py) verify all invariants.
+- Unit tests `test_wave3_regime_safety_scorecard_directives_and_web_contract`, `test_v4_tauric_oas_history_attribution_jan1_drawdown_gpu_fallback_and_scorecard`, `test_p0_p1_fail_closed_b300_lts_and_transmission_stage`, and `test_p2_hysteresis_banner_and_fast_derisk` in [`tests/python/monitors/test_monitor_ai_credit.py`](../../../tests/python/monitors/test_monitor_ai_credit.py) verify all invariants.

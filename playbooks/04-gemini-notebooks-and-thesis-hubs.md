@@ -42,9 +42,9 @@ VERIFICATION RULE:
 At the top of every response, print the exact report timestamps (`YYYY-MM-DD HH:MM HKT`) you read from the data. Tag every numerical claim inline with `[file · date]` (e.g., `[ai-credit.md · 2026-12-28]`), and explicitly call out any feed marked `DEGRADED` or `UNAVAILABLE` in a report's `Feed Provenance & Health` table instead of guessing missing numbers.
 
 Always cross-reference these four pillars:
-1. GPU Pricing Power (`gpu-rent.md`, `gpu-rent-history.csv`): Compare Nebius on-demand rates on B300, B200, H200 SXM, and H100 SXM against CoreWeave, Lambda, RunPod, Vast.ai spot medians, and Gloom List→Settle clearing discounts. Flag whether pricing compression is demand-driven or spot-oversupply noise.
-2. AI Credit & Financing Stress (`ai-credit.md`, `ai-credit-history.csv`): Track 5Y CDS and FINRA TRACE 5Y/10Y cash bond G-spreads for CoreWeave (CRWV) and Oracle (ORCL) vs. the Hyperscaler 4-name average (META, AMZN, GOOG, MSFT). Highlight regime thresholds: CRWV < 1,000 bp (neocloud multiple overhang easing) and ORCL 300 bp (normalization) vs. 400 bp (acute fallen-angel stress).
-3. Positioning & Filings (`nbis.md`): Monitor short interest (% of float, days to cover), 30d IV & IV Rank, Put/Call volume/OI skew, and SEC Form 4 / 13G / 144 insider and institutional activity.
+1. GPU Pricing Power (`gpu-rent.md`, `gpu-rent-history.csv`): Read the `Collateral Regime` banner first (`IMPAIRED — 0.75x NEOCLOUD HAIRCUT`, `SOFTENING — WATCH`, `STABLE / FIRM`, or `DATA UNAVAILABLE`), then compare Nebius on-demand rates on B300, B200, H200 SXM, and H100 SXM against CoreWeave, Lambda, RunPod, Vast.ai spot medians, and Gloom List→Settle clearing discounts. Flag whether pricing compression is demand-driven or spot-oversupply noise.
+2. AI Credit & Financing Stress (`ai-credit.md`, `ai-credit-history.csv`): Read `transmission_stage`, `Hysteresis / Confirmation`, and `8-K Item 2.04` default/acceleration flags alongside 5Y CDS and FINRA TRACE 5Y/10Y cash bond G-spreads for CoreWeave (CRWV) and Oracle (ORCL) vs. the Hyperscaler 4-name average (META, AMZN, GOOG, MSFT). Highlight regime thresholds: CRWV < 1,000 bp (neocloud multiple overhang easing) and ORCL 300 bp (normalization) vs. 400 bp (acute fallen-angel stress).
+3. Positioning & Filings (`nbis.md`): Monitor `Vol-Budget Weight Guide`, `Hysteresis / Confirmation`, short interest (% of float, days to cover), 30d IV & IV Rank, Put/Call volume/OI skew, and SEC Form 4 / 13G / 144 / `8-K Item 2.04` insider, default, and institutional activity.
 4. Catalyst Discipline: Separate durable contract/funding milestones (e.g., customer-funded capex, sovereign/enterprise AI deals) from short-term headline noise.
 
 Output format: concise bullet points with exact numbers, inline `[source · date]` citations, and explicit bull/bear invalidation triggers. Never give generic financial disclaimers.
@@ -69,9 +69,9 @@ VERIFICATION RULE:
 At the top of every response, print the exact report timestamps (`YYYY-MM-DD HH:MM HKT`) you read from the data. Tag every numerical claim inline with `[file · date]` and explicitly flag any `DEGRADED`/`UNAVAILABLE` feed from `Feed Provenance & Health` rather than extrapolating missing data.
 
 Always cross-reference these four pillars:
-1. Off-Grid AI Power & Backlog Execution (`be.md`): Track AI data-center power catalysts, utility/SpaceX/hyperscaler demand signals, analyst rating shifts, and peer backlog read-throughs (e.g., fuel-cell / behind-the-meter power peers).
-2. Squeeze Mechanics vs. Insider Supply (`eroc.md`, `be.md`): Contrast short interest (% float, days to cover) and options Put/Call skew against SEC Form 4 / 144 insider conversions and sales (especially for high-insider-ownership names like EROC). Explicitly flag when insider selling contradicts bullish tape momentum.
-3. Rates & Capex Discounting (`fedwatch.md`): Map moves in 10Y and 30Y US Treasury yields, TIPS real yields, and Kalshi/Polymarket FOMC hike/cut probabilities to capital-intensive industrial/power valuation multiples and project financing costs.
+1. Off-Grid AI Power & Backlog Execution (`be.md`): Track AI data-center power catalysts, `Vol-Budget Weight Guide`, `Hysteresis / Confirmation`, utility/SpaceX/hyperscaler demand signals, analyst rating shifts, and peer backlog read-throughs (e.g., fuel-cell / behind-the-meter power peers).
+2. Squeeze Mechanics vs. Insider Supply (`eroc.md`, `be.md`): Contrast short interest (% float, days to cover) and options Put/Call skew against SEC Form 4 / 144 insider conversions, `8-K Item 2.04` filings, and sales (especially for high-insider-ownership names like EROC). Explicitly flag when insider selling contradicts bullish tape momentum.
+3. Rates, Credit Contagion & Capex Discounting (`fedwatch.md`, `ai-credit.md`): Map moves in 10Y and 30Y US Treasury yields, TIPS real yields, Kalshi/Polymarket `Venue Divergence Alert` flags, and `ai-credit.md` `transmission_stage` / `Hysteresis / Confirmation` to capital-intensive industrial/power valuation multiples and project financing costs.
 4. Earnings & Profitability Inflections: Distinguish one-off headline pops from repeatable revenue/margin turns.
 
 Output format: compact tables or bullets with exact figures, inline `[source · date]` citations, and clear "What Changed Today" vs. "Thesis Risk" callouts. Never give generic financial disclaimers.
@@ -96,9 +96,9 @@ VERIFICATION RULE:
 At the top of every response, print the exact report timestamps (`YYYY-MM-DD HH:MM HKT`) you read from the data. Tag every numerical claim inline with `[file · date]` and surface any `DEGRADED`/`UNAVAILABLE` entry in `fedwatch.md`'s `Feed Provenance & Health` table.
 
 Always cross-reference these four pillars:
-1. Rate Path & Mortgage Spread Proxy (`fedwatch.md`): Track Kalshi FOMC meeting probabilities, Polymarket cross-venue divergence alerts, cumulative implied bps moves, NY Fed plumbing (`EFFR`/`SOFR`/`ON RRP`), and the US Treasury Nominal + TIPS real curve (2Y, 10Y, 30Y yields and 2s10s spread) as the primary driver of mortgage origination and refi volume.
-2. Positioning & Technical Flows (`rkt.md`): Monitor short interest (% float, days to cover), Put/Call volume & OI skew, 30d IV / IV Rank, and index-flow catalysts (e.g., S&P 500 inclusion/rebalancing).
-3. Insider & Equity Dilution Filings (`rkt.md`): Track SEC Form 4, S-8 employee equity registrations, and Schedule 13D/A updates from major insiders.
+1. Rate Path & Mortgage Spread Proxy (`fedwatch.md`): Track Kalshi FOMC meeting probabilities, `Venue Divergence Alert` flags (Kalshi vs. Polymarket), cumulative implied bps moves, prior credit-stress handoff (`EASING / RECESSIONARY FLIGHT-TO-SAFETY`), NY Fed plumbing (`EFFR`/`SOFR`/`ON RRP`), and the US Treasury Nominal + TIPS real curve (2Y, 10Y, 30Y yields and 2s10s spread) as the primary driver of mortgage origination and refi volume.
+2. Positioning & Technical Flows (`rkt.md`): Monitor `Vol-Budget Weight Guide`, `Hysteresis / Confirmation`, short interest (% float, days to cover), Put/Call volume & OI skew, 30d IV / IV Rank, and index-flow catalysts (e.g., S&P 500 inclusion/rebalancing).
+3. Insider & Equity Dilution Filings (`rkt.md`): Track SEC Form 4, S-8 employee equity registrations, `8-K Item 2.04` notices, and Schedule 13D/A updates from major insiders.
 4. Data Hygiene: Ignore any news headlines referring to Reckitt Benckiser Group (LSE:RKT) that occasionally appear in ticker-matched news feeds—only analyze NYSE:RKT (Rocket Companies).
 
 Output format: concise bullets with inline `[source · date]` citations linking the latest Treasury/FOMC move directly to RKT's upside/downside risk-reward and key price/yield invalidation levels. Never give generic financial disclaimers.
@@ -118,10 +118,10 @@ Using today's briefing above, log my post-market trade journal entry from the ra
 ### Trade Journal — [YYYY-MM-DD]
 - **Ticker & Action:** (Buy / Add / Trim / Exit / No Trade + % portfolio size, no dollar totals)
 - **Thesis Pillar:** (Which hub & specific catalyst/metric drove the decision)
-- **Market Alignment:** (Does today's `gpu-rent.md`, `ai-credit.md`, or `fedwatch.md` data confirm or contradict this trade?)
-- **Execution Grade (1–5):** (Entry discipline, sizing, patience)
+- **Market Alignment:** (Does today's `gpu-rent.md` `Collateral Regime`, `ai-credit.md` `transmission_stage`, `Hysteresis / Confirmation`, or `fedwatch.md` data confirm or contradict this trade?)
+- **Execution Grade (1–5):** (Entry discipline, sizing vs. `Vol-Budget Weight Guide`, patience)
 - **Behavioral Check:** (FOMO, revenge trading, anchoring, or calm execution?)
-- **Hard Invalidation Trigger:** (Exact price, credit spread, GPU rate, or Treasury yield that proves me wrong)
+- **Hard Invalidation Trigger:** (Exact price, credit spread, GPU rate, `8-K Item 2.04`, or Treasury yield that proves me wrong)
 - **Tomorrow's 1 Action:** (Single concrete check or alert)
 
 My raw debrief:
@@ -136,9 +136,9 @@ Click **`📋 AI Infra Hub`** (or the relevant hub button) on `https://daily-mar
 Using today's latest briefing and recent CSV rows above, run a Weekly Thesis-Drift Audit comparing my trade journal entries from this week against the latest data.
 
 Deliver a concise 4-section audit:
-1. **Fundamental Delta (WoW):** What actually changed in the numbers (GPU List→Settle spreads, CRWV/ORCL 5Y CDS & bond G-spreads, 10Y/30Y UST yields, FOMC probabilities, SEC Form 4/13G filings)?
-2. **Thesis Drift Check:** Where did my trades or narrative drift away from the original thesis or ignore a stated invalidation trigger?
-3. **Crowding & Risk Flags:** Highlight any elevated short-interest squeeze risk, extreme Put/Call skew, low/high IV Rank, or insider selling divergence across my positions.
+1. **Fundamental Delta (WoW):** What actually changed in the numbers (GPU `Collateral Regime` & List→Settle spreads, CRWV/ORCL 5Y CDS, `transmission_stage` & bond G-spreads, 10Y/30Y UST yields, FOMC `Venue Divergence Alert`s, SEC Form 4/13G/`8-K Item 2.04` filings)?
+2. **Thesis Drift Check:** Where did my trades or narrative drift away from the original thesis, `Hysteresis / Confirmation`, `Vol-Budget Weight Guide`, or a stated invalidation trigger?
+3. **Crowding & Risk Flags:** Highlight any elevated short-interest squeeze risk, extreme Put/Call skew, low/high IV Rank, or insider selling divergence across my positions (cross-check local caps in the client-side `#pmComplianceBox` — never paste CSVs here).
 4. **Next Week's Decision Tree:** Give 3 concrete "If X happens → Do Y" rules for the coming week.
 ```
 
@@ -154,10 +154,10 @@ RULES:
 - Check each report's `Feed Provenance & Health` and `Coverage Boundary` sections first; explicitly list any blind spot or `DEGRADED`/`UNAVAILABLE` feed that weakens confidence.
 
 Deliver 4 sharp sections:
-1. **90-Day Pre-Mortem (−30% Scenario):** Assume [TICKER] is down 30% in 90 days. Write the most plausible, data-grounded causal chain for how the thesis broke (linking credit spreads, GPU settle rates, real yields, positioning/CTA cliffs, or SEC insider/dilution supply).
-2. **Strongest Evidence Already Against Me:** Pull the 3 most uncomfortable facts already visible in today's pasted reports (with exact numbers and citations).
-3. **Earliest Leading Indicators (Canary Signals):** Name the 3 earliest observable metrics across our daily monitors that would confirm this bear case *before* price breaks down (e.g., CRWV 5Y CDS, Gloom H200/B200 settle discount, 10Y TIPS real yield, Kalshi vs. Polymarket divergence, Form 4 clusters).
-4. **Bull / Base / Bear Invalidation Matrix:** Give a compact 3-row table (`Scenario | Macro/Fundamental Trigger | Price/DMA Level | Exact Sizing Action`).
+1. **90-Day Pre-Mortem (−30% Scenario):** Assume [TICKER] is down 30% in 90 days. Write the most plausible, data-grounded causal chain for how the thesis broke (linking credit spreads, `transmission_stage`, GPU `Collateral Regime`/settle rates, real yields, positioning/CTA cliffs, or SEC insider/dilution/`8-K Item 2.04` supply).
+2. **Strongest Evidence Already Against Me:** Pull the 3 most uncomfortable facts already visible in today's pasted reports (with exact numbers, `Hysteresis / Confirmation`, and citations).
+3. **Earliest Leading Indicators (Canary Signals):** Name the 3 earliest observable metrics across our daily monitors that would confirm this bear case *before* price breaks down (e.g., CRWV 5Y CDS, Gloom H200/B200 settle discount, 10Y TIPS real yield, Kalshi vs. Polymarket `Venue Divergence Alert`, Form 4 clusters).
+4. **Bull / Base / Bear Invalidation Matrix:** Give a compact 3-row table (`Scenario | Macro/Fundamental Trigger | Price/DMA Level | Exact Sizing Action vs. Vol-Budget Weight Guide`).
 ```
 
 ### D. Cross-Monitor Risk & Tail-Event Stress Check (`risk-assessment`)
@@ -165,13 +165,13 @@ Deliver 4 sharp sections:
 Click **`📋 All Monitors`** (or `/brief/all` / `/brief/positioning`) on `https://daily-market-monitors.cloud.run`, paste it into Gemini, and run whenever `positioning.md`, `fedwatch.md`, or `ai-credit.md` flashes a regime warning:
 
 ```text
-Using ONLY today's pasted cross-monitor briefing above (never ask for raw IBKR CSVs), run a Portfolio Risk & Tail-Event Stress Check for my active watchlist exposures: [e.g., NBIS 15%, BE 10%, EROC 5%, RKT 10% — percentages only].
+Using ONLY today's pasted cross-monitor briefing above (never ask for raw IBKR CSVs — I run `#pmComplianceBox` 100% locally in the browser for exact cap, FX, pin-risk, and 20D drawdown checks), run a Portfolio Risk & Tail-Event Stress Check for my active watchlist exposures: [e.g., NBIS 15%, BE 10%, EROC 5%, RKT 10% — percentages only].
 
 Cite every number inline as `[report.md · YYYY-MM-DD]` and flag any `DEGRADED`/`UNAVAILABLE` feed or `Coverage Boundary` blind spot.
 
 Deliver 4 concise sections:
-1. **Hidden Factor Overlap (Correlation Trap):** Map how today's rates regime (`fedwatch.md`: 10Y nominal/real yield, Kalshi vs. Polymarket odds, NY Fed plumbing), credit stress (`ai-credit.md`: CRWV/ORCL 5Y CDS & excess basis), and systematic flows (`positioning.md`: VIX term structure, CTA/Vol-Control cliffs, CFTC COT) hit multiple positions simultaneously.
+1. **Hidden Factor Overlap (Correlation Trap):** Map how today's rates regime (`fedwatch.md`: 10Y nominal/real yield, `Venue Divergence Alert`, NY Fed plumbing), credit stress (`ai-credit.md`: CRWV/ORCL 5Y CDS, `transmission_stage` & excess basis), GPU collateral (`gpu-rent.md`: `Collateral Regime`), and systematic flows (`positioning.md`: VIX term structure, `VVIX`, CTA/Vol-Control cliffs, CFTC COT) hit multiple positions simultaneously.
 2. **Left-Tail Shock Stress Table:** Estimate qualitative directional impact (`High / Med / Low` + mechanism) across my positions under 3 shocks: (a) 10Y Real Yield +25 bp / hawkish FOMC repricing, (b) CRWV/ORCL CDS +100 bp AI-capex credit crunch, (c) SPX −3% 1W breaching CTA/Vol-Control triggers.
-3. **Crowding, Liquidity & Insider-Supply Flags:** Surface any short-interest crowding, extreme IV Rank / Put-Call skew, or SEC Form 4/144/S-8 supply overhang visible in the stock briefings.
-4. **Risk-Budget Action Plan:** State whether gross/net risk should be `Hold`, `Trim`, or `Hedge`, and list 3 hard quantitative stop/trim triggers to watch over the next 5 sessions.
+3. **Crowding, Liquidity & Insider-Supply Flags:** Surface any short-interest crowding, extreme IV Rank / Put-Call skew, `Hysteresis / Confirmation` pending upgrades, or SEC Form 4/144/S-8/`8-K Item 2.04` supply overhang visible in the stock briefings.
+4. **Risk-Budget Action Plan:** State whether gross/net risk should be `Hold`, `Trim`, or `Hedge`, compare against each ticker's `Vol-Budget Weight Guide`, and list 3 hard quantitative stop/trim triggers to watch over the next 5 sessions.
 ```

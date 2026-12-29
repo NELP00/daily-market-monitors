@@ -399,6 +399,76 @@ class TestMonitorFedwatch(unittest.TestCase):
             self.assertIn("10Y Real (2.87%)", svg_txt)
             self.assertIn("10Y BE (2.17%)", svg_txt)
 
+    def test_p2_credit_stress_venue_alert_and_market_date(self):
+        ref = dt.date(2026, 12, 28)
+        with tempfile.TemporaryDirectory() as tmp:
+            p_missing = Path(tmp) / "missing.csv"
+            self.assertFalse(mf.read_prior_credit_stress(p_missing, ref_date=ref))
+
+            p_stress = Path(tmp) / "stress.csv"
+            p_stress.write_text(
+                "date,stress_regime,transmission_stage,orcl_5y_bp,crwv_5y_bp,hyperscaler_bond_5y_bp,tauric_ccc_oas_bp\n"
+                "2026-12-26,ACUTE STRESS,SYSTEMIC HYPERSCALER CONTAGION,420.0,1000.0,60.0,800.0\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(mf.read_prior_credit_stress(p_stress, ref_date=ref))
+
+            # Stale (>7d) stress row returns False
+            self.assertFalse(mf.read_prior_credit_stress(p_stress, ref_date=dt.date(2027, 1, 10)))
+
+            p_calm = Path(tmp) / "calm.csv"
+            p_calm.write_text(
+                "date,stress_regime,transmission_stage,orcl_5y_bp,crwv_5y_bp,hyperscaler_bond_5y_bp,tauric_ccc_oas_bp\n"
+                "2026-12-26,CALM,CONTAINED,120.0,600.0,40.0,650.0\n",
+                encoding="utf-8",
+            )
+            self.assertFalse(mf.read_prior_credit_stress(p_calm, ref_date=ref))
+
+        # Threshold-based stress detection (crwv >= 1300 / hyperscaler >= 85 / ccc >= 1000)
+        with tempfile.TemporaryDirectory() as tmp:
+            p_thresh = Path(tmp) / "thresh.csv"
+            p_thresh.write_text(
+                "date,stress_regime,orcl_5y_bp,crwv_5y_bp,hyperscaler_bond_5y_bp,tauric_ccc_oas_bp\n"
+                "2026-12-27,ELEVATED,200.0,1350.0,50.0,700.0\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(mf.read_prior_credit_stress(p_thresh, ref_date=ref))
+
+        # credit_stress=True flips -60bp cut pricing to EASING / RECESSIONARY FLIGHT-TO-SAFETY
+        meetings = [
+            {
+                "label": "Mar 2027",
+                "probs": {"C26": 5.0, "C25": 80.0, "H0": 15.0, "H25": 0.0, "H26": 0.0},
+                "top_code": "C25",
+                "base_case": "Cut 25bp (80%)",
+                "expected_bps": -60.0,
+                "liquidity_tag": "Liquid",
+            }
+        ]
+        polymarket = [
+            {
+                "label": "Mar 2027",
+                "probs": {"C26": 2.0, "C25": 28.0, "H0": 70.0, "H25": 0.0, "H26": 0.0},
+                "top_code": "H0",
+                "base_case": "Hold (70%)",
+                "expected_bps": -8.0,
+                "volume_usd": 2_000_000.0,
+                "volume_tag": "$2.0M vol",
+            }
+        ]
+        # 2026-12-28 22:30 UTC == 2026-12-29 06:30 HKT, US Eastern date is 2026-12-28
+        md, overlay = mf.build_markdown(
+            meetings,
+            None,
+            [],
+            dt.datetime(2026, 12, 28, 22, 30, tzinfo=dt.timezone.utc),
+            polymarket=polymarket,
+            credit_stress=True,
+        )
+        self.assertIn("**Rates Regime: `EASING / RECESSIONARY FLIGHT-TO-SAFETY`**", md)
+        self.assertIn("> **Venue Divergence Alert:** Kalshi vs. Polymarket diverge on Mar 2027", md)
+        self.assertEqual(overlay["date"], "2026-12-28")
+
 
 if __name__ == "__main__":
     unittest.main()

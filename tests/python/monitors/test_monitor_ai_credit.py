@@ -1299,6 +1299,32 @@ class TestMonitorAiCredit(unittest.TestCase):
         self.assertIsNone(res_fail)
         self.assertEqual(fs["sec_edgar_debt"]["status"], "unavailable")
 
+    def test_p2_hysteresis_banner_and_fast_derisk(self):
+        now_utc = dt.datetime(2026, 12, 29, 22, 30, tzinfo=dt.timezone.utc)
+        series_calm = {
+            "ORCL": {"latest": {"date": "2026-12-29", "spread_bp": 120.0, "trades": 5}, "daily": {"2026-12-29": {"spread_bp": 120.0, "trades": 5}}, "sorted_dates": ["2026-12-29"]},
+            "CRWV": {"latest": {"date": "2026-12-29", "spread_bp": 400.0, "trades": 5}, "daily": {"2026-12-29": {"spread_bp": 400.0, "trades": 5}}, "sorted_dates": ["2026-12-29"]},
+            "F": {"latest": {"date": "2026-12-29", "spread_bp": 100.0, "trades": 5}, "daily": {"2026-12-29": {"spread_bp": 100.0, "trades": 5}}, "sorted_dates": ["2026-12-29"]},
+        }
+        prior_hist = [
+            {"date": "2026-12-26", "desk_directive": "CAUTIOUS / NO NEW NEOCLOUD ADDS", "credit_stress_score": "-4"},
+            {"date": "2026-12-27", "desk_directive": "CAUTIOUS / NO NEW NEOCLOUD ADDS", "credit_stress_score": "-3"},
+        ]
+        md_up = mac.build_markdown(
+            series_calm, [], None, [], "", now_utc=now_utc, history_rows=prior_hist
+        )
+        self.assertIn("> **Hysteresis / Confirmation:** `PENDING UPGRADE", md_up)
+
+        series_acute = {
+            "ORCL": {"latest": {"date": "2026-12-29", "spread_bp": 450.0, "trades": 5}, "daily": {"2026-12-29": {"spread_bp": 450.0, "trades": 5}}, "sorted_dates": ["2026-12-29"]},
+            "CRWV": {"latest": {"date": "2026-12-29", "spread_bp": 1400.0, "trades": 5}, "daily": {"2026-12-29": {"spread_bp": 1400.0, "trades": 5}}, "sorted_dates": ["2026-12-29"]},
+            "F": {"latest": {"date": "2026-12-29", "spread_bp": 100.0, "trades": 5}, "daily": {"2026-12-29": {"spread_bp": 100.0, "trades": 5}}, "sorted_dates": ["2026-12-29"]},
+        }
+        md_fast = mac.build_markdown(
+            series_acute, [], None, [], "", now_utc=now_utc, history_rows=prior_hist
+        )
+        self.assertIn("> **Hysteresis / Confirmation:** `FAST DE-RISK (T+0)`", md_fast)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2271,12 +2271,75 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
             config=ms.StockConfig(ticker="BE", sec_cik="0001664703"),
             prior_snapshot={
                 "recent_rows": [
-                    {"market_date": "2026-12-26", "sizing_directive": "HALF WEIGHT / TACTICAL ONLY (0.5x)", "sizing_score": "-2"},
-                    {"market_date": "2026-12-27", "sizing_directive": "HALF WEIGHT / TACTICAL ONLY (0.5x)", "sizing_score": "-1"},
+                    {"date": "2026-12-26", "sizing_directive": "HALF WEIGHT / TACTICAL ONLY (0.5x)", "sizing_score": "-2"},
+                    {"date": "2026-12-27", "sizing_directive": "HALF WEIGHT / TACTICAL ONLY (0.5x)", "sizing_score": "-1"},
                 ]
             },
         )
         self.assertIn("> **Hysteresis / Confirmation:**", md_hy)
+        self.assertIn("PENDING UPGRADE", md_hy)
+        self.assertIn("> **Vol-Budget Weight Guide (pre-L1/L2):**", md_hy)
+
+    def test_p2_pm_weight_guidance_and_banner(self) -> None:
+        # Missing vol -> fail-safe guidance
+        miss = ms.compute_pm_weight_guidance({"sizing_directive": "FULL WEIGHT", "setup_trend": "UPTREND"}, {})
+        self.assertFalse(miss["available"])
+        self.assertIn("Vol data unavailable", miss["summary_line"])
+
+        # Low vol hits 10.0% cap
+        low_vol = ms.compute_pm_weight_guidance(
+            {"sizing_directive": "FULL WEIGHT (1.0x)", "setup_trend": "UPTREND (>50D & >200D)"},
+            {"wk_move_pct": 4.0},
+        )
+        self.assertEqual(low_vol["w_vol_pct"], 10.0)
+        self.assertEqual(low_vol["w_target_pct"], 10.0)
+        self.assertEqual(low_vol["w_starter_pct"], 5.0)
+        self.assertEqual(low_vol["drift_deadband_pct"], 2.0)
+
+        # Higher vol (12.5% 1σ 1W -> W_vol = 8.0%) across all 5 directives
+        g_no = ms.compute_pm_weight_guidance(
+            {"sizing_directive": "NO NEW ADDS / MACRO & EVENT VETO", "setup_trend": "DOWNTREND"},
+            {"wk_move_pct": 12.5},
+        )
+        self.assertEqual(g_no["w_target_pct"], 0.0)
+        self.assertEqual(g_no["core_hold_cap_pct"], 2.0)
+        self.assertEqual(g_no["drift_deadband_pct"], 1.0)
+
+        g_qtr = ms.compute_pm_weight_guidance(
+            {"sizing_directive": "QUARTER WEIGHT (0.25x)", "setup_trend": "DOWNTREND"},
+            {"wk_move_pct": 12.5},
+        )
+        self.assertEqual(g_qtr["w_target_pct"], 2.0)
+
+        g_half = ms.compute_pm_weight_guidance(
+            {"sizing_directive": "HALF WEIGHT / TACTICAL ONLY (0.5x)", "setup_trend": "UPTREND"},
+            {"wk_move_pct": 12.5},
+        )
+        self.assertEqual(g_half["w_target_pct"], 4.0)
+
+        g_std_up = ms.compute_pm_weight_guidance(
+            {"sizing_directive": "STANDARD WEIGHT (0.75x–1.0x)", "setup_trend": "UPTREND (>50D & >200D)"},
+            {"wk_move_pct": 12.5},
+        )
+        self.assertEqual(g_std_up["w_target_pct"], 6.8)
+
+        g_std_pb = ms.compute_pm_weight_guidance(
+            {"sizing_directive": "STANDARD WEIGHT (0.75x–1.0x)", "setup_trend": "PULLBACK (<50D, >200D)"},
+            {"wk_move_pct": 12.5},
+        )
+        self.assertEqual(g_std_pb["w_target_pct"], 6.0)
+
+        # Fallback from iv_30d/rv_1m when wk_move_pct absent
+        g_iv = ms.compute_pm_weight_guidance(
+            {"sizing_directive": "FULL WEIGHT (1.0x)", "setup_trend": "UPTREND"},
+            {"iv_30d": 72.1},
+        )
+        self.assertTrue(g_iv["available"])
+        self.assertEqual(g_iv["w_vol_pct"], 10.0)
+
+        # Webhook preserves Vol-Budget Weight Guide line
+        md_wh = ms.format_webhook_summary("## BE\n> **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **8.0%**\n")
+        self.assertIn("Vol-Budget Weight Guide", md_wh)
 
 
 if __name__ == "__main__":

@@ -51,6 +51,7 @@ jobs:
           node --check web/server.js
           node --check web/app.js
           node tests/web/check_summary_contract.js
+          node tests/web/test_portfolio_reconciliation.js
 
   dotnet:
     runs-on: ubuntu-latest

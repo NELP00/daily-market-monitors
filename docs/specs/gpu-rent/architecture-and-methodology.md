@@ -1,10 +1,10 @@
 # Cloud GPU Rental Pricing Monitor (`v2`) — Architecture, Methodology & Provenance Spec
 
-**Document Version:** `2.0`  
+**Document Version:** `2.1`  
 **Effective Date:** `2026-12-29`  
 **Status:** Normative peer-review specification for [`scripts/monitors/monitor_gpu_rent.py`](../../../scripts/monitors/monitor_gpu_rent.py), [`scripts/templates/gpu_rent_report.md.j2`](../../../scripts/templates/gpu_rent_report.md.j2), and [`.github/workflows/gpu-rent-daily-monitor.yml`](../../../.github/workflows/gpu-rent-daily-monitor.yml)  
 **Verified By:** [`tests/python/monitors/test_monitor_gpu_rent.py`](../../../tests/python/monitors/test_monitor_gpu_rent.py), [`tests/python/test_common.py`](../../../tests/python/test_common.py) (`test_svg_and_gpu_rent_jinja2_templates`), [`tests/web/check_summary_contract.js`](../../../tests/web/check_summary_contract.js), [`scripts/ops/verify_gates.py`](../../../scripts/ops/verify_gates.py)  
-**Consumer Contract:** [`web/server.js`](../../../web/server.js) (`extractSummaryMetrics`, `MACRO_MONITORS[].scheduleHkt = '06:20 HKT'`), [`monitor_ai_credit.py`](../../../scripts/monitors/monitor_ai_credit.py) (collateral coverage + `gpu-market-index.csv` fallback), [`monitor_stock.py`](../../../scripts/monitors/monitor_stock.py) (`NBIS` pricing power & AI compute demand pulse)
+**Consumer Contract:** [`web/server.js`](../../../web/server.js) (`extractSummaryMetrics`, `MACRO_MONITORS[].scheduleHkt = '06:20 HKT'`), [`web/app.js`](../../../web/app.js) (`IMPAIRED` Collateral Regime → `11.25%` neocloud sub-cap), [`monitor_ai_credit.py`](../../../scripts/monitors/monitor_ai_credit.py) (collateral coverage + `gpu-market-index.csv` fallback), [`monitor_stock.py`](../../../scripts/monitors/monitor_stock.py) (`NBIS` pricing power & AI compute demand pulse)
 
 ---
 
@@ -16,16 +16,16 @@
 | :--- | :--- | :--- |
 | **Tier A — Direct Published Quotes / Clearing Proxies** | Exact listed hourly rates & API quotes | Nebius on-demand, CoreWeave on-demand/spot, Lambda on-demand/reserved, RunPod Secure Cloud GraphQL, Vast.ai spot bundles median/min/availability, Gloom multi-cloud index & daily settle proxies (`b300`, `b200`, `h200`, `h100`). |
 | **Tier B — Comparative Spread Ratios** | Deterministic relative differences | List→Settle spread, YoY / launch % change vs. Dec 2025 base, Nebius vs. public market index premium/discount %. |
-| **Tier C — Qualitative Signal Flags** | Desk-readable pricing-power commentary | `_build_pricing_signals` narrative bullets highlighting spread compression or premium persistence. |
+| **Tier C — Qualitative Signal Flags & Collateral Regime** | Desk-readable pricing-power commentary & neocloud haircut banner | `evaluate_gpu_collateral_regime` (`DATA UNAVAILABLE`, `IMPAIRED — 0.75x NEOCLOUD HAIRCUT`, `SOFTENING — WATCH`, `STABLE / FIRM`) + `_build_pricing_signals` narrative bullets. |
 
-> **Validation Status Disclosure:** Deterministically verified by 3 unit-test suites in [`tests/python/monitors/test_monitor_gpu_rent.py`](../../../tests/python/monitors/test_monitor_gpu_rent.py), Jinja2 template verification in [`tests/python/test_common.py`](../../../tests/python/test_common.py), and `check_summary_contract.js`. Public list/spot rates are explicitly disclosed as proxies rather than private multi-year take-or-pay cluster contracts.
+> **Validation Status Disclosure:** Deterministically verified by 4 unit-test suites in [`tests/python/monitors/test_monitor_gpu_rent.py`](../../../tests/python/monitors/test_monitor_gpu_rent.py), Jinja2 template verification in [`tests/python/test_common.py`](../../../tests/python/test_common.py), and `check_summary_contract.js`. Public list/spot rates are explicitly disclosed as proxies rather than private multi-year take-or-pay cluster contracts.
 
 ---
 
 ## 2. Architecture, Sources & Jinja2 Rendering
 
-- **Runtime:** Python 3.12 via locked [`uv`](../../../pyproject.toml) 5-package runtime allowlist (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`). Uses `load_csv_by_date` / `write_csv_rows`, `render_svg_document`, `render_template`, and `HKT` from [`scripts/common/`](../../../scripts/common/__init__.py).
-- **Template-Driven Report:** `build_markdown()` prepares structured view models via `_build_gloom_index_rows`, `_build_provider_rows`, `_build_reserved_lines`, and `_build_pricing_signals`, then renders [`scripts/templates/gpu_rent_report.md.j2`](../../../scripts/templates/gpu_rent_report.md.j2) (which also contains the literal `### Coverage Boundary — What Free Public Data Cannot Observe` heading checked by `verify_gates.py`).
+- **Runtime:** Python 3.12 via locked [`uv`](../../../pyproject.toml) 5-package runtime allowlist (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`). Uses `load_csv_by_date` / `write_csv_rows`, `render_svg_document`, `render_template`, `classify_fetch_error` / `make_feed_state` / `render_feed_provenance_markdown`, `parse_float`, and `HKT` from [`scripts/common/`](../../../scripts/common/__init__.py).
+- **Template-Driven Report:** `build_markdown()` prepares structured view models via `evaluate_gpu_collateral_regime`, `_build_gloom_index_rows`, `_build_provider_rows`, `_build_reserved_lines`, `_build_pricing_signals`, and `render_feed_provenance_markdown` (`FEED_PROVENANCE_ORDER`: `gloom_index`, `nebius`, `coreweave`, `lambda`, `runpod`, `vast`, `gpu_news`), then renders [`scripts/templates/gpu_rent_report.md.j2`](../../../scripts/templates/gpu_rent_report.md.j2) placing `### Feed Provenance & Health` immediately **before** the literal final `### Coverage Boundary — What Free Public Data Cannot Observe` heading checked by `verify_gates.py`.
 - **Schedule:** Daily Wave 1 in [`daily-monitors-dag.yml`](../../../.github/workflows/daily-monitors-dag.yml) (`20 22 * * *` / `22:20 UTC` / `06:20 HKT`); manual `workflow_dispatch` via [`gpu-rent-daily-monitor.yml`](../../../.github/workflows/gpu-rent-daily-monitor.yml); commits via `.github/actions/commit-monitor-data` with `[skip ci]`.
 
 ### Six Free Public Pricing Sources (+ News RSS)
@@ -52,7 +52,7 @@ flowchart LR
     end
 
     subgraph Core["monitor_gpu_rent.py + Jinja2"]
-        BM["build_markdown\n(4 _build_* helpers)"]
+        BM["build_markdown\n(collateral + provenance + 4 _build_* helpers)"]
         TPL["gpu_rent_report.md.j2"]
     end
 
@@ -104,7 +104,7 @@ Verbatim regexes executed by `extractSummaryMetrics` in [`web/server.js`](../../
 
 | Failure Mode | Mitigation / Fallback Behavior |
 | :--- | :--- |
-| One or more cloud pricing pages change HTML or timeout | Each `fetch_*` degrades independently to `{}` / `[]`; `build_markdown()` renders `"—"` cells without crashing (`test_degrades_gracefully_with_no_provider_data`). |
+| One or more cloud pricing pages change HTML or timeout | Each `fetch_*` degrades independently to `{}` / `[]`, records `ok`/`degraded`/`unavailable` in `feed_states`, and `build_markdown()` renders `"—"` cells + `### Feed Provenance & Health` without crashing (`test_degrades_gracefully_with_no_provider_data`). |
 | `< 5d` daily settle history in `gpu-rent-history.csv` | Downstream `monitor_ai_credit.py` falls back to monthly trend from `gpu-market-index.csv` with explicit provenance disclosure. |
 | Template edit drops Coverage Boundary or table formatting | Caught by `verify_gates.py` (`coverage-boundary` template scan) and `tests/web/check_summary_contract.js`. |
 
@@ -120,6 +120,7 @@ Verbatim regexes executed by `extractSummaryMetrics` in [`web/server.js`](../../
 
 | Invariant | Verification |
 | :--- | :--- |
+| Collateral regime classification & provenance table ordering | `test_collateral_regime_classification_and_provenance_order` in [`test_monitor_gpu_rent.py`](../../../tests/python/monitors/test_monitor_gpu_rent.py) |
 | Graceful full-outage degradation | `test_degrades_gracefully_with_no_provider_data` in [`test_monitor_gpu_rent.py`](../../../tests/python/monitors/test_monitor_gpu_rent.py) |
 | Domain-specific Coverage Boundary as final section | `test_coverage_boundary_is_domain_specific_and_last_section` in [`test_monitor_gpu_rent.py`](../../../tests/python/monitors/test_monitor_gpu_rent.py) + `verify_gates.py` |
 | Dashboard regex rows (`B200`, `H200 SXM`, `H100 SXM`) | `test_summary_rows_match_dashboard_regexes` in [`test_monitor_gpu_rent.py`](../../../tests/python/monitors/test_monitor_gpu_rent.py) + `node tests/web/check_summary_contract.js` |

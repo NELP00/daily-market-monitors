@@ -1222,6 +1222,28 @@ class TestMonitorPositioning(unittest.TestCase):
         self.assertNotIn("lower-beta cash-flow shelter", md)
         self.assertIn("high-beta AI power/grid equipment (`BE`, `EROC`)", md)
 
+    def test_p2_hedge_structure_fail_closed_and_vvix_guard(self):
+        # 1. All 6 inputs None -> fail-closed hold existing hedges
+        s_none = mp.recommend_hedge_structure(
+            vix=None, vix_ratio=None, vvix=None, skew=None, cor1m=None, vrp=None
+        )
+        self.assertIn("Hold existing hedges", s_none)
+        self.assertIn("vol-surface feeds unavailable", s_none)
+
+        # 2. Negative VRP with elevated VVIX (>=110) omits VIX call spreads
+        s_neg_vrp_hi_vvix = mp.recommend_hedge_structure(
+            vrp=-3.0, vix=18.0, vix_ratio=None, skew=150.0, cor1m=None, vvix=120.0
+        )
+        self.assertNotIn("+ `VIX` call spreads", s_neg_vrp_hi_vvix)
+        self.assertIn("skip `VIX` calls", s_neg_vrp_hi_vvix)
+
+        # 3. Standalone VVIX >= 115 warns against expensive VIX calls
+        s_vvix = mp.recommend_hedge_structure(
+            vix=None, vix_ratio=None, skew=None, cor1m=None, vrp=None, vvix=120.0
+        )
+        self.assertIn("Elevated vol-of-vol (`VVIX` 120.0)", s_vvix)
+        self.assertIn("avoid buying expensive `VIX` calls", s_vvix)
+
 
 if __name__ == "__main__":
     unittest.main()

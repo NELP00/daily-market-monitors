@@ -238,4 +238,62 @@ public sealed class PortfolioAnalyzerTests
         Assert.Equal("ASML", report.Positions.Single().UnderlyingSymbol);
         Assert.Equal(1m, report.UnderlyingHerfindahlIndex);
     }
+
+    [Fact]
+    public void ReportExporters_EmitDeltaAdjustedAndUnderlyingMetrics()
+    {
+        var snapshot = new PortfolioSnapshot
+        {
+            AccountId = "U4444444",
+            BaseCurrency = "USD",
+            NetLiquidation = 100_000m,
+            TotalCashValueBase = 20_000m,
+            Positions =
+            [
+                new RawPosition
+                {
+                    ConId = 1, Symbol = "SPY", SecType = "STK", Currency = "USD",
+                    Quantity = 100m, MarketPrice = 500m, MarketValueNative = 50_000m,
+                    StockType = "ETF", LongName = "SPDR S&P 500 ETF"
+                },
+                new RawPosition
+                {
+                    ConId = 2, Symbol = "SPY", LocalSymbol = "SPY   270115P00480000", SecType = "OPT", Currency = "USD",
+                    Quantity = 1m, MarketPrice = 10m, MarketValueNative = 1_000m,
+                    OptionRight = "P", Multiplier = 100m, Delta = -0.40m, UnderlyingPrice = 500m, UnderlyingSymbol = "SPY"
+                }
+            ]
+        };
+        PortfolioAnalysisReport report = _analyzer.Analyze(snapshot);
+
+        string consoleTxt = new IbkrPortfolioAnalyzer.Reporting.ConsoleReportRenderer().Render(report);
+        Assert.Contains("Delta-Adj Gross:", consoleTxt);
+        Assert.Contains("Delta-Adj Net:", consoleTxt);
+        Assert.Contains("Long Option Premium:", consoleTxt);
+        Assert.Contains("Underlying Eff. N / HHI:", consoleTxt);
+
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"ibkr-test-{Guid.NewGuid():N}");
+        try
+        {
+            string htmlPath = Path.Combine(tmpDir, "report.html");
+            string csvPath = Path.Combine(tmpDir, "positions.csv");
+            new IbkrPortfolioAnalyzer.Reporting.HtmlReportExporter().Export(report, htmlPath);
+            new IbkrPortfolioAnalyzer.Reporting.CsvReportExporter().ExportPositions(report, csvPath);
+
+            string html = File.ReadAllText(htmlPath);
+            Assert.Contains("Delta-Adj Gross / Net", html);
+            Assert.Contains("Long Opt Prem:", html);
+            Assert.Contains("Underlying Eff. N / HHI", html);
+            Assert.Contains("Delta-Adj (USD)", html);
+
+            string csv = File.ReadAllText(csvPath);
+            string[] lines = csv.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+            Assert.EndsWith(",UnderlyingSymbol,DeltaAdjustedExposureUSD", lines[0]);
+            Assert.Contains(",SPY,-20000.00", csv);
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
+    }
 }

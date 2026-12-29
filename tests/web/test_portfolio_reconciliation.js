@@ -194,4 +194,95 @@ assert.ok(helpers, 'Expected __ibkrPortfolioHelpers exported from web/app.js');
   assert.ok(l3Fb.detail.includes('15.0%'), `Expected 15.0% elevated fallback cap: ${l3Fb.detail}`);
 }
 
-console.log('PASS  test_portfolio_reconciliation: all 4 reconciliation & compliance suites passed');
+// 5. AI sub-caps (+ GPU impaired 11.25%), Cyber cap, Rates cap, and Non-Base FX cap
+{
+  const csv = [
+    'Symbol,AssetClass,Quantity,MarkPrice,PositionValue,CostBasisPrice,CostBasisMoney,FifoPnlUnrealized,CurrencyPrimary,FXRateToBase',
+    'NBIS,STK,120,100,12000,100,12000,0,USD,1',
+    'CRWD,STK,40,300,12000,300,12000,0,USD,1',
+    'RKT,STK,1000,10,10000,10,10000,0,USD,1',
+    'ASML,STK,10,1000,10000,1000,10000,0,EUR,1.1',
+    'EUR,CASH,1,1,10000,1,10000,0,EUR,1.1',
+    'USD,CASH,1,1,44000,1,44000,0,USD,1',
+  ].join('\n');
+  const pos = helpers.normalizePositions(helpers.parseCsv(csv));
+  assert.equal(pos.csvCashByCcy.EUR, 11000);
+  const monitors = [
+    { id: 'gpu-rent', markdown: '> **Collateral Regime: `IMPAIRED — 0.75x NEOCLOUD HAIRCUT`** — drop' },
+    { id: 'cybersecurity', markdown: '> **PM Sizing Call: `NEUTRAL`** (Scorecard **0** of ±14)' },
+    { id: 'fedwatch', markdown: '**Rates Regime: `REAL-RATE SHOCK (5%+ UST)`**' },
+  ];
+  const a = helpers.computePortfolioAnalytics(pos, { cashUsd: 0, monitors });
+  assert.equal(a.nav, 100000);
+  const byId = Object.fromEntries(a.compliance.map((c) => [c.id, c]));
+  assert.equal(byId.level3.status, 'breach'); // NBIS 12% > 11.25% GPU impaired cap
+  assert.ok(byId.level3.detail.includes('11.25%') && byId.level3.detail.includes('GPU impaired'));
+  assert.equal(byId.level3_cyber.status, 'breach'); // CRWD 12% > 10.0% NEUTRAL
+  assert.equal(byId.level3_rates.status, 'breach'); // RKT 10% > 7.5% REAL-RATE SHOCK
+  assert.equal(byId.fx_cap.status, 'warn'); // EUR pos 11k + EUR cash 11k = 22% > 15%
+}
+
+// 6. 20D Peak NAV drawdown circuit breakers (-5%, -8%, -12%)
+{
+  const csv = [
+    'Symbol,AssetClass,Quantity,MarkPrice,PositionValue,CostBasisPrice,CostBasisMoney,FifoPnlUnrealized,CurrencyPrimary,FXRateToBase',
+    'SPY,STK,140,500,70000,500,70000,0,USD,1',
+  ].join('\n');
+  const pos = helpers.normalizePositions(helpers.parseCsv(csv));
+  const monitors = [{ id: 'positioning', markdown: '> **PM Book Directive: `CONSTRUCTIVE`**' }];
+  // NAV = 100k
+  const a5 = helpers.computePortfolioAnalytics(pos, { cashUsd: 30000, peakNavUsd: 106000, monitors }); // -5.66%
+  assert.equal(a5.compliance.find((c) => c.id === 'drawdown').badge, 'WARN -5%');
+  assert.ok(a5.compliance.find((c) => c.id === 'level1').detail.includes('≤80%')); // 95 - 15
+
+  const a8 = helpers.computePortfolioAnalytics(pos, { cashUsd: 30000, peakNavUsd: 110000, monitors }); // -9.09%
+  assert.equal(a8.compliance.find((c) => c.id === 'drawdown').badge, 'BREAKER -8%');
+  assert.equal(a8.compliance.find((c) => c.id === 'level1').status, 'breach'); // 70% > 55%
+
+  const a12 = helpers.computePortfolioAnalytics(pos, { cashUsd: 30000, peakNavUsd: 115000, monitors }); // -13.04%
+  assert.equal(a12.compliance.find((c) => c.id === 'drawdown').badge, 'BREAKER -12%');
+  assert.ok(a12.compliance.find((c) => c.id === 'level1').detail.includes('≤35%'));
+}
+
+// 7. Per-ticker W_target(i) + deadband parsing/fallback & <=14 DTE option pin risk
+{
+  const csv = [
+    'Symbol,AssetClass,Quantity,MarkPrice,PositionValue,CostBasisPrice,CostBasisMoney,FifoPnlUnrealized,CurrencyPrimary,FXRateToBase',
+    'BE,STK,100,100,10000,100,10000,0,USD,1',
+    'RKT,STK,500,10,5000,10,5000,0,USD,1',
+    'SPY   270108C00500000,OPT,1,5,500,5,500,0,USD,1',
+  ].join('\n');
+  const pos = helpers.normalizePositions(helpers.parseCsv(csv));
+  const monitors = [
+    {
+      id: 'be',
+      markdown: '> **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **8.0%** (1σ 1W 12.5%) · Target **4.0%** (0.50x) · Starter ≤**4.0%** · Drift band ±**1.0%**',
+    },
+    {
+      id: 'rkt',
+      markdown: '**Setup Trend: `UPTREND`**\n**PM Sizing Directive: `STANDARD WEIGHT (0.75x–1.0x)`**\n| **Execution & Risk Sizing** | 1σ 1W Move **±$1.25** (±12.5%, IV) |',
+    },
+  ];
+  const a = helpers.computePortfolioAnalytics(pos, {
+    cashUsd: 84500,
+    monitors,
+    asOfDate: new Date('2026-12-29T00:00:00Z'),
+  });
+  const beU = a.underlyings.find((u) => u.sym === 'BE');
+  assert.equal(beU.sizingGuide.targetPctNav, 4.0);
+  assert.ok(beU.sizingGuide.rebalanceNote.includes('Trim 6.0pp'), beU.sizingGuide.rebalanceNote);
+
+  const rktU = a.underlyings.find((u) => u.sym === 'RKT');
+  assert.equal(rktU.sizingGuide.targetPctNav, 6.8); // 0.85 * 8.0
+  assert.ok(rktU.sizingGuide.rebalanceNote.includes('Room +1.8pp'), rktU.sizingGuide.rebalanceNote);
+
+  const spyOpt = a.positions.find((p) => p.isOption);
+  assert.equal(spyOpt.dte, 10);
+  assert.equal(spyOpt.pinRisk, true);
+  const inv7 = a.compliance.find((c) => c.id === 'invpm7');
+  assert.equal(inv7.status, 'warn');
+  assert.equal(inv7.badge, 'PIN RISK');
+  assert.ok(inv7.detail.includes('pin risk'));
+}
+
+console.log('PASS  test_portfolio_reconciliation: all 7 reconciliation & compliance suites passed');

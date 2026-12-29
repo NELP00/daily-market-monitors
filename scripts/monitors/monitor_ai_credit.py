@@ -41,7 +41,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.analytics import parse_tauric_credit_ladder, parse_tauric_move_bars
+from scripts.common.analytics import evaluate_hysteresis, parse_tauric_credit_ladder, parse_tauric_move_bars
 from scripts.common.csv_history import load_csv_by_date, write_csv_rows
 from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
@@ -3526,6 +3526,24 @@ def _bond_flags_str(entry: Dict[str, Any]) -> str:
     return (" " + " ".join(tags)) if tags else ""
 
 
+def _credit_directive_rank(directive: str) -> Optional[int]:
+    """Map AI credit PM directive strings to ordinal risk-on ranks for hysteresis confirmation."""
+    d = (directive or "").upper()
+    if "HOLD / VERIFY" in d:
+        return None
+    if "DEFENSIVE / CUT" in d:
+        return 0
+    if "CAUTIOUS" in d:
+        return 1
+    if "SELECTIVE" in d:
+        return 2
+    if "CONSTRUCTIVE" in d:
+        return 3
+    if "RISK-ON" in d:
+        return 4
+    return None
+
+
 def _render_aic_scorecard_and_barometers(
     *,
     now_hkt: dt.datetime,
@@ -3549,6 +3567,7 @@ def _render_aic_scorecard_and_barometers(
     c_met: Dict[str, Any],
     f_met: Dict[str, Any],
     disc_rate: float,
+    hysteresis_note: str = "",
 ) -> List[str]:
     def _stale_cds_badge(met: Dict[str, Any]) -> str:
         if met.get("stale_cds"):
@@ -3608,8 +3627,10 @@ def _render_aic_scorecard_and_barometers(
         "",
         f"> **Credit Scorecard: `{scorecard['score']:+d}` (`{scorecard['active_signals']}/{scorecard['max_signals']}` signals) · PM Directive: `{scorecard['directive']}`**",
         f"> **Transmission Stage:** `{scorecard['transmission_stage']}`",
-        "",
     ]
+    if hysteresis_note:
+        lines.append(f"> **Hysteresis / Confirmation:** {hysteresis_note}")
+    lines.append("")
     if scorecard["alerts"]:
         lines.append("**Desk Alerts:**")
         for al in scorecard["alerts"][:6]:
@@ -4726,6 +4747,39 @@ def build_markdown(
         sec_filings=sec_filings, xbrl_fundamentals=xbrl_fundamentals,
     )
 
+    latest_date = (o_latest.get("date") or c_latest.get("date") or ref_date.isoformat())[:10]
+    hysteresis_note = ""
+    if history_rows:
+        hy_entries: List[Tuple[str, int, Optional[float]]] = []
+        for r in sorted(history_rows, key=lambda x: str(x.get("date") or "")):
+            rd = str(r.get("date") or "").strip()[:10]
+            if not rd or rd >= latest_date:
+                continue
+            rk = _credit_directive_rank(str(r.get("desk_directive") or ""))
+            if rk is None:
+                continue
+            hy_entries.append((rd, rk, parse_float(r.get("credit_stress_score"))))
+        cur_rk = _credit_directive_rank(scorecard["directive"])
+        fast_dr = (
+            regime in ("ACUTE STRESS", "HYPERSCALER CONTAGION", "DATA UNAVAILABLE", "PARTIAL DATA / VERIFY CDS")
+            or scorecard.get("transmission_stage") == "SYSTEMIC HYPERSCALER CONTAGION"
+        )
+        if cur_rk is not None:
+            band_cut = {4: 3.0, 3: 1.0, 2: -2.0, 1: -5.0}.get(cur_rk)
+            hy = evaluate_hysteresis(
+                hy_entries,
+                cur_rk,
+                float(scorecard["score"]),
+                band_cutoff=band_cut,
+                fast_derisk=fast_dr,
+                confirm_sessions=2,
+            )
+            hysteresis_note = f"`{hy['status']}`"
+            if hy.get("freeze_adds") and not fast_dr:
+                hysteresis_note += " (no net-new AI credit/neocloud adds until confirmed)"
+        elif regime in ("DATA UNAVAILABLE", "PARTIAL DATA / VERIFY CDS") or "HOLD / VERIFY" in scorecard["directive"].upper():
+            hysteresis_note = "`FAST DE-RISK (T+0)` (credit feeds incomplete — hold prior cap, freeze adds)"
+
     lines: List[str] = []
     lines.extend(
         _render_aic_scorecard_and_barometers(
@@ -4736,6 +4790,7 @@ def build_markdown(
             power_ipp_avg_bp=power_ipp_avg_bp, dc_reit_avg_bp=dc_reit_avg_bp,
             o_latest=o_latest, c_latest=c_latest, f_latest=f_latest,
             o_met=o_met, c_met=c_met, f_met=f_met, disc_rate=disc_rate,
+            hysteresis_note=hysteresis_note,
         )
     )
     lines.extend(

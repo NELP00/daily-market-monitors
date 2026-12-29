@@ -3,7 +3,7 @@
 **Document Version:** `4.0`  
 **Effective Date:** `2026-12-28`  
 **Status:** Normative logic specification for [`fetch_cboe_series`](../../../scripts/monitors/monitor_positioning.py), [`compute_percentile`](../../../scripts/monitors/monitor_positioning.py), [`_fmt_pct_rank`](../../../scripts/monitors/monitor_positioning.py), [`analyze_vol_term_structure`](../../../scripts/monitors/monitor_positioning.py), [`analyze_dispersion_correlation`](../../../scripts/monitors/monitor_positioning.py), [`recommend_hedge_structure`](../../../scripts/monitors/monitor_positioning.py), [`parse_cboe_daily_options_payload`](../../../scripts/monitors/monitor_positioning.py), [`summarize_cboe_options`](../../../scripts/monitors/monitor_positioning.py), [`fetch_cboe_options_stats`](../../../scripts/monitors/monitor_positioning.py), and [`parse_tauric_options_positioning`](../../../scripts/monitors/monitor_positioning.py)  
-**Verified By:** [`tests/python/monitors/test_monitor_positioning.py`](../../../tests/python/monitors/test_monitor_positioning.py) (`test_dispersion_correlation_and_cboe_options_parsing`, `test_vol_options_spec_date_alignment_pinch_and_cboe_reads`, `test_v4_vol_term_structure_alignment_live_guard_and_hedge_recommender`, `test_v4_tauric_options_walls_vixpiration_cot_staleness_and_provenance`)  
+**Verified By:** [`tests/python/monitors/test_monitor_positioning.py`](../../../tests/python/monitors/test_monitor_positioning.py) (`test_dispersion_correlation_and_cboe_options_parsing`, `test_vol_options_spec_date_alignment_pinch_and_cboe_reads`, `test_v4_vol_term_structure_alignment_live_guard_and_hedge_recommender`, `test_v4_tauric_options_walls_vixpiration_cot_staleness_and_provenance`, `test_p2_hedge_structure_fail_closed_and_vvix_guard`)  
 **Consumer Contract:** [`web/server.js`](../../../web/server.js) extracts `vix` (`/VIX\s+\*\*([\d.]+)\*\*/`), `vixRatio` (`/Ratio\s+\*\*([\d.]+)\*\*/`), `skew` (`/SKEW\s+\*\*([\d.]+)\*\*/`), and `cor1m` (`/COR1M\s+\*\*([\d.]+%)\*\*/`). See [`docs/specs/positioning/architecture-provenance.md`](./architecture-provenance.md) §3 for the non-hijack ordering rule on `Live Vol Divergence Alert`.
 
 ---
@@ -95,12 +95,14 @@ In `build_markdown`, `recommend_hedge_structure` is called with `vix=vix`, `vix_
 
 | Priority | Condition | Optimal Trade Expression |
 | :---: | :--- | :--- |
+| **0** | All 6 inputs (`vrp`, `vix`, `skew`, `vix_ratio`, `cor1m`, `vvix`) are `None` | Fail-closed: hold existing hedges — vol-surface feeds unavailable; verify live `VIX`/`SKEW` before sizing new options. |
 | **1** | `(vix_ratio is not None and vix_ratio >= 1.00)` **OR** `(vix is not None and vix >= 25.0)` | Monetize / roll existing hedges — avoid paying peak backwardation vol; use put-spread collars or call overwrites rather than fresh naked puts. |
-| **2** | `vrp is not None and vrp <= -2.0` AND `(vix is None or vix < 22.0)` | Negative VRP (index gamma underpriced): if `skew >= 145.0` → ATM/25Δ `SPX`/`QQQ` put spreads (sell rich OTM wing) + `VIX` call spreads; else → outright ATM/25Δ puts or calendar put spreads. |
-| **3** | `skew is not None and skew >= 145.0` | Steep OTM tail skew: fund `SPX`/`QQQ` 25Δ/10Δ put spreads (monetizing rich lower wing); append `" or VIX call spreads (exploiting depressed VVIX < 90)"` iff `vvix is not None and vvix < 90.0`. |
-| **4** | `vix is not None and vix <= 16.0` AND `(skew is None or skew < 135.0)` | Low VIX + flat crash skew: outright OTM `SPX`/`QQQ` puts or put backspreads offer asymmetric cheap convexity. |
-| **5** | `cor1m is not None and cor1m <= 14.0` | Dispersion pinch: favor index (`SPX`/`QQQ`) put spreads over single-stock puts for correlation-snapback convexity. |
-| **6** | Otherwise | Standard 1–2M `SPX`/`QQQ` put spreads sized to net beta. |
+| **2** | `vrp is not None and vrp <= -2.0` AND `(vix is None or vix < 22.0)` | Negative VRP (index gamma underpriced): if `skew >= 145.0` → ATM/25Δ `SPX`/`QQQ` put spreads (sell rich OTM wing), adding `+ VIX call spreads` only when `vvix is None or vvix < 110.0` (else skip `VIX` calls with elevated `VVIX`); else → outright ATM/25Δ puts or calendar put spreads. |
+| **3** | `vvix is not None and vvix >= 115.0` | Elevated vol-of-vol (`VVIX >= 115`): use defined-risk `SPX`/`QQQ` put spreads or collars; avoid buying expensive `VIX` calls. |
+| **4** | `skew is not None and skew >= 145.0` | Steep OTM tail skew: fund `SPX`/`QQQ` 25Δ/10Δ put spreads (monetizing rich lower wing); append `" or VIX call spreads (exploiting depressed VVIX < 90)"` iff `vvix is not None and vvix < 90.0`. |
+| **5** | `vix is not None and vix <= 16.0` AND `(skew is None or skew < 135.0)` | Low VIX + flat crash skew: outright OTM `SPX`/`QQQ` puts or put backspreads offer asymmetric cheap convexity. |
+| **6** | `cor1m is not None and cor1m <= 14.0` | Dispersion pinch: favor index (`SPX`/`QQQ`) put spreads over single-stock puts for correlation-snapback convexity. |
+| **7** | Otherwise | Standard 1–2M `SPX`/`QQQ` put spreads sized to net beta. |
 
 ---
 
@@ -147,6 +149,6 @@ In `build_markdown`, `recommend_hedge_structure` is called with `vix=vix`, `vix_
 | **INV-VO-2** | Lagged `VIX9D`/`DSPX`/`COR1M` strictly pair on latest common trading date (`stale_mismatch=True`); disjoint dates return `None`. | `test_vol_options_spec_date_alignment_pinch_and_cboe_reads`, `test_v4_vol_term_structure_alignment_live_guard_and_hedge_recommender` |
 | **INV-VO-3** | Newer-session live VIX spike raises `effective_vix_ratio` & sets `vix_live_spike=True`; live intraday dip or same-date quote never alters `effective_vix_ratio`. | `test_v4_vol_term_structure_alignment_live_guard_and_hedge_recommender` |
 | **INV-VO-4** | `COR1M = 13.0%` without `DSPX` yields `pinch=False`; `COR1M = 9.5%` yields `pinch=True`; `cor_1y_1m_slope >= 5.0` appends tension note. | `test_vol_options_spec_date_alignment_pinch_and_cboe_reads`, `test_v4_vol_term_structure_alignment_live_guard_and_hedge_recommender` |
-| **INV-VO-5** | All 6 `recommend_hedge_structure` priority branches resolve deterministically (`SKEW=152 + VVIX=82` → put spreads + VIX call spreads; `VRP <= -2` → underpriced gamma). | `test_v4_vol_term_structure_alignment_live_guard_and_hedge_recommender` |
+| **INV-VO-5** | All 8 `recommend_hedge_structure` priority branches (`0..7`) resolve deterministically (`all None` → fail-closed hold; `VVIX >= 115` precedes `SKEW >= 145`; `VRP <= -2` skips `VIX` calls when `VVIX >= 110`). | `test_v4_vol_term_structure_alignment_live_guard_and_hedge_recommender`, `test_p2_hedge_structure_fail_closed_and_vvix_guard` |
 | **INV-VO-6** | Zero Call/Put OI yields `None` without `ZeroDivisionError`; all 4 CBOE options read states sort chronologically. | `test_dispersion_correlation_and_cboe_options_parsing`, `test_vol_options_spec_date_alignment_pinch_and_cboe_reads` |
 | **INV-VO-7** | `parse_tauric_options_positioning` filters out-of-band strikes (`[0.98S, 1.15S]` / `[0.85S, 1.02S]`) and computes exact signed-convention `near_gex_m`. | `test_v4_tauric_options_walls_vixpiration_cot_staleness_and_provenance` |

@@ -226,6 +226,41 @@ class TestMonitorCybersecurity(unittest.TestCase):
         sc_stale = mc.build_pm_scorecard({**base, "macro_stale": True})
         self.assertEqual(sc_stale["call"], "NEUTRAL / NO NEW GROSS — STALE MACRO CSV")
 
+    def test_p2_revision_outlier_guard_and_hysteresis(self) -> None:
+        ref = dt.date(2026, 12, 29)
+        rows = [
+            {"date": "2026-11-25", "ticker": "CRWD", "fwd_eps": "4.00", "target": "400.0"},
+            {"date": "2026-12-29", "ticker": "CRWD", "fwd_eps": "1.00", "target": "100.0"},  # -75%
+            {"date": "2026-11-25", "ticker": "PANW", "fwd_eps": "2.00", "target": "100.0"},
+            {"date": "2026-12-29", "ticker": "PANW", "fwd_eps": "8.00", "target": "400.0"},  # +300% split outlier
+        ]
+        revs = mc.compute_revisions(rows, ref, lookback_days=28)
+        self.assertEqual(revs["CRWD"]["fwd_eps_chg"], -75.0)
+        self.assertIsNone(revs["PANW"]["fwd_eps_chg"])
+        self.assertIsNone(revs["PANW"]["target_chg"])
+
+        now_utc = dt.datetime(2026, 12, 29, 22, 40, tzinfo=dt.timezone.utc)
+        md_up, _ = mc.build_markdown(
+            etfs={"CIBR": {"perf4w": "5.0", "sma200": "5.0", "sma50": "2.0"}, "IGV": {"perf4w": "1.0"}},
+            stocks={"CRWD": {"price": "300", "salesQoQ": "25", "PS": "10", "evSales": "9", "pfcf": "30", "targetPrice": "360", "rsi": "55", "sma50": "2", "sma200": "8"}},
+            kev=None, sec=[], macro_rates={}, news=[], now_utc=now_utc,
+            prior_history_rows=[
+                {"date": "2026-12-26", "pm_call": "UNDERWEIGHT / DE-GROSS", "pm_score": "-3"},
+                {"date": "2026-12-27", "pm_call": "UNDERWEIGHT / DE-GROSS", "pm_score": "-2"},
+            ],
+        )
+        self.assertIn("> **Hysteresis / Confirmation:** `PENDING UPGRADE", md_up)
+
+        md_fast, _ = mc.build_markdown(
+            etfs={"CIBR": {"perf4w": "25.0", "sma200": "25.0", "sma50": "16.0"}, "IGV": {"perf4w": "5.0"}},
+            stocks={"CRWD": {"price": "400", "PS": "15", "rsi": "72", "sma50": "16", "sma200": "25"}},
+            kev=None, sec=[], macro_rates={}, news=[], now_utc=now_utc,
+            prior_history_rows=[
+                {"date": "2026-12-27", "pm_call": "CONSTRUCTIVE / HOLD CORE, ADD ON DIPS", "pm_score": "3"},
+            ],
+        )
+        self.assertIn("> **Hysteresis / Confirmation:** `FAST DE-RISK (T+0)`", md_fast)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -35,6 +35,67 @@ class TestMonitorGpuRent(unittest.TestCase):
                 f"{gpu} summary row missing or reformatted",
             )
 
+    def test_collateral_regime_classification_and_provenance_order(self):
+        # DATA UNAVAILABLE when no index/settle/history exist
+        r_na = mg.evaluate_gpu_collateral_regime({}, [], [])
+        self.assertEqual(r_na["regime"], "DATA UNAVAILABLE")
+        self.assertFalse(r_na["impaired"])
+
+        # STABLE / FIRM with modest List->Settle discount and flat index
+        r_ok = mg.evaluate_gpu_collateral_regime(
+            {"B300": {"latest": 10.0, "settle_latest": 8.5}},
+            [],
+            [{"date": "2026-11-26", "b300_idx": "10.0"}, {"date": "2026-12-26", "b300_idx": "9.9"}],
+        )
+        self.assertEqual(r_ok["regime"], "STABLE / FIRM")
+        self.assertFalse(r_ok["impaired"])
+
+        # SOFTENING — WATCH on -5.5% drift or -22% List->Settle
+        r_soft = mg.evaluate_gpu_collateral_regime(
+            {"B200": {"latest": 10.0, "settle_latest": 7.8}},
+            [],
+            [{"date": "2026-11-26", "b200_idx": "10.0"}, {"date": "2026-12-26", "b200_idx": "9.45"}],
+        )
+        self.assertEqual(r_soft["regime"], "SOFTENING — WATCH")
+        self.assertFalse(r_soft["impaired"])
+
+        # IMPAIRED on <= -8% 30D settle drift
+        hist = [
+            {"date": "2026-11-26", "settle_b300": "10.00"},
+            {"date": "2026-12-03", "settle_b300": "9.80"},
+            {"date": "2026-12-10", "settle_b300": "9.50"},
+            {"date": "2026-12-17", "settle_b300": "9.20"},
+            {"date": "2026-12-26", "settle_b300": "9.00"},
+        ]
+        r_imp_drift = mg.evaluate_gpu_collateral_regime({"B300": {"latest": 10.0, "settle_latest": 9.0}}, hist, [])
+        self.assertEqual(r_imp_drift["regime"], "IMPAIRED — 0.75x NEOCLOUD HAIRCUT")
+        self.assertTrue(r_imp_drift["impaired"])
+        self.assertLessEqual(r_imp_drift["worst_drift_pct"], -8.0)
+
+        # IMPAIRED on <= -30% List->Settle discount even with zero history
+        r_imp_lts = mg.evaluate_gpu_collateral_regime({"H100 SXM": {"latest": 5.0, "settle_latest": 3.4}}, [], [])
+        self.assertEqual(r_imp_lts["regime"], "IMPAIRED — 0.75x NEOCLOUD HAIRCUT")
+        self.assertTrue(r_imp_lts["impaired"])
+        self.assertLessEqual(r_imp_lts["worst_lts_pct"], -30.0)
+
+        # Markdown contains Collateral Regime banner and Feed Provenance strictly BEFORE Coverage Boundary
+        md = mg.build_markdown(
+            {"B200": {"on_demand": 8.5}},
+            {},
+            {},
+            {},
+            {},
+            {"H100 SXM": {"latest": 5.0, "settle_latest": 3.4}},
+            [],
+            [],
+            [],
+            [],
+            NOW,
+        )
+        self.assertIn("> **Collateral Regime: `IMPAIRED — 0.75x NEOCLOUD HAIRCUT`**", md)
+        self.assertIn("### Feed Provenance & Health", md)
+        self.assertLess(md.index("### Feed Provenance & Health"), md.index("### Coverage Boundary"))
+
 
 if __name__ == "__main__":
     unittest.main()

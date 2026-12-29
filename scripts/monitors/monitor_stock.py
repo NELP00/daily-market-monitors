@@ -5949,6 +5949,77 @@ def _stock_directive_rank(directive: str) -> int | None:
     return None
 
 
+def compute_pm_weight_guidance(
+    scorecard: dict[str, Any],
+    exec_m: dict[str, Any],
+) -> dict[str, Any]:
+    """Compute pre-L1/L2 vol-budgeted single-stock weight guidance and drift deadband."""
+    wk_mv = exec_m.get("wk_move_pct")
+    iv_30d = exec_m.get("iv_30d")
+    rv_1m = exec_m.get("rv_1m")
+    ann_floor = 25.0
+    sqrt52 = math.sqrt(52.0)
+
+    if isinstance(wk_mv, (int, float)) and wk_mv > 0:
+        wk_sigma_pct: float | None = max(float(wk_mv), ann_floor / sqrt52)
+    elif (isinstance(iv_30d, (int, float)) and iv_30d > 0) or (
+        isinstance(rv_1m, (int, float)) and rv_1m > 0
+    ):
+        wk_sigma_pct = max(float(iv_30d or 0.0), float(rv_1m or 0.0), ann_floor) / sqrt52
+    else:
+        wk_sigma_pct = None
+
+    if wk_sigma_pct is None:
+        return {
+            "available": False,
+            "summary_line": "Vol data unavailable — verify RV/IV before sizing (max 10.0% entry / 12.0% trim)",
+        }
+
+    w_vol_pct = round(min(100.0 / wk_sigma_pct, 10.0), 1)
+    w_starter_pct = round(min(50.0 / wk_sigma_pct, 5.0), 1)
+    d = str(scorecard.get("sizing_directive") or "").upper()
+    trend = str(scorecard.get("setup_trend") or "").upper()
+    core_hold_cap_pct: float | None = None
+    if "NO NEW ADDS" in d:
+        m_stock = 0.0
+        core_hold_cap_pct = round(0.25 * w_vol_pct, 1)
+    elif "QUARTER WEIGHT" in d:
+        m_stock = 0.25
+    elif "HALF WEIGHT" in d:
+        m_stock = 0.50
+    elif "STANDARD WEIGHT" in d:
+        m_stock = 0.75 if ("PULLBACK" in trend or "UNCLASSIFIED" in trend) else 0.85
+    elif "FULL WEIGHT" in d:
+        m_stock = 1.00
+    else:
+        m_stock = 0.0
+
+    w_target_pct = round(m_stock * w_vol_pct, 1)
+    drift_deadband_pct = round(max(1.0, 0.20 * w_target_pct), 1)
+    if core_hold_cap_pct is not None:
+        summary_line = (
+            f"W_vol **{w_vol_pct:.1f}%** (1σ 1W {wk_sigma_pct:.1f}%) · Target **{w_target_pct:.1f}%** "
+            f"(0.00x; core hold cap **{core_hold_cap_pct:.1f}%**) · Starter ≤**{w_starter_pct:.1f}%** · "
+            f"Drift band ±**{drift_deadband_pct:.1f}%**"
+        )
+    else:
+        summary_line = (
+            f"W_vol **{w_vol_pct:.1f}%** (1σ 1W {wk_sigma_pct:.1f}%) · Target **{w_target_pct:.1f}%** "
+            f"({m_stock:.2f}x) · Starter ≤**{w_starter_pct:.1f}%** · Drift band ±**{drift_deadband_pct:.1f}%**"
+        )
+    return {
+        "available": True,
+        "wk_sigma_pct": round(wk_sigma_pct, 2),
+        "w_vol_pct": w_vol_pct,
+        "w_starter_pct": w_starter_pct,
+        "m_stock": m_stock,
+        "w_target_pct": w_target_pct,
+        "core_hold_cap_pct": core_hold_cap_pct,
+        "drift_deadband_pct": drift_deadband_pct,
+        "summary_line": summary_line,
+    }
+
+
 def _compute_stock_analytics_bundle(
     quote: dict[str, Any] | None,
     positioning: dict[str, str],
@@ -6049,6 +6120,7 @@ def _compute_stock_analytics_bundle(
         factor_beta=factor_beta,
         positioning=positioning,
     )
+    weight_guidance = compute_pm_weight_guidance(scorecard, exec_m)
     hysteresis_note = ""
     if isinstance(prior_snapshot, dict) and prior_snapshot.get("recent_rows"):
         entries: list[tuple[str, int, float | None]] = []
@@ -6056,7 +6128,7 @@ def _compute_stock_analytics_bundle(
         for r in prior_snapshot["recent_rows"]:
             if not isinstance(r, dict):
                 continue
-            rd = str(r.get("date") or "").strip()[:10]
+            rd = str(r.get("date") or r.get("market_date") or "").strip()[:10]
             if not rd or rd >= mkt_iso:
                 continue
             rk = _stock_directive_rank(str(r.get("sizing_directive") or ""))
@@ -6095,6 +6167,7 @@ def _compute_stock_analytics_bundle(
         "consensus": consensus,
         "scorecard": scorecard,
         "trade_expression": trade_expr,
+        "weight_guidance": weight_guidance,
         "hysteresis_note": hysteresis_note,
     }
 
@@ -7153,6 +7226,9 @@ def build_markdown(
         f"> **Desk Alerts:** {' · '.join(scorecard['desk_alerts'])}",
         f"> **Trade Expression:** {trade_expr}",
     ]
+    wg = bundle.get("weight_guidance") or {}
+    if wg.get("summary_line"):
+        lines.append(f"> **Vol-Budget Weight Guide (pre-L1/L2):** {wg['summary_line']}")
     if bundle.get("hysteresis_note"):
         lines.append(f"> **Hysteresis / Confirmation:** {bundle['hysteresis_note']}")
     if scorecard.get("execution_flags"):
@@ -7280,7 +7356,7 @@ def format_webhook_summary(markdown: str, max_chars: int = 1900) -> str:
 
     for raw in markdown.splitlines():
         line = raw.rstrip()
-        if line.startswith("## ") or line.startswith("**Setup Trend:") or line.startswith("**PM Sizing Directive:") or line.startswith("> **Desk Alerts:") or line.startswith("> **Trade Expression:") or line.startswith("> **Execution Timing Flags:") or line.startswith("> **Tauric Research Stance:") or line.startswith("> **Daily Digest"):
+        if line.startswith("## ") or line.startswith("**Setup Trend:") or line.startswith("**PM Sizing Directive:") or line.startswith("> **Desk Alerts:") or line.startswith("> **Trade Expression:") or line.startswith("> **Vol-Budget Weight Guide") or line.startswith("> **Execution Timing Flags:") or line.startswith("> **Tauric Research Stance:") or line.startswith("> **Daily Digest"):
             out_lines.append(line)
             continue
         if line.startswith("| "):

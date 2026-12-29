@@ -40,6 +40,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from scripts.common.analytics import evaluate_hysteresis
+from scripts.common.csv_history import load_csv_by_date
 from scripts.common.csv_history import upsert_csv_rows as _common_upsert_csv_rows
 from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
@@ -820,10 +822,16 @@ def compute_revisions(rows: list[dict[str, str]], ref_date: dt.date, lookback_da
             continue
         e0, e1 = _parse_float(base.get("fwd_eps")), _parse_float(cur.get("fwd_eps"))
         t0, t1 = _parse_float(base.get("target")), _parse_float(cur.get("target"))
+        eps_chg = round((e1 / e0 - 1.0) * 100.0, 1) if (e0 and e1 and e0 > 0) else None
+        tgt_chg = round((t1 / t0 - 1.0) * 100.0, 1) if (t0 and t1 and t0 > 0) else None
+        if eps_chg is not None and abs(eps_chg) > 150.0:
+            eps_chg = None
+        if tgt_chg is not None and abs(tgt_chg) > 150.0:
+            tgt_chg = None
         out[tk] = {
             "base_date": base["date"],
-            "fwd_eps_chg": round((e1 / e0 - 1.0) * 100.0, 1) if (e0 and e1 and e0 > 0) else None,
-            "target_chg": round((t1 / t0 - 1.0) * 100.0, 1) if (t0 and t1) else None,
+            "fwd_eps_chg": eps_chg,
+            "target_chg": tgt_chg,
         }
     return out
 
@@ -1181,6 +1189,22 @@ COVERAGE_BOUNDARY = [
 ]
 
 
+def _cyber_call_rank(call: str) -> int | None:
+    """Map cybersecurity PM sizing call strings to ordinal risk-on ranks for hysteresis confirmation."""
+    c = (call or "").upper()
+    if "HOLD / VERIFY" in c:
+        return None
+    if "UNDERWEIGHT" in c:
+        return 0
+    if "NEUTRAL" in c:
+        return 1
+    if "CONSTRUCTIVE" in c:
+        return 2
+    if "OVERWEIGHT" in c:
+        return 3
+    return None
+
+
 def _render_cyber_executive_and_scorecard(
     *,
     now_hkt: dt.datetime,
@@ -1207,6 +1231,7 @@ def _render_cyber_executive_and_scorecard(
     sec801_30: list[dict[str, str]],
     positioning: dict[str, Any],
     chart_url: str,
+    hysteresis_note: str = "",
 ) -> list[str]:
     med_ps, med_fpe, med_gm, med_rsi, med_sf = u["med_ps"], u["med_fpe"], u["med_gm"], u["med_rsi"], u["med_sf"]
     trigger_txt = ""
@@ -1222,11 +1247,15 @@ def _render_cyber_executive_and_scorecard(
         f"> **Desk Stance:** {stance}",
         ">",
         f"> **PM Sizing Call: `{score['call']}`** (Scorecard **{score['total']:+d}** of ±{score['max']}){trigger_txt}",
+    ]
+    if hysteresis_note:
+        lines.append(f"> **Hysteresis / Confirmation:** {hysteresis_note}")
+    lines.extend([
         "",
         "### Executive Theme Snapshot",
         "| Pillar | Live Signal | Institutional Read |",
         "| :--- | :--- | :--- |",
-    ]
+    ])
     if cibr_1m is not None:
         vs_igv_s = f" · vs `IGV` **{cibr_vs_igv_1m:+.1f}%** 1M (**{cibr_vs_igv_ytd:+.1f}%** YTD)" if (cibr_vs_igv_1m is not None and cibr_vs_igv_ytd is not None) else ""
         vs_qqq_s = f" · vs `QQQ` **{cibr_vs_qqq_1m:+.1f}%** 1M" if cibr_vs_qqq_1m is not None else ""
@@ -1507,6 +1536,7 @@ def build_markdown(
     ransomware: dict[str, Any] | None = None,
     revisions: dict[str, dict[str, Any]] | None = None,
     positioning: dict[str, Any] | None = None,
+    prior_history_rows: list[dict[str, str]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     now_hkt = now_utc.astimezone(HKT)
     ref_date = now_hkt.date()
@@ -1569,6 +1599,40 @@ def build_markdown(
         }
     )
 
+    hist_date = now_hkt.strftime("%Y-%m-%d")
+    hysteresis_note = ""
+    if prior_history_rows:
+        hy_entries: list[tuple[str, int, float | None]] = []
+        for r in sorted(prior_history_rows, key=lambda x: str(x.get("date") or "")):
+            rd = str(r.get("date") or "").strip()[:10]
+            if not rd or rd >= hist_date:
+                continue
+            rk = _cyber_call_rank(str(r.get("pm_call") or ""))
+            if rk is None:
+                continue
+            hy_entries.append((rd, rk, _parse_float(r.get("pm_score"))))
+        cur_rk = _cyber_call_rank(score["call"])
+        fast_dr = (
+            regime in ("DATA UNAVAILABLE", "MULTIPLE COMPRESSION / RISK-OFF", "PARABOLIC / CROWDED BREAKOUT")
+            or bool(macro_rates.get("stale"))
+            or bool(positioning.get("stale"))
+        )
+        if cur_rk is not None:
+            band_cut = {3: 5.0, 2: 2.0, 1: -1.0}.get(cur_rk)
+            hy = evaluate_hysteresis(
+                hy_entries,
+                cur_rk,
+                float(score["total"]),
+                band_cutoff=band_cut,
+                fast_derisk=fast_dr,
+                confirm_sessions=2,
+            )
+            hysteresis_note = f"`{hy['status']}`"
+            if hy.get("freeze_adds") and not fast_dr:
+                hysteresis_note += " (no net-new gross adds until confirmed)"
+        elif regime == "DATA UNAVAILABLE" or "HOLD / VERIFY" in score["call"].upper():
+            hysteresis_note = "`FAST DE-RISK (T+0)` (feeds unavailable — hold prior cap, freeze adds)"
+
     lines: list[str] = []
     lines.extend(
         _render_cyber_executive_and_scorecard(
@@ -1578,6 +1642,7 @@ def build_markdown(
             med_rev=med_rev, real_10y=real_10y, us10y=us10y, real_chg=real_chg,
             kev=kev, ransomware=ransomware, sec105_30=sec105_30, sec105_90=sec105_90,
             sec801_30=sec801_30, positioning=positioning, chart_url=chart_url,
+            hysteresis_note=hysteresis_note,
         )
     )
     lines.extend(_render_cyber_etf_and_subsector_sections(etfs, stocks, u, trig, igv_1m, igv_ytd))
@@ -1589,7 +1654,7 @@ def build_markdown(
     lines.extend(_render_cyber_vendor_news_and_boundary(kev, news))
 
     hist_row = {
-        "date": now_hkt.strftime("%Y-%m-%d"),
+        "date": hist_date,
         "cibr_price": cibr.get("price", ""),
         "cibr_1m_pct": f"{cibr_1m:.2f}" if cibr_1m is not None else "",
         "hack_1m_pct": f"{hack_1m:.2f}" if hack_1m is not None else "",
@@ -1667,6 +1732,11 @@ def main() -> int:
         rows = update_comps_history(Path(args.comps_history), hkt_today.isoformat(), stocks)
         revisions = compute_revisions(rows, hkt_today)
 
+    prior_history_rows: list[dict[str, str]] = []
+    if args.history and Path(args.history).exists():
+        prior_by_date = load_csv_by_date(Path(args.history), "date")
+        prior_history_rows = [prior_by_date[d] for d in sorted(prior_by_date.keys())]
+
     if args.chart:
         render_cyber_svg(kev, etfs, Path(args.chart), ransomware=ransomware)
 
@@ -1682,6 +1752,7 @@ def main() -> int:
         ransomware=ransomware,
         revisions=revisions,
         positioning=positioning,
+        prior_history_rows=prior_history_rows,
     )
 
     if args.history:

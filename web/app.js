@@ -687,6 +687,7 @@
     const parsed = [];
     const warnings = [];
     let csvCashUsd = 0;
+    const csvCashByCcy = {};
     for (const r of rawRows) {
       const symbol = (r.Symbol || '').trim();
       if (!symbol) continue;
@@ -714,6 +715,7 @@
 
       if (rawClass === 'CASH') {
         csvCashUsd += value;
+        csvCashByCcy[ccy] = (csvCashByCcy[ccy] || 0) + value;
         continue;
       }
 
@@ -766,6 +768,7 @@
       });
     }
     parsed.csvCashUsd = csvCashUsd;
+    parsed.csvCashByCcy = csvCashByCcy;
     parsed.warnings = warnings;
     return parsed;
   }
@@ -778,6 +781,83 @@
     return m ? m[1].trim() : '';
   }
 
+  function _round1(n) {
+    return Math.round(n * 10) / 10;
+  }
+
+  function _computeSizingGuideForUnderlying(u, mon) {
+    if (!mon) return null;
+    const md = String(mon.markdown || '');
+    const guideLine = md.match(/Vol-Budget Weight Guide[^:\n]*:\*?\*?\s*([^\n]+)/i);
+    let wVolPct = null;
+    let targetPctNav = null;
+    let coreHoldCapPct = null;
+    let deadbandPct = null;
+
+    if (guideLine) {
+      const txt = guideLine[1];
+      const mW = txt.match(/W_vol\s+\*\*([\d.]+)%\*\*/i);
+      const mT = txt.match(/Target\s+\*\*([\d.]+)%\*\*/i);
+      const mC = txt.match(/core hold cap\s+\*\*([\d.]+)%\*\*/i);
+      const mD = txt.match(/Drift band\s+±\*\*([\d.]+)%\*\*/i);
+      if (mW) wVolPct = Number(mW[1]);
+      if (mT) targetPctNav = Number(mT[1]);
+      if (mC) coreHoldCapPct = Number(mC[1]);
+      if (mD) deadbandPct = Number(mD[1]);
+    }
+
+    if (wVolPct === null || targetPctNav === null) {
+      const mWk = md.match(/1σ 1W Move\s+\*\*±\$?[\d.,]+\*\*\s*\(±([\d.]+)%/i);
+      const mIv = md.match(/30d IV\s+\*\*([\d.]+)%\*\*/i);
+      const sqrt52 = Math.sqrt(52);
+      let wkSigma = null;
+      if (mWk && Number(mWk[1]) > 0) {
+        wkSigma = Math.max(Number(mWk[1]), 25.0 / sqrt52);
+      } else if (mIv && Number(mIv[1]) > 0) {
+        wkSigma = Math.max(Number(mIv[1]), 25.0) / sqrt52;
+      }
+      if (wkSigma === null) return null;
+      wVolPct = _round1(Math.min(100.0 / wkSigma, 10.0));
+      const sd = _extractDirectiveText(mon, 'PM Sizing Directive').toUpperCase();
+      const trend = _extractDirectiveText(mon, 'Setup Trend').toUpperCase();
+      let mStock = 0.0;
+      if (sd.includes('NO NEW ADDS')) {
+        mStock = 0.0;
+        coreHoldCapPct = _round1(0.25 * wVolPct);
+      } else if (sd.includes('QUARTER WEIGHT')) {
+        mStock = 0.25;
+      } else if (sd.includes('HALF WEIGHT')) {
+        mStock = 0.50;
+      } else if (sd.includes('STANDARD WEIGHT')) {
+        mStock = (trend.includes('PULLBACK') || trend.includes('UNCLASSIFIED')) ? 0.75 : 0.85;
+      } else if (sd.includes('FULL WEIGHT')) {
+        mStock = 1.00;
+      } else {
+        return null;
+      }
+      targetPctNav = _round1(mStock * wVolPct);
+      deadbandPct = _round1(Math.max(1.0, 0.20 * targetPctNav));
+    }
+    if (deadbandPct === null) {
+      deadbandPct = _round1(Math.max(1.0, 0.20 * targetPctNav));
+    }
+
+    const curPct = u.pctOfNav;
+    let rebalanceNote;
+    if (coreHoldCapPct !== null && curPct > 0) {
+      rebalanceNote = curPct > coreHoldCapPct
+        ? `Trim ${(curPct - coreHoldCapPct).toFixed(1)}pp (>core cap ${coreHoldCapPct.toFixed(1)}%)`
+        : `Hold ≤${coreHoldCapPct.toFixed(1)}% core cap (no adds)`;
+    } else if (Math.abs(curPct - targetPctNav) <= deadbandPct) {
+      rebalanceNote = `In band (±${deadbandPct.toFixed(1)}%)`;
+    } else if (curPct > targetPctNav) {
+      rebalanceNote = `Trim ${(curPct - targetPctNav).toFixed(1)}pp`;
+    } else {
+      rebalanceNote = `Room +${(targetPctNav - curPct).toFixed(1)}pp`;
+    }
+    return { wVolPct, targetPctNav, coreHoldCapPct, deadbandPct, rebalanceNote };
+  }
+
   function computePortfolioAnalytics(positions, options = {}) {
     const warnings = [...(positions.warnings || [])];
     const cashInput = Number(options.cashUsd);
@@ -785,12 +865,19 @@
     const csvCash = Number(positions.csvCashUsd || 0);
     const effectiveCashUsd = csvCash + (hasManualCash ? cashInput : 0);
 
+    const asOfDate = options.asOfDate instanceof Date
+      ? options.asOfDate
+      : (options.asOfDate ? new Date(options.asOfDate) : new Date());
+    const asOfUtcMid = Date.UTC(asOfDate.getUTCFullYear(), asOfDate.getUTCMonth(), asOfDate.getUTCDate());
+
     const spotByUnd = new Map(
       positions.filter((p) => !p.isOption && p.mark > 0).map((p) => [p.underlying, p.mark])
     );
 
     const enriched = positions.map((p) => {
       let deltaExposure = p.value;
+      let dte = null;
+      let pinRisk = false;
       if (p.isOption) {
         const undPx = p.underlyingPrice || spotByUnd.get(p.underlying) || null;
         if (p.delta !== null && undPx !== null && undPx > 0) {
@@ -801,8 +888,16 @@
         } else {
           deltaExposure = p.value;
         }
+        if (p.occ && p.occ.expiry) {
+          const parts = p.occ.expiry.split('-').map(Number);
+          if (parts.length === 3 && parts.every(Number.isFinite)) {
+            const expMid = Date.UTC(parts[0], parts[1] - 1, parts[2]);
+            dte = Math.round((expMid - asOfUtcMid) / 86400000);
+            pinRisk = dte >= 0 && dte <= 14;
+          }
+        }
       }
-      return { ...p, deltaExposure };
+      return { ...p, deltaExposure, dte, pinRisk };
     });
 
     const netMarketVal = enriched.reduce((a, p) => a + p.value, 0);
@@ -861,6 +956,10 @@
     // PM Policy Compliance Checks against live loaded monitor reports
     const monitors = Array.isArray(options.monitors) ? options.monitors : [];
     const monById = new Map(monitors.map((m) => [String(m.id || '').toLowerCase(), m]));
+    underlyings.forEach((u) => {
+      const guide = _computeSizingGuideForUnderlying(u, monById.get(u.sym.toLowerCase()));
+      if (guide) u.sizingGuide = guide;
+    });
     const compliance = [];
 
     // Level 1: Positioning envelope (§3.1) + FedWatch -10pp Net overlay (§3.2)
@@ -890,13 +989,58 @@
     if (fwTight) {
       envMaxNet = Math.max(10, envMaxNet - 10);
     }
+
+    // 20D Peak NAV Drawdown Circuit Breaker (§7.4 — in-memory only)
+    const peakRaw = options.peakNavUsd;
+    const peakNavUsd = (peakRaw !== undefined && peakRaw !== '' && Number.isFinite(Number(peakRaw)) && Number(peakRaw) > 0)
+      ? Number(peakRaw)
+      : 0;
+    let drawdownPct = null;
+    let ddNote = '';
+    if (peakNavUsd > 0 && nav > 0) {
+      drawdownPct = ((nav / peakNavUsd) - 1) * 100;
+      let ddStatus = 'ok';
+      let ddBadge = 'PASS';
+      let ddDetail = `DD ${drawdownPct.toFixed(1)}% vs 20D peak (triggers at -5% / -8% / -12%)`;
+      if (drawdownPct <= -12) {
+        envMaxGross = Math.min(envMaxGross, 65);
+        envMaxNet = Math.min(envMaxNet, 35);
+        envMinCash = Math.max(envMinCash, 35);
+        ddStatus = 'breach';
+        ddBadge = 'BREAKER -12%';
+        ddNote = ' · DD -12% clamp';
+        ddDetail = `DD ${drawdownPct.toFixed(1)}% ≤ -12% — clamped L1 envelope to ≤65% gross / ≤35% net / ≥35% cash`;
+      } else if (drawdownPct <= -8) {
+        envMaxGross = Math.min(envMaxGross, 90);
+        envMaxNet = Math.min(envMaxNet, 55);
+        envMinCash = Math.max(envMinCash, 20);
+        ddStatus = 'breach';
+        ddBadge = 'BREAKER -8%';
+        ddNote = ' · DD -8% clamp';
+        ddDetail = `DD ${drawdownPct.toFixed(1)}% ≤ -8% — clamped L1 envelope to ≤90% gross / ≤55% net / ≥20% cash`;
+      } else if (drawdownPct <= -5) {
+        envMaxNet = Math.max(10, envMaxNet - 15);
+        ddStatus = 'warn';
+        ddBadge = 'WARN -5%';
+        ddNote = ' · -15pp DD';
+        ddDetail = `DD ${drawdownPct.toFixed(1)}% ≤ -5% — tightened L1 Δ-Net ceiling by -15pp`;
+      }
+      compliance.push({
+        id: 'drawdown',
+        title: '§7.4 · 20D Drawdown Breaker',
+        status: ddStatus,
+        badge: ddBadge,
+        detail: ddDetail,
+      });
+    }
+
     const l1Breach = deltaGrossPctNav > envMaxGross || deltaNetPctNav > envMaxNet || cashPctNav < envMinCash;
     compliance.push({
       id: 'level1',
       title: 'Level 1 · Book Envelope',
       status: l1Breach ? 'breach' : 'ok',
       badge: l1Breach ? 'BREACH' : 'PASS',
-      detail: `Δ-Gross ${deltaGrossPctNav.toFixed(1)}% (≤${envMaxGross}%) · Δ-Net ${deltaNetPctNav.toFixed(1)}% (≤${envMaxNet}%${fwTight ? ' incl. -10pp rates' : ''}) · Cash ${cashPctNav.toFixed(1)}% (≥${envMinCash}%) — ${envLabel}`,
+      detail: `Δ-Gross ${deltaGrossPctNav.toFixed(1)}% (≤${envMaxGross}%) · Δ-Net ${deltaNetPctNav.toFixed(1)}% (≤${envMaxNet}%${fwTight ? ' incl. -10pp rates' : ''}${ddNote}) · Cash ${cashPctNav.toFixed(1)}% (≥${envMinCash}%) — ${envLabel}`,
     });
 
     // Level 2: Single-name concentration (10% entry / 12% MTM trim cap)
@@ -910,11 +1054,20 @@
       detail: maxSingle ? `Top: ${maxSingle.sym} ${maxSingle.pctOfNav.toFixed(1)}% NAV (10% entry / 12% trim)` : 'No positions',
     });
 
-    // Level 3: AI Infra/Power cluster cap (§4.1)
+    // Level 3: AI Infra/Power cluster cap & sub-caps (§4.1)
     const aiSet = new Set(['NBIS', 'BE', 'EROC', 'CRWV', 'ORCL', 'NVDA', 'AVGO', 'SMH', 'GRID']);
     const aiClusterAbs = underlyings
       .filter((u) => aiSet.has(u.sym))
       .reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
+    const neocloudSet = new Set(['NBIS', 'CRWV']);
+    const powerSet = new Set(['BE', 'EROC']);
+    const neocloudAbs = underlyings.filter((u) => neocloudSet.has(u.sym)).reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
+    const powerAbs = underlyings.filter((u) => powerSet.has(u.sym)).reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
+    const gpuMon = monById.get('gpu-rent');
+    const gpuImpaired = /Collateral Regime:\s*`IMPAIRED/i.test(String(gpuMon?.markdown || ''));
+    const neocloudCap = gpuImpaired ? 11.25 : 15.0;
+    const powerCap = 20.0;
+
     const credMon = monById.get('ai-credit');
     const credDir = _extractDirectiveText(credMon, 'PM Directive') || _extractDirectiveText(credMon, 'Desk Directive');
     const transStage = _extractDirectiveText(credMon, 'Transmission Stage');
@@ -928,15 +1081,69 @@
     } else if (/SELECTIVE/i.test(credDir)) {
       clusterCap = 22.5; credNote = ' (credit SELECTIVE)';
     }
+    const l3Breach = aiClusterAbs > clusterCap || neocloudAbs > neocloudCap || powerAbs > powerCap;
     compliance.push({
       id: 'level3',
       title: 'Level 3 · AI/Power Cluster Cap',
-      status: aiClusterAbs > clusterCap ? 'breach' : 'ok',
-      badge: aiClusterAbs > clusterCap ? 'BREACH' : 'PASS',
-      detail: `AI/Power Δ-abs ${aiClusterAbs.toFixed(1)}% vs max ${clusterCap.toFixed(1)}% NAV${credNote}`,
+      status: l3Breach ? 'breach' : 'ok',
+      badge: l3Breach ? 'BREACH' : 'PASS',
+      detail: `AI/Power Δ-abs ${aiClusterAbs.toFixed(1)}% vs max ${clusterCap.toFixed(1)}% NAV${credNote} · Neocloud ${neocloudAbs.toFixed(1)}% (≤${neocloudCap.toFixed(2)}%${gpuImpaired ? ' GPU impaired' : ''}) · Power ${powerAbs.toFixed(1)}% (≤${powerCap.toFixed(1)}%)`,
     });
 
-    // INV-PM-7: Unhedged long option premium caps (<=2% single-name / <=10% book)
+    // Level 3: Cybersecurity cluster cap (§4.2)
+    const cyberSet = new Set(['CRWD', 'PANW', 'FTNT', 'CHKP', 'ZS', 'NET', 'NTSK', 'OKTA', 'SAIL', 'RBRK', 'VRNS', 'S', 'QLYS', 'TENB', 'CIBR', 'HACK', 'BUG']);
+    const cyberAbs = underlyings.filter((u) => cyberSet.has(u.sym)).reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
+    const cyberMon = monById.get('cybersecurity');
+    const cyberCall = _extractDirectiveText(cyberMon, 'PM Sizing Call');
+    let cyberCap = 10.0;
+    if (/OVERWEIGHT/i.test(cyberCall)) cyberCap = 20.0;
+    else if (/CONSTRUCTIVE/i.test(cyberCall)) cyberCap = 15.0;
+    else if (/UNDERWEIGHT/i.test(cyberCall)) cyberCap = 5.0;
+    compliance.push({
+      id: 'level3_cyber',
+      title: 'Level 3 · Cyber Cluster Cap',
+      status: cyberAbs > cyberCap ? 'breach' : 'ok',
+      badge: cyberAbs > cyberCap ? 'BREACH' : 'PASS',
+      detail: `Cyber Δ-abs ${cyberAbs.toFixed(1)}% vs max ${cyberCap.toFixed(1)}% NAV${cyberCall ? ` (${cyberCall})` : ' (default NEUTRAL)'}`,
+    });
+
+    // Level 3: Rates & Housing cluster cap (§4.3)
+    const ratesSet = new Set(['RKT', 'UWMC', 'COOP', 'PFSI', 'ITB', 'XHB', 'MBB']);
+    const ratesAbs = underlyings.filter((u) => ratesSet.has(u.sym)).reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
+    let ratesCap = 11.25;
+    if (/GOLDILOCKS|EASING \/ CUT CYCLE/i.test(fwRegime)) {
+      ratesCap = 15.0;
+    } else if (/REAL-RATE SHOCK|INFLATION UNANCHORING|RECESSIONARY|DATA UNAVAILABLE/i.test(fwRegime)) {
+      ratesCap = 7.5;
+    } else if (/RESTRICTIVE|HAWKISH/i.test(fwRegime)) {
+      ratesCap = 11.25;
+    }
+    compliance.push({
+      id: 'level3_rates',
+      title: 'Level 3 · Rates & Housing Cap',
+      status: ratesAbs > ratesCap ? 'breach' : 'ok',
+      badge: ratesAbs > ratesCap ? 'BREACH' : 'PASS',
+      detail: `Rates/Housing Δ-abs ${ratesAbs.toFixed(1)}% vs max ${ratesCap.toFixed(2)}% NAV${fwRegime ? ` (${fwRegime})` : ' (default)'}`,
+    });
+
+    // FX: Non-Base Currency Exposure Cap (§8)
+    const nonUsdPosAbs = enriched
+      .filter((p) => p.currency && p.currency !== 'USD')
+      .reduce((a, p) => a + Math.abs(p.value), 0);
+    const csvCashByCcy = positions.csvCashByCcy || {};
+    const nonUsdCashAbs = Object.entries(csvCashByCcy)
+      .filter(([ccy]) => ccy !== 'USD')
+      .reduce((a, [, val]) => a + Math.abs(Number(val) || 0), 0);
+    const nonUsdPctNav = navDenom > 0 ? ((nonUsdPosAbs + nonUsdCashAbs) / navDenom) * 100 : 0;
+    compliance.push({
+      id: 'fx_cap',
+      title: 'FX · Non-USD Exposure Cap',
+      status: nonUsdPctNav > 15.0 ? 'warn' : 'ok',
+      badge: nonUsdPctNav > 15.0 ? 'WATCH >15%' : 'PASS',
+      detail: `Non-USD positions+cash ${nonUsdPctNav.toFixed(1)}% NAV (≤15.0% guideline)`,
+    });
+
+    // INV-PM-7: Unhedged long option premium caps (<=2% single-name / <=10% book) + <=14 DTE pin risk
     const longOptByUnd = new Map();
     for (const p of enriched) {
       if (p.isOption && p.value > 0) {
@@ -947,13 +1154,16 @@
     const overPremNames = [...longOptByUnd.entries()]
       .map(([sym, val]) => ({ sym, pct: navDenom > 0 ? (val / navDenom) * 100 : 0 }))
       .filter((x) => x.pct > 2.0);
+    const pinRiskOpts = enriched.filter((p) => p.isOption && p.pinRisk);
     const optPremBreach = longOptBookPct > 10.0 || overPremNames.length > 0;
+    const inv7Status = optPremBreach ? 'breach' : (pinRiskOpts.length ? 'warn' : 'ok');
+    const inv7Badge = optPremBreach ? 'BREACH' : (pinRiskOpts.length ? 'PIN RISK' : 'PASS');
     compliance.push({
       id: 'invpm7',
       title: 'INV-PM-7 · Long Option Premium',
-      status: optPremBreach ? 'breach' : 'ok',
-      badge: optPremBreach ? 'BREACH' : 'PASS',
-      detail: `Book ${longOptBookPct.toFixed(1)}% (≤10%) · ${overPremNames.length ? `Over 2%: ${overPremNames.map((x) => `${x.sym} ${x.pct.toFixed(1)}%`).join(', ')}` : 'All names ≤2.0% NAV'}`,
+      status: inv7Status,
+      badge: inv7Badge,
+      detail: `Book ${longOptBookPct.toFixed(1)}% (≤10%) · ${overPremNames.length ? `Over 2%: ${overPremNames.map((x) => `${x.sym} ${x.pct.toFixed(1)}%`).join(', ')}` : 'All names ≤2.0% NAV'}${pinRiskOpts.length ? ` · ${pinRiskOpts.length} leg(s) ≤14 DTE pin risk` : ''}`,
     });
 
     // INV-PM-3/8: Held names with active NO NEW ADDS veto
@@ -979,6 +1189,7 @@
       warnings,
       effectiveCashUsd,
       csvCash,
+      drawdownPct,
       netMarketVal,
       longMktVal,
       shortMktVal,
@@ -1020,8 +1231,11 @@
     document.getElementById('portfolioResults').classList.remove('hidden');
     const cashEl = document.getElementById('cashUsdInput');
     const cashVal = cashEl ? cashEl.value : '0';
+    const peakEl = document.getElementById('peakNavUsdInput');
+    const peakVal = peakEl ? peakEl.value : '';
     const analytics = computePortfolioAnalytics(positions, {
       cashUsd: cashVal,
+      peakNavUsd: peakVal,
       monitors: state.monitors,
     });
 
@@ -1083,6 +1297,9 @@
       .map((u) => {
         const isShort = u.val < 0;
         const widthPct = Math.min(100, Math.abs(u.pctOfNav));
+        const guideNote = u.sizingGuide
+          ? `<div class="muted small" style="margin-top:0.2rem;">Target ${u.sizingGuide.targetPctNav.toFixed(1)}% (W_vol ${u.sizingGuide.wVolPct.toFixed(1)}%) · ${escapeHtml(u.sizingGuide.rebalanceNote)}</div>`
+          : '';
         return `
         <div class="bar-row">
           <div class="bar-meta">
@@ -1090,6 +1307,7 @@
             <span>${fmtUsd(u.val, isShort)} (${u.pctOfNav.toFixed(2)}% NAV)</span>
           </div>
           <div class="bar-track"><div class="bar-fill${isShort ? ' bar-fill-short' : ''}" style="width:${widthPct}%"></div></div>
+          ${guideNote}
         </div>`;
       })
       .join('');
@@ -1139,6 +1357,7 @@
         .map((o) => {
           const isShort = o.qty < 0;
           const sideLbl = isShort ? 'SHORT' : 'LONG';
+          const pinPill = o.pinRisk ? ` <span class="pill-neu">PIN RISK ${o.dte} DTE</span>` : '';
           const spot = o.underlyingPrice || analytics.spotByUnd.get(o.underlying);
           const curBe = o.occ.right === 'Call' ? o.occ.strike + o.mark : o.occ.strike - o.mark;
           const entryBe = o.occ.right === 'Call' ? o.occ.strike + Math.abs(o.avgCost) : o.occ.strike - Math.abs(o.avgCost);
@@ -1151,7 +1370,7 @@
             : '';
           return `
             <div class="option-card">
-              <div><strong>${escapeHtml(o.symbol)}</strong> <span class="${isShort ? 'pill-neg' : 'pill-pos'}">${sideLbl}</span> — ${o.qty}x ${o.occ.underlying} ${o.occ.expiry} $${o.occ.strike} ${o.occ.right}</div>
+              <div><strong>${escapeHtml(o.symbol)}</strong> <span class="${isShort ? 'pill-neg' : 'pill-pos'}">${sideLbl}</span>${pinPill} — ${o.qty}x ${o.occ.underlying} ${o.occ.expiry} $${o.occ.strike} ${o.occ.right}</div>
               <div class="muted small" style="margin-top:0.35rem;">
                 Δ-Adj Exposure: <strong>${fmtUsd(o.deltaExposure, true)}</strong> ·
                 Notional: <strong>${notionalShares.toLocaleString()} shares</strong> ·
@@ -1182,6 +1401,12 @@
   const cashInputEl = document.getElementById('cashUsdInput');
   if (cashInputEl) {
     cashInputEl.addEventListener('input', () => {
+      if (state.positions.length) renderPortfolio();
+    });
+  }
+  const peakNavInputEl = document.getElementById('peakNavUsdInput');
+  if (peakNavInputEl) {
+    peakNavInputEl.addEventListener('input', () => {
       if (state.positions.length) renderPortfolio();
     });
   }
