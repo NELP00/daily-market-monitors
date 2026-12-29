@@ -1,13 +1,14 @@
 ## AI Credit Stress Daily Monitor — 2026-12-29 (06:30 HKT)
 
-> **Stress Regime: `NORMALIZING`** — AI credit spreads have cooled below key stress thresholds (ORCL < 300 bp and CRWV < 1,000 bp) — constructive for AI infrastructure multiples.
+> **Stress Regime: `ELEVATED`** — Credit spreads remain elevated vs. 2025 norms (ORCL 300–400 bp / CRWV 1,000–1,300 bp); watch for break < 300 / < 1,000 bp. **Idiosyncratic AI Premium:** `ORCL` trades **+183.6 bp** vs. non-AI BBB-/BB+ benchmark `Ford` (173.0 bp).
 
 ### Core AI Credit Barometers (5-Year CDS)
 
 | Issuer | Latest 5Y CDS | 1D Change | 1W Change | 1M Change | Implied 5Y Default* | Latest Print & Liquidity |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
-| **Oracle (`ORCL`)** | **—** | — | **—** | — | **—** | — · _Mark (0 trd 5D)_ |
-| **CoreWeave (`CRWV`)** | **—** | — | **—** | — | **—** (20% rec: —) | — · _Mark (0 trd 5D)_ |
+| **Oracle (`ORCL`)** | **356.6 bp** | +0.1 bp | **+4.4 bp** | -4.3 bp | **25.7%** | 2026-12-28 · _Mark (0 trd 5D)_ |
+| **CoreWeave (`CRWV`)** | **1,155.4 bp** | +1.0 bp | **-9.0 bp** | -173.0 bp | **61.8%** (20% rec: 51.4%) | 2026-12-28 · _Mark (0 trd 5D)_ |
+| **Ford (`F` — Non-AI BBB-/BB+)** | **173.0 bp** | -0.8 bp | **-2.2 bp** | +2.0 bp | 13.4% | 2026-12-28 · _Mark (0 trd 5D)_ |
 
 _*Implied 5Y default assumes 40% recovery (IG convention); `CRWV` HoldCo 144A notes are structurally subordinated behind GPU-SPV project debt, so 20% recovery is also shown. `Mark (N trd 5D)` flags 0 DTCC/SDR trades on the latest session (dealer mark rather than traded print)._
 
@@ -15,13 +16,13 @@ _*Implied 5Y default assumes 40% recovery (IG convention); `CRWV` HoldCo 144A no
 
 | Issuer | Rating | ~5Y Benchmark | Price | YTM | 5Y G-Spread (3D Med) | 1W Chg | Excess Basis* | 10Y G-Spread | 5s10s Slope |
 | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **CoreWeave** (`CRWV`) | B1 / B | 9.75% Oct '31 (144A HoldCo Unsec) | 82.01 | 15.18% | **1,031.7 bp** (1,032) | -54.3 bp | — | — | — |
-| **Oracle** (`ORCL`) | Baa2 / BBB- | 7.45% Nov '31 (Sr Unsec) | 97.57 | 8.01% | **313.7 bp** (314) | +6.7 bp | — | 357.4 bp | +43.6 bp |
-| **Meta** (`META`) | Aa3 / AA- | 5.85% Nov '31 | 100.67 | 5.69% | **81.7 bp** (81) | +13.7 bp | — | 131.9 bp | +50.2 bp |
-| **Amazon** (`AMZN`) | A1 / AA | 4.80% Jul '31 | 97.28 | 5.46% | **59.5 bp** (59) | -1.5 bp | — | 84.9 bp | +25.3 bp |
-| **Alphabet** (`GOOG`) | Aa2 / AA+ | 4.875% Aug '31 | 98.01 | 5.36% | **48.9 bp** (47) | +0.9 bp | — | 77.2 bp | +28.3 bp |
-| **Microsoft** (`MSFT`) | Aaa / AAA | 5.20% Nov '31 | 100.13 | 5.15% | **28.0 bp** (29) | -3.0 bp | — | 51.2 bp | +23.2 bp |
-| **Hyperscaler Avg (4)** | Aa/AA | META/AMZN/GOOG/MSFT | — | 5.41% | **54.5 bp** | +2.5 bp | 0.0 bp (raw —) | 86.3 bp | +31.8 bp |
+| **CoreWeave** (`CRWV`) | B1 / B | 9.75% Oct '31 (144A HoldCo Unsec) | 82.01 | 15.18% | **1,031.7 bp** (1,032) | -54.3 bp | +98.7 bp | — | — |
+| **Oracle** (`ORCL`) | Baa2 / BBB- | 7.45% Nov '31 (Sr Unsec) | 97.57 | 8.01% | **313.7 bp** (314) | +6.7 bp | +17.9 bp | 357.4 bp | +43.6 bp |
+| **Meta** (`META`) | Aa3 / AA- | 5.85% Nov '31 | 100.67 | 5.69% | **81.7 bp** (81) | +13.7 bp | +0.2 bp | 131.9 bp | +50.2 bp |
+| **Amazon** (`AMZN`) | A1 / AA | 4.80% Jul '31 | 97.28 | 5.46% | **59.5 bp** (59) | -1.5 bp | -1.2 bp | 84.9 bp | +25.3 bp |
+| **Alphabet** (`GOOG`) | Aa2 / AA+ | 4.875% Aug '31 | 98.01 | 5.36% | **48.9 bp** (47) | +0.9 bp | +10.5 bp | 77.2 bp | +28.3 bp |
+| **Microsoft** (`MSFT`) | Aaa / AAA | 5.20% Nov '31 | 100.13 | 5.15% | **28.0 bp** (29) | -3.0 bp | -9.5 bp | 51.2 bp | +23.2 bp |
+| **Hyperscaler Avg (4)** | Aa/AA | META/AMZN/GOOG/MSFT | — | 5.41% | **54.5 bp** | +2.5 bp | 0.0 bp (raw +25.0 bp) | 86.3 bp | +31.8 bp |
 
 **Front-End Maturity Wall (`2Y–3.5Y`) & CoreWeave Convertible Check:**
 | Instrument | Issue | Price | YTM | G-Spread | Curve / Distress Read |
@@ -30,7 +31,7 @@ _*Implied 5Y default assumes 40% recovery (IG convention); `CRWV` HoldCo 144A no
 | **`CRWV` Front-End** | 9.25% Jun '30 (144A ~3.5Y) | **87.34** | 14.02% | **917.0 bp** | +114.6 bp to 5Y (Steep / No near-term wall) |
 | **`CRWV` Convertible** | 1.75% Dec '31 Conv | **77.59** | 7.24% | 237.4 bp | Busted / credit-sensitive convert (<85) |
 
-_TRACE EOD print: **2026-12-28** (UST curve: 2026-12-28). *Excess Basis = issuer `(5Y CDS − 5Y G-Spread)` minus Hyperscaler Avg raw basis (—), stripping out the ~25–30 bp UST–SOFR swap-spread offset. `⚠️` flags single-day TRACE odd-lot spikes (`>20 bp` IG / `>75 bp` HY); check `(3D Med)` when flagged. 10Y benchmarks: `ORCL` 8.00% Feb '37, `META` 6.55% Nov '36, `AMZN` 5.30% Jul '36, `GOOG` 5.45% Aug '36, `MSFT` 5.55% Nov '36._
+_TRACE EOD print: **2026-12-28** (UST curve: 2026-12-28). *Excess Basis = issuer `(5Y CDS − 5Y G-Spread)` minus Hyperscaler Avg raw basis (+25.0 bp), stripping out the ~25–30 bp UST–SOFR swap-spread offset. `⚠️` flags single-day TRACE odd-lot spikes (`>20 bp` IG / `>75 bp` HY); check `(3D Med)` when flagged. 10Y benchmarks: `ORCL` 8.00% Feb '37, `META` 6.55% Nov '36, `AMZN` 5.30% Jul '36, `GOOG` 5.45% Aug '36, `MSFT` 5.55% Nov '36._
 
 ### Broad Corporate OAS Ladder & AI Credit Premium (Tauric)
 
@@ -38,8 +39,8 @@ _TRACE EOD print: **2026-12-28** (UST curve: 2026-12-28). *Excess Basis = issuer
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **US Corp OAS (`2026-12-24`)** | 46.0 bp | 67.0 bp | 79.0 bp | **121.0 bp** | 206.0 bp | **394.0 bp** | **1,336.0 bp** | **+1,130.0 bp** |
 
-- **Oracle (`ORCL`) AI Credit Premium vs. Broad `BBB`:** 5Y Cash Bond **313.7 bp** (**+192.7 bp** vs. `BBB`)
-- **CoreWeave (`CRWV`) Rating-Equivalent Check vs. Broad `B` / `CCC`:** 5Y HoldCo Bond **1,031.7 bp** (**+637.7 bp** vs. `B`)
+- **Oracle (`ORCL`) AI Credit Premium vs. Broad `BBB`:** 5Y CDS **356.6 bp** vs. broad `BBB` OAS **121.0 bp** (**+235.6 bp** — pure idiosyncratic AI CapEx / downgrade premium) · 5Y Cash Bond **313.7 bp** (**+192.7 bp** vs. `BBB`)
+- **CoreWeave (`CRWV`) Rating-Equivalent Check vs. Broad `B` / `CCC`:** 5Y CDS **1,155.4 bp** (**+761.4 bp** vs. `B` (394.0 bp) / **-180.6 bp** vs. `CCC` (1,336.0 bp) — **deep sub-IG (between B & CCC)**) · 5Y HoldCo Bond **1,031.7 bp** (**+637.7 bp** vs. `B`)
 - **Hyperscaler Cash Bond vs. Broad `AA`:** Hyperscaler 5Y Avg **54.5 bp** vs. `AA` OAS **67.0 bp** (**-12.5 bp**) — confirms whether Big Tech funding tracks broad AA corporate beta.
 
 ### Credit Spread Trends — 5Y CDS & 5Y Cash Bond G-Spreads
@@ -51,7 +52,7 @@ _TRACE EOD print: **2026-12-28** (UST curve: 2026-12-28). *Excess Basis = issuer
 | Ticker | Role / Funding Channel | Price | 1W Equity | 1M Equity | YTD | vs 200-DMA | Credit / Funding Read |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
 | **`CRWV`** | CoreWeave (Neocloud Issuer) | $57.79 | 4.11% | **35.75%** | -19.30% | -30.66% | **DIVERGENCE:** Equity `+35.8%` 1M while HoldCo bond stays distressed at **82.01** — short squeeze until bond clears 88–90. |
-| **`ORCL`** | Oracle (AI Cloud Issuer) | $117.71 | -2.28% | **13.31%** | -39.61% | -20.37% | Watchlist / Funding Read-Through |
+| **`ORCL`** | Oracle (AI Cloud Issuer) | $117.71 | -2.28% | **13.31%** | -39.61% | -20.37% | **WATCH:** Equity bounced `+13.3%` 1M, but 5Y CDS still wide at **356.6 bp** — credit not yet confirming. |
 | **`NBIS`** | Nebius (Watchlist Neocloud Read-Through) | $93.86 | -11.59% | **10.44%** | 12.13% | -47.72% | Watchlist Neocloud Read-Through |
 | **`BE`** | Bloom Energy (Watchlist AI Power Offtaker) | $214.14 | 0.60% | **40.06%** | 146.45% | -6.40% | Watchlist AI Power Offtaker |
 | **`OWL`** | Blue Owl Capital (Private Credit AI DC SPV Lender) | $9.56 | 4.25% | **3.80%** | -36.01% | -2.07% | **Private-credit AI SPV stress** (major YTD drawdown) |
@@ -61,6 +62,18 @@ _TRACE EOD print: **2026-12-28** (UST curve: 2026-12-28). *Excess Basis = issuer
 | **`HYG`** | US High Yield | $76.29 | 0.33% | -0.30% | -5.38% | -3.08% | Broad HY Credit Beta — **Below 200D (-3.1%)** |
 | **`BKLN`** | Senior Lev Loans | $20.45 | -0.54% | 0.29% | -2.62% | -0.19% | Floating-Rate Leveraged Loan Market — Stable |
 | **`BIZD`** | Private Credit BDCs | $12.27 | 3.28% | -0.81% | -13.47% | -2.65% | Private Credit / Direct Lending Health — Stable |
+
+### AI & Tech Credit Peer Comparison (5Y CDS)
+
+| Issuer | Sector | 5Y CDS | 1W Change | 1M Change | Implied 5Y Default |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| **ORCL** (`ORCL`) |  | **356.6 bp** | +4.4 bp | -4.3 bp | 25.7% |
+| **CRWV** (`CRWV`) |  | **1,155.4 bp** | -9.0 bp | -173.0 bp | 61.8% |
+| **META** (`META`) |  | **106.9 bp** | +2.2 bp | -8.2 bp | 8.5% |
+| **GOOG** (`GOOG`) |  | **84.4 bp** | -0.4 bp | -7.8 bp | 6.8% |
+| **AMZN** (`AMZN`) |  | **83.3 bp** | -0.4 bp | -9.0 bp | 6.7% |
+| **MSFT** (`MSFT`) |  | **43.5 bp** | +0.1 bp | -4.3 bp | 3.6% |
+| **F** (`F`) |  | **173.0 bp** | -2.2 bp | +2.0 bp | 13.4% |
 
 ### Recent 7-Session Cash Bond Spread Tape (5Y G-Spread, bp)
 
@@ -74,10 +87,22 @@ _TRACE EOD print: **2026-12-28** (UST curve: 2026-12-28). *Excess Basis = issuer
 | 2026-12-18 | 1,086.0 bp | 307.0 bp | 68.0 bp | 61.0 bp | 48.0 bp | 31.0 bp | 52.0 bp |
 | 2026-12-17 | 1,124.1 bp | 316.1 bp | 91.0 bp | 63.2 bp | 49.2 bp | 32.1 bp | 58.9 bp |
 
+### Recent 7-Session 5Y CDS Tape (bp)
+
+| Date | CRWV | ORCL | Ford (Non-AI) | META | GOOG | AMZN | MSFT |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2026-12-28 | 1,155.4 bp | 356.6 bp | 173.0 bp | 106.9 bp | 84.4 bp | 83.3 bp | 43.5 bp |
+| 2026-12-24 | 1,154.4 bp | 356.5 bp | 173.8 bp | 106.1 bp | 83.9 bp | 83.1 bp | 43.3 bp |
+| 2026-12-23 | 1,154.4 bp | 356.2 bp | 174.2 bp | 106.0 bp | 84.3 bp | 83.1 bp | 43.5 bp |
+| 2026-12-22 | 1,156.1 bp | 355.2 bp | 174.9 bp | 105.1 bp | 84.9 bp | 83.4 bp | 43.3 bp |
+| 2026-12-21 | 1,164.4 bp | 352.2 bp | 175.2 bp | 104.7 bp | 84.8 bp | 83.7 bp | 43.4 bp |
+| 2026-12-18 | 1,175.2 bp | 355.5 bp | 177.1 bp | 106.9 bp | 85.9 bp | 85.3 bp | 43.9 bp |
+| 2026-12-17 | 1,194.2 bp | 363.5 bp | 178.7 bp | 108.7 bp | 87.2 bp | 86.0 bp | 44.3 bp |
+
 ### Portfolio Read-Across (`NBIS`, `EROC`, `BE`)
 
-- **Neocloud vs. Hyperscaler Spread (`NBIS`):** `CRWV` trades at **—** in 5Y CDS and **1,031.7 bp** in 5Y HoldCo cash bonds vs. hyperscalers at **43–106 bp** CDS (**54.5 bp** 5Y / **86.3 bp** 10Y bond avg). Stress remains concentrated in leveraged neocloud/private-credit balance sheets rather than core hyperscaler demand. Tightening in `CRWV` below **1,000 bp** and bond price > **88–90** removes neocloud multiple overhang.
-- **AI Data Center & Power Offtakers (`BE`, `EROC`):** `ORCL` trades at **—** in 5Y CDS and **313.7 bp** 5Y / **357.4 bp** 10Y in cash bonds (`5s10s` slope **+43.6 bp** — positively sloped, multi-year CapEx overhang rather than immediate refi crisis). Watch **300 bp** (normalization) vs. **400 bp** (acute fallen-angel stress) and track `OWL`/`BIZD` for private-credit SPV funding capacity.
+- **Neocloud vs. Hyperscaler Spread (`NBIS`):** `CRWV` trades at **1,155.4 bp** in 5Y CDS and **1,031.7 bp** in 5Y HoldCo cash bonds vs. hyperscalers at **44–107 bp** CDS (**54.5 bp** 5Y / **86.3 bp** 10Y bond avg). Stress remains concentrated in leveraged neocloud/private-credit balance sheets rather than core hyperscaler demand. Tightening in `CRWV` below **1,000 bp** and bond price > **88–90** removes neocloud multiple overhang.
+- **AI Data Center & Power Offtakers (`BE`, `EROC`):** `ORCL` trades at **356.6 bp** in 5Y CDS (and **+183.6 bp** wider than non-AI BBB-/BB+ benchmark `Ford`) and **313.7 bp** 5Y / **357.4 bp** 10Y in cash bonds (`5s10s` slope **+43.6 bp** — positively sloped, multi-year CapEx overhang rather than immediate refi crisis). Watch **300 bp** (normalization) vs. **400 bp** (acute fallen-angel stress) and track `OWL`/`BIZD` for private-credit SPV funding capacity.
 
 ### Tauric Credit & Financing Risk Radar (`CRWV` & `ORCL`)
 
@@ -105,19 +130,24 @@ _TRACE EOD print: **2026-12-28** (UST curve: 2026-12-28). *Excess Basis = issuer
 
 ### Recent AI Credit & Debt Headlines (7d)
 
-- _No new AI credit headlines fetched in the last 7 days._
+- `Dec 25` [CoreWeave’s Capacity Is “3x More Than Every Neocloud Combined,” Cantor Says. Scale Should Help It Win the Financing Squeeze](https://news.google.com/rss/articles/CBMingFBVV95cUxQeDVqM2ZoY3VDZnVBVHpYX1dRVmp3VUl2NDVSZnI4a2FEa0lCNzZpSlpUNGNHMkxVXzg2QzJSSXJrRHppd3RhZ2tyQ0E0WlVFd1RTOHNpOEI2YlBkVlQ3VXZ4RURWR1VzSDZ1OFM5cFRoNlNzQUxSZ0xvbUxqVVZnVW9Tc2RMcGRXeFFyRjlRclMtT1YyNnRpV0JuOGExdw?oc=5) — _Yahoo Finance_
+- `Dec 23` [Oracle’s Debt-Fueled AI Bets Have Wiped $86 Billion From Larry Ellison’s Fortune In 2026](https://news.google.com/rss/articles/CBMimAFBVV95cUxNWUphdUdTZG53VFVXSGhKSjFpTGtxNWZQSlFfejhnNUZ3UWhUUW5XWE5hN0JKTlJSb3NfdVhWYzBYVkRGMm14YjNDMjItQmZ4T21ITDBvR2dQTWw3OVQyNlIybWIyenR4cml0S2ZZTmk5QTY1bTdTOFlpRnNxbDYtbko2Y05vZnJCaHVjeDdBeUJaSGY5VWNQUw?oc=5) — _Forbes_
+- `Dec 27` [AI debt insurance cost surges to record level](https://news.google.com/rss/articles/CBMihAFBVV95cUxPTy1fQTAxdWVwc0Q4Um10XzhwT1doYk03X2ZnRW5jU2NjQTN3MDV3Yk13ZkNKMEhwQmVVbzZmbXpPRE1rZHJYTXlWZVhEYXBqcTRZVUdublNYLS1QY1k1Yzd3ckc2ZGhrZW1kRjNmbW5DOVpHNENtbmE3MFBzTXVBdnNlVlg?oc=5) — _Financial Times_
+- `Dec 27` [Oracle, Meta, Nvidia CDS Hit Records as AI Hedging Jumps Sixfold](https://news.google.com/rss/articles/CBMikwFBVV95cUxNU0dxMzhkdllGVTYyRnZUZktSME9wdlhQZjRSZkVicjBzbWttZ0dna2lTZzRjT0h4cFJzeWJlU2FjamdmV25jLVVENFhrNGt6MVR3ZHdIYy1wTHhxVzhNZWg3dmdEZ2RrNDZzVVhmOUk4ODFUVGNhc0JGYmx0Sm4wcmk5eTc4TDhMWWNfbTBibV9QcE0?oc=5) — _AI Weekly_
+- `Dec 23` [CoreWeave: Dirt Cheap, But Climbing A Huge Debt Wall (NASDAQ:CRWV)](https://news.google.com/rss/articles/CBMilgFBVV95cUxNSktJa0NrOHF5LTMxeTYzcDlxX1E5b2tKUHh3dXJsSjdhWjVMbXluRFlpNHE3Uzg0TnNucnFmRDdlUTJaYmpkRWNacEFxazNUcC04cWVhNnF3RzBSZVRTSmFLQWU3YlNiMjdnLXJfSzhXMkxYUHZLRDE4VW9VZGc4NWd2QlZ0Rlk0RjE4NkliUkZxVzF4d1E?oc=5) — _Seeking Alpha_
+- `Dec 22` [OpenAI's Many Problems Could Derail Oracle's Incredible Growth](https://news.google.com/rss/articles/CBMilwFBVV95cUxOZzRnbThBbGY2MjNuSF9Ma2RVZkdaNkhmUjBNZktaRXNuRjk2R3JHaW1TemVEaE0tVGppR0l1b19Da2oxYUxoLU9HUi1rZ2dDci1vbnU5cGR3YUFobWxtbXRMWGVQcW9sazBLR2lDak9VT2lKN3FiWElDWTlkbXB1NHhuM1o0MlRfWElqQk11YWhHa0VMbzdZ?oc=5) — _Nasdaq_
 
 ### Feed Provenance & Health
 | Feed | Status | As Of | Detail / Reason | Retryable |
 | :--- | :--- | :--- | :--- | :--- |
-| Gloom Data (`5Y CDS`) | `UNAVAILABLE` | — | no_cds_prints | yes |
+| Gloom Data (`5Y CDS`) | `OK` | 2026-12-28 | 7/7 issuers | — |
 | FINRA TRACE (`Cash Bonds`) | `OK` | 2026-12-28 | 6/6 5Y benchmarks | — |
 | U.S. Treasury (`Par Curve`) | `OK` | 2026-12-28 | interpolated G-spreads | — |
 | Finviz (`Credit-Equity Tape`) | `OK` | live | 11 tickers | — |
 | Tauric (`Corporate OAS Ladder`) | `OK` | 2026-12-24 | BBB 121bp / B 394bp / CCC 1336bp | — |
 | Tauric (`CRWV Thesis`) | `OK` | 2026-12-28 | 6 risks / 4 catalysts | — |
 | Tauric (`ORCL Thesis`) | `OK` | 2026-12-28 | 6 risks / 3 catalysts | — |
-| Google News (`Credit RSS`) | `DEGRADED` | 7d window | 0 headlines · no_matching_headlines | no |
+| Google News (`Credit RSS`) | `OK` | 7d window | 6 headlines | — |
 
 ### Coverage Boundary — What Free Public Data Cannot Observe
 - **Bilateral Private-Credit / GPU-Backed SPV Debt & Covenants (Invisible):** A large share of neocloud and AI data-center financing sits in private direct-lending facilities, GPU-collateralized SPVs, and lease guarantees whose pricing, LTV triggers, and covenant waivers never print on FINRA TRACE or public CDS tapes.
@@ -126,4 +156,4 @@ _TRACE EOD print: **2026-12-28** (UST curve: 2026-12-28). *Excess Basis = issuer
 - **Revolver Utilization, Off-Balance-Sheet Leases & Rating Triggers (Quarterly Lag):** Liquidity runways, vendor financing, and S&P/Moody's downgrade thresholds only surface in quarterly 10-Q/10-K footnotes and private rating-agency notes.
 
 ---
-_Generated at 2026-12-28 23:16 UTC · Sources: [Gloom Data](https://gloom.sh/credit/oracle-cds) (5Y CDS: ORCL, CRWV, F, META, GOOG, AMZN, MSFT), [FINRA TRACE](https://www.finra.org/finra-data/fixed-income/corp-and-agency) (2Y/3.5Y/5Y/10Y & Conv cash bonds), [U.S. Treasury](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve) (par yield curve), Finviz (Credit-Equity & Private Credit tape), Tauric API (optional corporate OAS ladder & issuer theses), Google News RSS._
+_Generated at 2026-12-29 01:55 UTC · Sources: [Gloom Data](https://gloom.sh/credit/oracle-cds) (5Y CDS: ORCL, CRWV, F, META, GOOG, AMZN, MSFT), [FINRA TRACE](https://www.finra.org/finra-data/fixed-income/corp-and-agency) (2Y/3.5Y/5Y/10Y & Conv cash bonds), [U.S. Treasury](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve) (par yield curve), Finviz (Credit-Equity & Private Credit tape), Tauric API (optional corporate OAS ladder & issuer theses), Google News RSS._
