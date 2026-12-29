@@ -1085,6 +1085,8 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         joined_sig = " ".join(sig_sc["desk_alerts"])
         self.assertIn("TRIGGER CLIFF BREACH", joined_sig)
         self.assertIn("THIN TAPE", joined_sig)
+        self.assertTrue(any("THIN TAPE" in f for f in sig_sc["execution_flags"]))
+        self.assertEqual(sig_sc["sizing_score"], -1)  # +1 pullback -1 cliff_breach -1 CRWV CDS, 0 thin_tape
         self.assertIn("NEOCLOUD CREDIT OVERHANG", joined_sig)
 
         # INV-SC-4: MECHANICAL FLUSH caps at QUARTER WEIGHT; combined vetoes (score <= -7) return NO NEW ADDS
@@ -1813,6 +1815,260 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(first["SPY"]["Price"], "500.00")
         self.assertEqual(fetch_calls, len(ms.FINVIZ_ETF_VIEWS))
+
+    def test_v42_xbrl_trajectories_revisions_own_valuation_90d_insider_and_dedup(self) -> None:
+        import tempfile
+
+        today = dt.date(2026, 12, 28)
+
+        # 1A. Multi-quarter SEC XBRL trajectories (RPO QoQ/YoY, rev YoY, GM bps, OCF/NI pp, CapEx/Rev pp, diluted shares YoY)
+        xbrl_payload = {
+            "facts": {
+                "us-gaap": {
+                    "CashAndCashEquivalentsAtCarryingValue": {
+                        "units": {"USD": [{"end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 1_000e6}]}
+                    },
+                    "RevenueRemainingPerformanceObligation": {
+                        "units": {
+                            "USD": [
+                                {"end": "2025-09-30", "filed": "2025-11-05", "form": "10-Q", "val": 1_000e6},
+                                {"end": "2026-06-30", "filed": "2026-08-05", "form": "10-Q", "val": 1_250e6},
+                                {"end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 1_500e6},
+                            ]
+                        }
+                    },
+                    "Revenues": {
+                        "units": {
+                            "USD": [
+                                {"start": "2025-01-01", "end": "2025-09-30", "filed": "2025-11-05", "form": "10-Q", "val": 400e6},
+                                {"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 500e6},
+                            ]
+                        }
+                    },
+                    "GrossProfit": {
+                        "units": {
+                            "USD": [
+                                {"start": "2025-01-01", "end": "2025-09-30", "filed": "2025-11-05", "form": "10-Q", "val": 160e6},
+                                {"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 225e6},
+                            ]
+                        }
+                    },
+                    "NetCashProvidedByUsedInOperatingActivities": {
+                        "units": {
+                            "USD": [
+                                {"start": "2025-01-01", "end": "2025-09-30", "filed": "2025-11-05", "form": "10-Q", "val": 40e6},
+                                {"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 80e6},
+                            ]
+                        }
+                    },
+                    "ProfitLoss": {
+                        "units": {
+                            "USD": [
+                                {"start": "2025-01-01", "end": "2025-09-30", "filed": "2025-11-05", "form": "10-Q", "val": 50e6},
+                                {"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 80e6},
+                            ]
+                        }
+                    },
+                    "PaymentsToAcquirePropertyPlantAndEquipment": {
+                        "units": {
+                            "USD": [
+                                {"start": "2025-01-01", "end": "2025-09-30", "filed": "2025-11-05", "form": "10-Q", "val": 80e6},
+                                {"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 75e6},
+                            ]
+                        }
+                    },
+                    "WeightedAverageNumberOfDilutedSharesOutstanding": {
+                        "units": {
+                            "shares": [
+                                {"start": "2025-01-01", "end": "2025-09-30", "filed": "2025-11-05", "form": "10-Q", "val": 100e6},
+                                {"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 115e6},
+                            ]
+                        }
+                    },
+                }
+            }
+        }
+        xb = ms.parse_sec_xbrl_fundamentals(xbrl_payload, ref_date=today)
+        self.assertAlmostEqual(xb["rpo_qoq_pct"], 20.0, places=1)
+        self.assertAlmostEqual(xb["rpo_yoy_pct"], 50.0, places=1)
+        self.assertAlmostEqual(xb["rev_yoy_pct"], 25.0, places=1)
+        self.assertAlmostEqual(xb["gm_pct"], 45.0, places=1)
+        self.assertEqual(xb["gm_yoy_bps"], 500)
+        self.assertAlmostEqual(xb["cash_conversion_yoy_pp"], 20.0, places=1)
+        self.assertAlmostEqual(xb["capex_intensity_yoy_pp"], -5.0, places=1)
+        self.assertAlmostEqual(xb["shares_yoy_pct"], 15.0, places=1)
+
+        # Missing prior periods return None without fabricating
+        xb_min = ms.parse_sec_xbrl_fundamentals(
+            {"facts": {"us-gaap": {"CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": [{"end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 50e6}]}}}}},
+            ref_date=today,
+        )
+        self.assertIsNone(xb_min["rpo_yoy_pct"])
+        self.assertIsNone(xb_min["rev_yoy_pct"])
+        self.assertIsNone(xb_min["shares_yoy_pct"])
+
+        # 1A dei instant shares fallback
+        xb_dei = ms.parse_sec_xbrl_fundamentals(
+            {
+                "facts": {
+                    "us-gaap": {"CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": [{"end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 50e6}]}}},
+                    "dei": {"EntityCommonStockSharesOutstanding": {"units": {"shares": [{"end": "2025-09-30", "filed": "2025-11-05", "form": "10-Q", "val": 50e6}, {"end": "2026-09-30", "filed": "2026-11-05", "form": "10-Q", "val": 55e6}]}}},
+                }
+            },
+            ref_date=today,
+        )
+        self.assertAlmostEqual(xb_dei["shares_yoy_pct"], 10.0, places=1)
+
+        # 1B. load_prior_stock_snapshot (m1/m3/history_stats), own_val min_obs=15, and 1M/3M revisions + turnaround guard
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_p = Path(tmp) / "stocks-history.csv"
+            for i in range(1, 20):
+                d = (today - dt.timedelta(days=i * 5)).isoformat()
+                ms.update_stocks_history_csv(
+                    csv_p,
+                    {
+                        "date": d,
+                        "ticker": "BE",
+                        "ev_sales": 10.0 + i * 0.5,
+                        "fwd_pe": 20.0 + i,
+                        "pb": 5.0 + i * 0.2,
+                        "target_mean": 200.0 if i >= 6 else 220.0,
+                        "fwd_eps": -0.50 if i >= 14 else 2.00,
+                        "short_float_pct": 10.0 + i * 0.1,
+                    },
+                )
+            prior = ms.load_prior_stock_snapshot(csv_p, "BE", today.isoformat())
+            self.assertIn("m1", prior)
+            self.assertIn("m3", prior)
+            self.assertGreaterEqual(prior["history_stats"]["obs_count"], 15)
+
+        ov_empty = ms.compute_own_valuation_context(15.0, 25.0, 6.0, {"ev_sales_series": [10.0] * 14})
+        self.assertEqual(ov_empty, {})
+        ov_full = ms.compute_own_valuation_context(15.0, 25.0, 6.0, prior["history_stats"])
+        self.assertIn("ev_sales_pctl", ov_full)
+        self.assertIn("fwd_pe_pctl", ov_full)
+        self.assertIn("pb_pctl", ov_full)
+
+        cons = ms.reconcile_analyst_consensus(
+            200.0,
+            {"Target Price": "240.00", "Short Float": "8.0%"},
+            {},
+            {"target_mean": 240.0, "forward_eps": 2.20},
+            prior,
+        )
+        self.assertAlmostEqual(cons["revisions"]["1m"]["tgt_pct"], 20.0, places=1)
+        self.assertAlmostEqual(cons["revisions"]["1m"]["fwd_eps_pct"], 10.0, places=1)
+        self.assertTrue(cons["revisions"]["3m"]["eps_turnaround"])
+        self.assertIsNone(cons["revisions"]["3m"]["fwd_eps_pct"])
+
+        # 1C. 90-day cumulative Form 4 analysis (% float & max % stake sold)
+        filings_90d = [
+            {
+                "form": "4",
+                "date": (today - dt.timedelta(days=25)).isoformat(),
+                "description": "CFO sold",
+                "url": "https://www.sec.gov/Archives/edgar/data/1664703/f4-1.xml",
+                "meta": {"owner": "Alice CFO", "is_10b5_1": False, "open_market_sale_shares": 100_000, "open_market_sale_usd": 3_000_000, "post_common_shares": 400_000, "post_derivative_shares": 0},
+            },
+            {
+                "form": "4",
+                "date": (today - dt.timedelta(days=45)).isoformat(),
+                "description": "CEO sold",
+                "url": "https://www.sec.gov/Archives/edgar/data/1664703/f4-2.xml",
+                "meta": {"owner": "Bob CEO", "is_10b5_1": False, "open_market_sale_shares": 150_000, "open_market_sale_usd": 3_500_000, "post_common_shares": 850_000, "post_derivative_shares": 0},
+            },
+        ]
+        ins = ms.extract_insider_signals(filings_90d, today, shs_float=40_000_000)
+        self.assertFalse(ins["cluster_discretionary"])  # outside 14d
+        self.assertTrue(ins["sustained_discretionary_selling_90d"])  # 2 discr >= $5M and 0.625% float
+        self.assertAlmostEqual(ins["sale_pct_of_float_90d"], 0.625, places=3)
+        self.assertAlmostEqual(ins["max_seller_pct_sold_90d"], 20.0, places=1)
+
+        # 10b5-1-only sale >=0.50% of float MUST NOT trigger sustained_discretionary_selling_90d
+        filings_10b5_only = [
+            {
+                "form": "4",
+                "date": (today - dt.timedelta(days=20)).isoformat(),
+                "description": "CEO sold [10b5-1]",
+                "meta": {"owner": "Bob CEO", "is_10b5_1": True, "open_market_sale_shares": 320_000, "open_market_sale_usd": 8_000_000, "post_common_shares": 680_000, "post_derivative_shares": 0},
+            },
+        ]
+        ins_plan = ms.extract_insider_signals(filings_10b5_only, today, shs_float=40_000_000)
+        self.assertAlmostEqual(ins_plan["sale_pct_of_float_90d"], 0.8, places=3)
+        self.assertFalse(ins_plan["sustained_discretionary_selling_90d"])
+
+        # 2A. Macro Signal 7/8 de-duplication & [-12, +7] ceiling & FPI suppression
+        sc_dedup = ms.evaluate_stock_scorecard(
+            "BE",
+            {"SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            [],
+            {"fedwatch": {"real_10y": "2.87"}, "positioning": {"regime": "FRAGILE / TRIGGER CLIFF", "pm_score": "-10"}},
+            today,
+        )
+        # +2 uptrend -1 real_10y (s7_deducted=1) -1 FRAGILE (NO extra -1 for pm_score <= -8!) = 0
+        self.assertEqual(sc_dedup["sizing_score"], 0)
+
+        sc_no_s7 = ms.evaluate_stock_scorecard(
+            "BE",
+            {"SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            [],
+            {"positioning": {"regime": "FRAGILE / TRIGGER CLIFF", "pm_score": "-10"}},
+            today,
+        )
+        # +2 uptrend -1 FRAGILE -1 pm_score <= -8 (since s7_deducted==0) = 0
+        self.assertEqual(sc_no_s7["sizing_score"], 0)
+
+        sc_fpi_lag = ms.evaluate_stock_scorecard(
+            "NBIS",
+            {"SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            [],
+            {},
+            today,
+            sec_xbrl={"fpi_annual_lag": True, "shares_yoy_pct": 25.0, "rpo_yoy_pct": 50.0},
+        )
+        # +2 uptrend only; lagged 20-F XBRL dilution/inflection contribute 0 pts
+        self.assertEqual(sc_fpi_lag["sizing_score"], 2)
+
+        sc_max_bull = ms.evaluate_stock_scorecard(
+            "BE",
+            {"SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            [{"form": "4", "date": today.isoformat(), "description": "CEO bought 10,000 shares"}],
+            {"positioning": {"regime": "ASYMMETRIC LONG"}},
+            today,
+            exec_m={"vrp": -8.0, "iv_30d": 65.0},
+            sec_xbrl={"fpi_annual_lag": False, "rpo_yoy_pct": 50.0, "gm_yoy_bps": 400, "rev_yoy_pct": 30.0},
+            consensus={"revisions": {"1m": {"tgt_pct": 12.0, "fwd_eps_pct": 8.0}}},
+        )
+        self.assertEqual(sc_max_bull["sizing_score"], 7)  # +2 +1 +1 +1 +1 +1 = +7
+
+        # 2A. build_markdown renders new v4.2 sections + webhook summary includes them + server.js regex safe
+        md = ms.build_markdown(
+            {"price": 200.0, "change_pct": 1.5},
+            {"Price": "200.00", "Market Cap": "20.00B", "Enterprise Value": "20.50B", "Sales": "1.00B", "Forward P/E": "25.00", "P/B": "6.00", "Target Price": "240.00", "Shs Float": "40M", "Rel Volume": "0.42", "SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            {},
+            filings_90d,
+            [],
+            dt.datetime(2026, 12, 28, 22, 0, tzinfo=dt.timezone.utc),
+            config=ms.StockConfig(ticker="BE", sec_cik="0001664703"),
+            sec_xbrl=xb,
+            prior_snapshot=prior,
+            tauric_analyst={"strong_buy": 5, "buy": 3, "hold": 2, "sell": 0, "strong_sell": 0, "target_mean": 240.0, "forward_eps": 2.20},
+        )
+        self.assertIn("range -12..+7", md)
+        self.assertIn("> **Execution Timing Flags:**", md)
+        self.assertIn("XBRL Multi-Q Trajectory", md)
+        self.assertIn("1M Rev:", md)
+        self.assertIn("90D Form 4:", md)
+        self.assertIn("pctl /", md)
+        self.assertIn("Shares YoY **+15.0%** ⚠️", md)
+        hook = ms.format_webhook_summary(md)
+        self.assertIn("XBRL Multi-Q Trajectory", hook)
+        self.assertIn("Execution Timing Flags", hook)
 
 
 if __name__ == "__main__":

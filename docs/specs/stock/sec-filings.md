@@ -61,10 +61,14 @@ In SEC Form 4 XML (`ownershipDocument`), `<nonDerivativeTable>` appears before `
 
 ## 5. Form 4 Scan Window, SEC Pacing & Structured Signals (`extract_insider_signals`)
 
-- Scan latest `40` filings to display `limit=5` + up to `material_extra=3` + up to `extra_form4=6` recent Form 4s (`14d` window); pace consecutive `www.sec.gov` downloads by `>= 0.15s`.
+- Scan latest `60` filings (`v4.2`, expanded from `40`) to display `limit=5` + up to `material_extra=3` + up to `extra_form4=12` Form 4s across a **`90d`** window (`v4.2`, expanded from `14d` / `6`); pace consecutive `www.sec.gov` downloads by `>= 0.15s`.
 - **Cluster Insider Selling (`14d` Form `4`/`4/A`):**
   - `cluster_discretionary = (len(discretionary_sellers) >= 2) or (len(sale_filings) >= 3 and len(discretionary_sellers) >= 1)`
   - `cluster_10b5_1_only = (len(sale_filings) >= 3 and len(discretionary_sellers) == 0)`
+- **90-Day Cumulative Insider Horizon (`v4.2`, low-frequency pod):**
+  - Tracks `sale_filings_90d`, `discretionary_sellers_90d`, `plan_10b5_1_sellers_90d`, `total_sale_usd_90d`, `total_sale_shares_90d`, `buy_insiders_90d`, `total_buy_usd_90d`, `total_buy_shares_90d`, `net_insider_usd_90d`, `sale_pct_of_float_90d` (when `shs_float > 0`), and `max_seller_pct_sold_90d` (`sold_sh / (sold_sh + min_post_total)` per seller).
+  - `sustained_discretionary_selling_90d = (len(discretionary_sellers_90d) >= 3) or (len(discretionary_sellers_90d) >= 2 and discretionary_sale_usd_90d >= 5_000_000) or (discretionary_sale_pct_of_float_90d >= 0.50)` *(strictly excludes `10b5-1` plans)*.
+  - Rendered inline in `Insider Sentiment` even when Finnhub MSPR is unavailable.
 - **Tiered Dilution Taxonomy (`30d` window):**
   - `material_dilution_forms`: `S-3`, `S-3ASR`, `F-3`, `F-3ASR`, `424B4`, `424B5`, `S-1`, `S-1/A`, `F-1` → acute dilution alert & `HALF WEIGHT` cap.
   - `routine_equity_forms`: `S-8` → informational only (`0` pts).
@@ -96,3 +100,4 @@ In SEC Form 4 XML (`ownershipDocument`), `<nonDerivativeTable>` appears before `
 | **INV-SEC-5** | **Tiered Dilution Separation:** `S-8` routes to `routine_equity_forms`; `424B5`/`F-3ASR` route to `material_dilution_forms`. | `test_wave2_sec_form4_13d_ixbrl_dilution_and_mspr` |
 | **INV-SEC-6** | **MSPR `> 60d` Staleness Guard:** `2026-05` MSPR on `2026-12-28` sets `stale=True` and renders `_(stale >60d)_`. | `test_wave2_sec_form4_13d_ixbrl_dilution_and_mspr` |
 | **INV-SEC-7** | **Up-C Form 4 Derivative Annotation & Event Badges (`v4`):** Form 4 XML with `post_common_shares == 0` and `post_derivative_shares == 1_925_460` renders `(holds 0 Class A + 1,925,460 derivative/Up-C units after)`; HTML filings containing convertible/capped-call or PPA terms append `[CONVERTIBLE / DEBT]` / `[PPA / CONTRACT]`. | `test_v4_form4_upc_derivatives_and_html_badges` |
+| **INV-SEC-8** | **90-Day Cumulative Form 4 `% Float` & `% Stake` (`v4.2`):** Cumulative 90d Form 4 sales compute `sale_pct_of_float_90d`, `max_seller_pct_sold_90d`, and `sustained_discretionary_selling_90d` without altering 14d fields. | `test_v42_xbrl_trajectories_revisions_own_valuation_90d_insider_and_dedup` |

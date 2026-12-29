@@ -307,7 +307,7 @@ class TestMonitorPositioning(unittest.TestCase):
             "vix_ratio": 0.80, "vix9d_ratio": 0.85, "vix1d": 10.5,
             "cor1m": 22.0, "disp_spread": 10.0, "vxn_spread": 2.0, "corr_pinch": False,
             "skew": 128.0, "vvix": 82.0,
-            "equity_pc": 0.85, "equity_pc_5d": 0.78, "spx_pc": 0.70, "vix_oi_cp": 1.4,
+            "equity_pc": 0.85, "equity_pc_5d": 0.82, "spx_pc": 0.70, "vix_oi_cp": 1.4,
             "weighted_cta": 40, "eq_cta": 35, "shock_down15_delta": -5, "has_cliff": False,
             "vol_ctrl_flow": "MECHANICAL BUYING", "vol_ctrl_alloc": 85.0, "vol_ctrl_delta_5d": 5.5, "vol_ctrl_be": 0.90,
             "smh_sma200": 8.0, "mtum_sma200": 6.0, "sphb_splv_1w": 1.2, "rsp_spy_1m": 0.4,
@@ -946,8 +946,18 @@ class TestMonitorPositioning(unittest.TestCase):
         self.assertEqual(_sig_scores({"vol_ctrl_flow": "MECHANICAL BUYING", "vol_ctrl_delta_5d": 5.0, "vol_ctrl_alloc": 80.0})[0]["Vol-Control Marginal Flow"], 2)
         self.assertEqual(_sig_scores({"vol_ctrl_flow": "MECHANICAL BUYING", "vol_ctrl_delta_5d": 5.0, "vol_ctrl_alloc": 130.0})[0]["Vol-Control Marginal Flow"], 1)
 
-        # Signal 7: Acute 1W high-beta pod liquidation (sphb_splv_1w <= -3.5) overrides bullish 200D MAs
-        self.assertEqual(_sig_scores({"smh_sma200": 5.0, "mtum_sma200": 4.0, "rsp_spy_1m": 0.5, "sphb_splv_1w": -4.0})[0]["Factor, Breadth & Pod Tape"], -1)
+        # Signal 7: v4.2 1M-confirmed high-beta pod liquidation (1W wobble w/ positive 1M stays +2 + execution flag)
+        s7_wobble, s7_wobble_res = _sig_scores(
+            {"smh_sma200": 5.0, "mtum_sma200": 4.0, "rsp_spy_1m": 0.5, "sphb_splv_1w": -4.0, "sphb_splv_1m": 6.0}
+        )
+        self.assertEqual(s7_wobble["Factor, Breadth & Pod Tape"], 2)
+        self.assertTrue(any("high-beta wobble" in f for f in s7_wobble_res["execution_flags"]))
+        self.assertEqual(
+            _sig_scores(
+                {"smh_sma200": 5.0, "mtum_sma200": 4.0, "rsp_spy_1m": 0.5, "sphb_splv_1w": -4.0, "sphb_splv_1m": -6.0}
+            )[0]["Factor, Breadth & Pod Tape"],
+            -1,
+        )
 
         # Signal 8: COT staleness omission, RTY vs IWM 200D interaction, and JPY carry squeeze
         s8_stale, s8_stale_res = _sig_scores({"cot_stale": True, "es_cot_pct": 10.0, "vix_cot_pct": 10.0})
@@ -1090,6 +1100,89 @@ class TestMonitorPositioning(unittest.TestCase):
             self.assertIn('stroke-opacity="0.18"', svg_txt)  # backwardation stress tick on 12-22
             self.assertIn("DSPX−VIX +17.5 pts", svg_txt)
             self.assertNotIn("+0.0 pts", svg_txt)
+
+    def test_v42_low_frequency_pod_alignment(self):
+        # 1. Regime classifier: standalone vix9d_ratio >= 1.08 in calm contango does NOT force MECHANICAL FLUSH
+        r_calm, _ = mp.classify_positioning_regime(14.8, 0.80, 15, 70.0, 40.0, vix9d_ratio=1.12)
+        self.assertNotEqual(r_calm, "MECHANICAL FLUSH")
+        r_vix_hi, _ = mp.classify_positioning_regime(21.0, 0.80, 15, 70.0, 40.0, vix9d_ratio=1.12)
+        self.assertEqual(r_vix_hi, "MECHANICAL FLUSH")
+        r_vr_hi, _ = mp.classify_positioning_regime(14.8, 0.96, 15, 70.0, 40.0, vix9d_ratio=1.12)
+        self.assertEqual(r_vr_hi, "MECHANICAL FLUSH")
+
+        # 2. summarize_cboe_options: >=3 sessions uses 5D smoothed eq_5d/spx_5d for `read`
+        snaps = [
+            {"date": "2026-12-22", "equity_pc": 0.65, "spx_pc": 0.72},
+            {"date": "2026-12-23", "equity_pc": 0.66, "spx_pc": 0.70},
+            {"date": "2026-12-24", "equity_pc": 0.42, "spx_pc": 1.15},  # noisy single-day spike
+        ]
+        summ = mp.summarize_cboe_options(snaps)
+        self.assertAlmostEqual(summ["equity_pc_5d"], 0.58, places=2)
+        self.assertAlmostEqual(summ["spx_pc_5d"], 0.86, places=2)
+        self.assertEqual(summ["read"], "Balanced options put/call flow")
+
+        def _sig(ctx: dict) -> tuple[dict[str, int], dict]:
+            res = mp.build_pm_positioning_scorecard(ctx)
+            return {r[0]: r[2] for r in res["rows"]}, res
+
+        # 3. Signal 1: vix9d_ratio >= 1.08 in calm contango does NOT score -2 and emits execution flag
+        s1_calm, s1_calm_res = _sig({"vix_ratio": 0.85, "vix9d_ratio": 1.10})
+        self.assertNotEqual(s1_calm["Vol Term Structure"], -2)
+        self.assertEqual(s1_calm["Vol Term Structure"], 1)
+        self.assertTrue(any("VIX9D/VIX" in f for f in s1_calm_res["execution_flags"]))
+        s1_elev, _ = _sig({"vix_ratio": 0.91, "vix9d_ratio": 1.14})
+        self.assertEqual(s1_elev["Vol Term Structure"], -1)
+
+        # 4. Signal 4: 5D smoothed equity_pc_5d/spx_pc_5d takes precedence over noisy spot
+        s4, _ = _sig({"equity_pc": 0.40, "equity_pc_5d": 0.62, "spx_pc": 0.90, "spx_pc_5d": 0.70})
+        self.assertEqual(s4["Options Sentiment Split"], 1)
+
+        # 5. Signal 7: 1W wobble w/ intact 1M+200D stays >= 0 & emits flag; 1M <= -5 scores -1; -2 breakdown omits wobble
+        s7_wobble, s7_wobble_res = _sig({"smh_sma200": 5.0, "mtum_sma200": 4.0, "rsp_spy_1m": 0.5, "sphb_splv_1w": -4.0, "sphb_splv_1m": 3.0})
+        self.assertGreaterEqual(s7_wobble["Factor, Breadth & Pod Tape"], 0)
+        self.assertTrue(any("high-beta wobble" in f for f in s7_wobble_res["execution_flags"]))
+        s7_1m, _ = _sig({"sphb_splv_1w": -4.0, "sphb_splv_1m": -6.0})
+        self.assertEqual(s7_1m["Factor, Breadth & Pod Tape"], -1)
+        s7_brk, s7_brk_res = _sig({"smh_sma200": -12.0, "sphb_splv_1w": -4.0})
+        self.assertEqual(s7_brk["Factor, Breadth & Pod Tape"], -2)
+        self.assertFalse(any("high-beta wobble" in f for f in s7_brk_res["execution_flags"]))
+
+        # 6. Signal 9: thin SPY tape (<0.65x) scores 0 and appends execution flag
+        s9, s9_res = _sig({"spy_rel_vol": 0.45})
+        self.assertEqual(s9["Liquidity, Real-Rate & Credit Veto"], 0)
+        self.assertTrue(any("Thin SPY tape" in f for f in s9_res["execution_flags"]))
+
+        # 7. build_markdown emits Tactical Execution Timing banner without hijacking web/server.js regexes
+        spy_thin = {"Price": "680.00", "SMA20": "1.0%", "SMA50": "2.0%", "SMA200": "5.0%", "Rel Volume": "0.45", "Volatility": "1.0% 1.5%"}
+        md, _ = mp.build_markdown(
+            [("2026-12-24", 14.82)],
+            [("2026-12-24", 18.71)],
+            [{"ticker": "SPY", "label": "S&P 500", "pos": spy_thin, "metrics": mp.compute_cta_metrics(spy_thin)}],
+            [],
+            dt.datetime(2026, 12, 28, 12, 0, tzinfo=dt.timezone.utc),
+            vix9d_series=[("2026-12-24", 16.30)],  # VIX9D/VIX = 1.10x
+            skew_series=[("2026-12-24", 152.4)],
+            cor1m_series=[("2026-12-24", 21.5)],
+        )
+        self.assertIn("> **Tactical Execution Timing:**", md)
+        self.assertIn("VIX9D/VIX", md)
+        self.assertIn("Thin SPY tape", md)
+        # Ensure web/server.js regex extractions match identically with or without the Tactical Execution Timing line
+        md_no_exec = "\n".join(ln for ln in md.splitlines() if not ln.startswith("> **Tactical Execution Timing:**"))
+        for pat in (
+            r"VIX\s+\*\*([\d.]+)\*\*",
+            r"Ratio\s+\*\*([\d.]+)\*\*",
+            r"SKEW\s+\*\*([\d.]+)\*\*",
+            r"COR1M\s+\*\*([\d.]+%)\*\*",
+            r"Scorecard\s+\*\*([+-]?\d+)\*\*",
+        ):
+            m_with = re.search(pat, md)
+            m_without = re.search(pat, md_no_exec)
+            self.assertIsNotNone(m_with, f"Missing match for {pat}")
+            self.assertEqual(m_with.group(1), m_without.group(1), f"Hijacked match for {pat}")
+        self.assertEqual(re.search(r"VIX\s+\*\*([\d.]+)\*\*", md).group(1), "14.82")
+        self.assertEqual(re.search(r"SKEW\s+\*\*([\d.]+)\*\*", md).group(1), "152.4")
+        self.assertEqual(re.search(r"COR1M\s+\*\*([\d.]+%)\*\*", md).group(1), "21.5%")
 
 
 if __name__ == "__main__":

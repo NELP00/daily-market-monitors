@@ -290,6 +290,8 @@ Reconciliation runs **100% locally** against either [`PortfolioAnalyzer.cs`](../
 
 All figures below are quoted verbatim from the live published reports in `data/reports/` as of `2026-12-29 HKT` (`W_base = 8.0%`, `sigma_target = 45%`, `R_1sigma_wk_max = 1.0% NAV`).
 
+> **Note (`v4.2` Code Refinements):** This worked trace reflects the published **`v4.1`** reports in `data/reports/` (which predate the next scheduled DAG run). Under **`v4.2`**, `Rel Vol < 0.65x` moves to execution-only flags (`0` pt sizing penalty), Signal 7/8 macro deductions are de-duplicated in `monitor_stock.py`, `monitor_positioning.py` smooths Options P/C to `5D` and requires broader stress corroboration on `VIX9D`, and `monitor_stock.py` adds multi-quarter XBRL trajectories, `1M`/`3M` revisions, own-history valuation percentiles, and 90D cumulative Form 4 stats.
+
 ### 10.1 Upstream Level 0–2 Gates
 
 - **`gpu-rent` (`2026-12-29 06:58 HKT`):** `B300` settle `$8.06` (`-0.2%`, `-24.6%` List→Settle), `B200` `$6.54` (`-0.5%`), `H200` `$4.23` (`+0.2%`). **No `-8%` collateral impairment** — `ai_neocloud` modifier = `1.00×`.

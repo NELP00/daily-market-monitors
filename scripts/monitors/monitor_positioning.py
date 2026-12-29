@@ -339,11 +339,13 @@ def summarize_cboe_options(daily_snapshots: list[dict[str, Any]]) -> dict[str, A
     vix_oi_cp = (latest.get("vix_book") or {}).get("oi_cp")
     eq_oi_pc = (latest.get("equity_book") or {}).get("oi_pc")
 
-    if eq_spot is not None and eq_spot <= 0.48 and spx_spot is not None and spx_spot >= 0.78:
+    eq_read = eq_5d if (len(ordered) >= 3 and eq_5d is not None) else eq_spot
+    spx_read = spx_5d if (len(ordered) >= 3 and spx_5d is not None) else spx_spot
+    if eq_read is not None and eq_read <= 0.48 and spx_read is not None and spx_read >= 0.78:
         read = "**Retail single-stock call froth vs. institutional SPX/VIX hedging**"
-    elif eq_spot is not None and eq_spot >= 0.80:
+    elif eq_read is not None and eq_read >= 0.80:
         read = "**Broad retail put capitulation / fear (contrarian support)**"
-    elif spx_spot is not None and spx_spot >= 1.10:
+    elif spx_read is not None and spx_read >= 1.10:
         read = "**Heavy institutional index put buying active**"
     else:
         read = "Balanced options put/call flow"
@@ -2195,7 +2197,11 @@ def classify_positioning_regime(
 
     if (
         (eff_vr is not None and eff_vr >= 1.00)
-        or (vix9d_ratio is not None and vix9d_ratio >= 1.08)
+        or (
+            vix9d_ratio is not None
+            and vix9d_ratio >= 1.08
+            and ((eff_vr is not None and eff_vr >= 0.95) or (vix is not None and vix >= 20.0))
+        )
         or (vix is not None and vix >= 25.0)
         or (vix_live is not None and vix_live >= 25.0)
         or cta_score <= -35
@@ -2263,11 +2269,12 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
     """Nine-signal hedge fund PM Gross/Net sizing scorecard (spec: docs/specs/positioning/scorecard.md)."""
     rows: list[tuple[str, str, int, str]] = []
     missing_signals: list[str] = []
+    execution_flags: list[str] = []
 
     def add(name: str, live: str, score: int, why: str) -> None:
         rows.append((name, live, max(-2, min(2, score)), why))
 
-    # 1. Vol Term Structure [-2, +2] (with asymmetric live-VIX staleness guard)
+    # 1. Vol Term Structure [-2, +2] (with asymmetric live-VIX staleness guard & decoupled 9D event kink)
     vr_eod = ctx.get("vix_ratio")
     vr_eff = ctx.get("effective_vix_ratio") if ctx.get("effective_vix_ratio") is not None else vr_eod
     v9r = ctx.get("vix9d_ratio")
@@ -2276,9 +2283,9 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
     if vr_eff is None:
         sc = 0
         missing_signals.append("Vol Term Structure")
-    elif vr_eff >= 1.02 or (v9r is not None and v9r >= 1.08):
+    elif vr_eff >= 1.02:
         sc = -2
-    elif vr_eff >= 0.95:
+    elif vr_eff >= 0.95 or (v9r is not None and v9r >= 1.12 and vr_eff >= 0.90):
         sc = -1
     elif vr_eff <= 0.82 and (v9r is None or v9r <= 0.88):
         sc = 2
@@ -2286,6 +2293,8 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         sc = 1
     else:
         sc = 0
+    if v9r is not None and v9r >= 1.08:
+        execution_flags.append(f"Short-term event vol kink (`VIX9D/VIX {v9r:.2f}x`) — avoid chasing pre-event entries")
     live_guard_note = ""
     if vix_live_is_newer and vix_live is not None and vr_eod is not None and vr_eff is not None and vr_eff > vr_eod:
         live_guard_note = f" · Live VIX {vix_live:.2f} -> est {vr_eff:.3f}"
@@ -2337,31 +2346,34 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         "High SKEW + low VIX = rich crash tails (use put spreads); VVIX >=125 = acute vol-of-vol stress",
     )
 
-    # 4. Options Put/Call & OI Split [-1, +2]
+    # 4. Options Put/Call & OI Split [-1, +2] (prefers 5D smoothed ratios for low-frequency pod)
     eq_pc, spx_pc, vix_cp = ctx.get("equity_pc"), ctx.get("spx_pc"), ctx.get("vix_oi_cp")
-    if eq_pc is None:
+    eq_5d, spx_5d = ctx.get("equity_pc_5d"), ctx.get("spx_pc_5d")
+    eq_eval = eq_5d if eq_5d is not None else eq_pc
+    spx_eval = spx_5d if spx_5d is not None else spx_pc
+    if eq_eval is None:
         sc, live = 0, "CBOE daily options stats unavailable"
         missing_signals.append("Options Sentiment Split")
     else:
-        if eq_pc <= 0.48 and spx_pc is not None and spx_pc >= 0.78:
+        if eq_eval <= 0.48 and spx_eval is not None and spx_eval >= 0.78:
             sc = -1
-        elif eq_pc >= 0.80:
+        elif eq_eval >= 0.80:
             sc = 2  # contrarian retail fear washout
-        elif spx_pc is not None and spx_pc >= 1.10:
+        elif spx_eval is not None and spx_eval >= 1.10:
             sc = -1  # heavy institutional index put buying active
-        elif 0.55 <= eq_pc <= 0.72:
+        elif 0.55 <= eq_eval <= 0.72:
             sc = 1
         else:
             sc = 0
         live = (
-            f"Equity P/C {eq_pc:.2f} (5D {_f(ctx.get('equity_pc_5d'), '.2f')}) "
-            f"vs SPX P/C {_f(spx_pc, '.2f')} · VIX Call/Put OI {_f(vix_cp, '.2f', 'x')}"
+            f"Equity P/C {_f(eq_pc, '.2f')} (5D {_f(eq_5d, '.2f')}) "
+            f"vs SPX P/C {_f(spx_pc, '.2f')} (5D {_f(spx_5d, '.2f')}) · VIX Call/Put OI {_f(vix_cp, '.2f', 'x')}"
         )
     add(
         "Options Sentiment Split",
         live,
         sc,
-        "Eq P/C <0.48 = retail call froth; SPX P/C >=1.10 = heavy inst hedging; Eq >=0.80 = capitulation",
+        "5D smoothed: Eq P/C <0.48 = call froth; SPX P/C >=1.10 = inst hedging; Eq >=0.80 = capitulation",
     )
 
     # 5. CTA Level vs Cliff Convexity [-2, +1] (monotonic across sell cliffs & fresh DMA breaches)
@@ -2412,15 +2424,18 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         "Exact 21D shock roll-offs (or 1W<<1M RV) govern true 5-day mechanical re-leveraging",
     )
 
-    # 7. Factor, Breadth & Pod-Shop Tape [-2, +2]
+    # 7. Factor, Breadth & Pod-Shop Tape [-2, +2] (1M-confirmed standalone high-beta override)
     smh200 = ctx.get("smh_sma200")
     mtum200 = ctx.get("mtum_sma200")
     hb1w = ctx.get("sphb_splv_1w")
+    hb1m = ctx.get("sphb_splv_1m")
     rsp1m = ctx.get("rsp_spy_1m")
     if (smh200 is not None and smh200 <= -10.0) or (mtum200 is not None and mtum200 <= -5.0):
         sc = -2 if (hb1w is not None and hb1w < -1.5) else -1
-    elif hb1w is not None and hb1w <= -3.5:
-        sc = -1  # acute 1W high-beta pod liquidation before 200D breaks
+    elif (hb1m is not None and hb1m <= -5.0) or (
+        hb1w is not None and hb1w <= -4.5 and (hb1m is None or hb1m < 0.0)
+    ):
+        sc = -1  # 1M-confirmed high-beta pod liquidation before 200D breaks
     elif (
         smh200 is not None
         and smh200 > 0
@@ -2434,11 +2449,15 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         sc = 0
         if smh200 is None and mtum200 is None:
             missing_signals.append("Factor, Breadth & Pod Tape")
+    if sc >= 0 and hb1w is not None and hb1w <= -3.5:
+        execution_flags.append(
+            f"Fast 1W high-beta wobble (`SPHB−SPLV {hb1w:+.1f}%` 1W) — stage entries patiently"
+        )
     add(
         "Factor, Breadth & Pod Tape",
-        f"SMH {_f(smh200, '+.1f', '%')} 200D · MTUM {_f(mtum200, '+.1f', '%')} 200D · SPHB−SPLV 1W {_f(hb1w, '+.2f', '%')}",
+        f"SMH {_f(smh200, '+.1f', '%')} 200D · MTUM {_f(mtum200, '+.1f', '%')} 200D · SPHB−SPLV 1W {_f(hb1w, '+.2f', '%')} / 1M {_f(hb1m, '+.2f', '%')}",
         sc,
-        "Pod-shop momentum/AI unwind or rapid 1W high-beta liquidation beneath headline index",
+        "Pod-shop momentum/AI unwind or 1M-confirmed high-beta liquidation beneath headline index",
     )
 
     # 8. CFTC Futures & Carry Positioning [-2, +1]
@@ -2479,7 +2498,7 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         "Crowded short VIX (≤20th), unhedged RTY (≥85th w/ IWM<200D or ≥90th), or JPY carry squeeze; washed-out ES ≤25th +1",
     )
 
-    # 9. Liquidity, Real-Rate, Bond-Vol, Risk-Parity & Credit Veto [-2, 0]
+    # 9. Real-Rate, Bond-Vol, Risk-Parity & Credit Veto [-2, 0] (SPY RelVol decoupled to execution_flags)
     relv, r10, orcl, crwv = ctx.get("spy_rel_vol"), ctx.get("real_10y"), ctx.get("orcl_cds"), ctx.get("crwv_cds")
     move_spot, ccc_oas = ctx.get("move_spot"), ctx.get("ccc_oas_bp")
     vxtlt = ctx.get("vxtlt")
@@ -2498,8 +2517,8 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         or (ccc_oas is not None and ccc_oas >= 1000.0)
     ):
         sc -= 1
-    if relv is not None and relv < 0.50 and sc == 0:
-        sc = -1
+    if relv is not None and relv < 0.65:
+        execution_flags.append(f"Thin SPY tape (`RelVol {relv:.2f}x`) — limit orders only")
     veto_parts = [
         f"SPY RelVol {_f(relv, '.2f', 'x')}",
         f"10Y Real {_f(r10, '.2f', '%')}",
@@ -2517,7 +2536,7 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         "Liquidity, Real-Rate & Credit Veto",
         " · ".join(veto_parts),
         sc,
-        "Thin tape + 2.5%+ real rates / MOVE >=105 (or VXTLT >=15.5 / RP stress) + wide AI CDS / CCC OAS cap gross",
+        "2.5%+ real rates / MOVE >=105 (or VXTLT >=15.5 / RP stress) + wide AI CDS / CCC OAS cap gross; RelVol = execution timing",
     )
 
     total = sum(r[2] for r in rows)
@@ -2548,6 +2567,7 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         "forced_unwind": forced_unwind,
         "forced_unwind_reasons": forced_unwind_reasons,
         "missing_signals": missing_signals,
+        "execution_flags": execution_flags,
         "call": call,
     }
 
@@ -2962,6 +2982,8 @@ def _render_pos_exec_and_scorecard(
         f"> **PM Book Directive: `{pm_score['call']}`** (Scorecard **{pm_score['total']:+d}**, range {pm_score['min_score']:+d}..{pm_score['max_score']:+d}{unwind_suffix})",
         f"> **Optimal Hedge Expression:** {hedge_expr}",
     ]
+    if pm_score.get("execution_flags"):
+        lines.append(f"> **Tactical Execution Timing:** {' · '.join(pm_score['execution_flags'])}")
     if vts["vix_live_spike"] and vts["vix_live"] is not None and vts["vix_live_gap"] is not None:
         lines.append(
             f"> **Live Vol Divergence Alert:** Intraday `VIX` **{vts['vix_live']:.2f}** ({vts['vix_live_date']}) is "
@@ -3801,6 +3823,7 @@ def build_markdown(
             "equity_pc": options_stats.get("equity_pc"),
             "equity_pc_5d": options_stats.get("equity_pc_5d"),
             "spx_pc": options_stats.get("spx_pc"),
+            "spx_pc_5d": options_stats.get("spx_pc_5d"),
             "vix_oi_cp": options_stats.get("vix_oi_cp"),
             "weighted_cta": weighted_cta,
             "eq_cta": composite_cta,
@@ -3814,6 +3837,7 @@ def build_markdown(
             "smh_sma200": smh_sma200,
             "mtum_sma200": mtum_sma200,
             "sphb_splv_1w": sphb_splv_1w,
+            "sphb_splv_1m": sphb_splv_1m,
             "rsp_spy_1m": rsp_spy_1m,
             "es_cot_pct": es_pct,
             "rty_cot_pct": None if (rty_cot is None or rty_cot.get("stale")) else rty_cot["lev_52w_pct"],

@@ -12,7 +12,7 @@
 
 This spec governs the **pure, zero-I/O single-stock setup & PM position-sizing synthesis**: taking pre-computed technicals, execution/volatility metrics, factor-beta residuals, earnings event risk, SEC insider/dilution signals, audited SEC XBRL cash quality, and freshness-guarded cross-monitor macro/credit backdrops, and producing:
 1. Canonical **`Setup Trend`** (`5` labels)
-2. Bounded **`PM Sizing Score`** (`-12..+5` integer) and **`PM Sizing Directive`** (`5` canonical sizing bands)
+2. Bounded **`PM Sizing Score`** (`-12..+7` integer) and **`PM Sizing Directive`** (`5` canonical sizing bands)
 3. Prioritized, non-redundant **`Desk Alerts`** banner (hard `risk_flags` first, then `info_notes`)
 
 It is intentionally separate from:
@@ -50,16 +50,20 @@ Evaluated from `dist_dma50_pct` (fallback `SMA50`) and `dist_dma200_pct` (fallba
 | **4** | **Short Crowding** | `Short Float >= 30.0%` | `-2` | No | `**EXTREME SHORT CROWDING (<si>% SI)** — high squeeze/gap risk` |
 | | | `18.0% <= Short Float < 30.0%` | `-1` | No | `**HEAVY SHORT INTEREST (<si>% SI)** — elevated battleground tape` |
 | **5** | **SEC Insider, Dilution & Audited XBRL Cash Quality** | `cluster_discretionary == True` (`>=2` distinct discretionary sellers or `>=3` sales w/ `>=1` discretionary in 14d) | `-2` | No | `**CLUSTER INSIDER SELLING (<n> Form 4 sales, <k> discretionary[, ~$X] in 14d)**` |
+| | | `sustained_discretionary_selling_90d == True` *(v4.2, when not already 14d cluster)* | `-1` | No | `**SUSTAINED 90D INSIDER SELLING (...)**` |
 | | | `cluster_10b5_1_only == True` (`>=3` sales, all 10b5-1) | `0` | No | `10b5-1 scheduled insider selling (<n> Form 4s in 14d)` *(info)* |
 | | | `material_dilution_forms` non-empty (`S-3`/`F-3`/`424B4`/`424B5`/`S-1`/`F-1` in 30d) | `-2` | Caps max at `HALF WEIGHT` | `**MATERIAL DILUTION / OFFERING (\`<forms>\` in 30d)**` |
 | | | `routine_equity_forms` (`S-8` only) | `0` | No | *(informational only — NEVER red-flag penalty)* |
-| | | `len(buy_insiders) >= 1` (open-market Form 4 `P` buys in 14d) | `+1` | No | `Insider open-market buying (<k> buyer(s) in 14d)` *(info)* |
+| | | `len(buy_insiders) >= 1` (14d) **OR** `len(buy_insiders_90d) >= 2` (90d) *(v4.2)* | `+1` | No | `Insider open-market buying (<k> buyer(s) in 14d/90d)` *(info)* |
 | | | `sec_xbrl` non-lagged (`not fpi_annual_lag`) and `cash_runway_q < 6.0` *(v4)* | `-1` | No | `**SHORT CASH RUNWAY (<q>Q at XBRL FCF burn)** — financing risk` |
 | | | `sec_xbrl` non-lagged, `net_income >= $10M`, and `cash_conversion_pct < 60.0%` *(v4)* | `0` | No | `Working-capital drag (XBRL OCF/NI <pct>% — cash conversion lags GAAP)` *(info)* |
+| | | `sec_xbrl` non-lagged and `shares_yoy_pct >= 12.0%` *(v4.2)* | `-1` | No | `**HEAVY SHARE DILUTION (+<x>% YoY XBRL)**` |
+| | | `sec_xbrl` non-lagged and (`rpo_yoy_pct >= 25%` or (`gm_yoy_bps >= 200` & `rev_yoy_pct >= 15%`)) *(v4.2)* | `+1` | No | `XBRL fundamental inflection (...)` *(info)* |
+| | | `1M`/`3M` consensus revisions *(v4.2)*: `tgt_pct <= -8%` or `fwd_eps_pct <= -5%` → `-1`; `tgt_pct >= +5%` or `fwd_eps_pct >= +3%` → `+1` | `-1 / +1` | No | `NEGATIVE <H> REVISIONS` / `Positive <H> revisions` |
 | **6** | **Execution, Liquidity & Idiosyncratic Shock** | `cliff_breach` non-empty (`-2.0% <= dist < 0` on 50D/200D) | `-1` | No | `**TRIGGER CLIFF BREACH (<levels>)**` |
-| | | `cliff_support` non-empty (`0 <= dist <= +2.0%` on 50D/200D) | `0` | No | `SUPPORT CLIFF WATCH (<levels>)` *(info)* |
-| | | `thin_tape == True` (`Rel Vol < 0.65x`) | `-1` | No | `**THIN TAPE (\`Rel Vol <rv>x\`) — avoid chasing illiquid moves**` |
-| | | `factor_beta["primary"]["idio_z_1d"]` has `|z| >= 2.2` *(v4)* | `0` | No | `IDIOSYNCRATIC SHOCK (1D resid <r>%, <z>σ vs \`<etf>\`)` *(info)* |
+| | | `cliff_support` non-empty (`0 <= dist <= +2.0%` on 50D/200D) | `0` | No | `SUPPORT CLIFF WATCH (<levels>)` *(info + `execution_flags`)* |
+| | | `thin_tape == True` (`Rel Vol < 0.65x`) *(v4.2 decoupled from sizing)* | `0` | No | `**THIN TAPE (\`Rel Vol <rv>x\`) — limit orders only, avoid chasing illiquid moves**` *(`execution_flags` + info)* |
+| | | `factor_beta["primary"]["idio_z_1d"]` has `|z| >= 2.2` *(v4.2)* | `0` | No | `IDIOSYNCRATIC SHOCK (1D resid <r>%, <z>σ vs \`<etf>\`)` *(info + `execution_flags`)* |
 | **7** | **Rates & Sector Credit** | `rate_sensitivity == "nominal_10y_mortgage"` and `us10y >= 4.75%` | `-2` | No | `**REFI FREEZE HEADWIND (\`10Y UST <val>%\`)**` |
 | | | `rate_sensitivity == "real_10y"` and `real10 >= 2.50%` | `-1` | No | `**REAL-RATE HEADWIND (\`10Y Real <val>%\`)**` |
 | | | `credit_exposure == "neocloud_crwv"` and `crwv_5y_bp >= 1300` | `-2` | No | `**NEOCLOUD CREDIT ACUTE STRESS (\`CRWV CDS <val> bp\`)**` |
@@ -69,18 +73,19 @@ Evaluated from `dist_dma50_pct` (fallback `SMA50`) and `dist_dma200_pct` (fallba
 | **8** | **Macro Positioning Gate** | `regime == "MECHANICAL FLUSH"` | `-2` | Caps max at `QUARTER WEIGHT` | `**MACRO FLOWS: \`MECHANICAL FLUSH\` [· PM <score>]**` |
 | | | `regime in ("FRAGILE / TRIGGER CLIFF", "CROWDED / AIR-POCKET")` | `-1` | No | `**MACRO FLOWS: \`<regime>\` [· PM <score>]**` |
 | | | `regime == "ASYMMETRIC LONG"` | `+1` | No | *(constructive macro tailwind)* |
-| | | `pm_score is not None and pm_score <= -8` | `-1` | No | *(appends `PM <score>` to macro alert)* |
+| | | `pm_score <= -8` *(v4.2: ONLY when `s7_deducted == 0` and `regime != "MECHANICAL FLUSH"`)* | `-1` | No | *(prevents double-counting rates/CDS via Signal 7 + `pm_score`)* |
 
-### 3.1 Rationale for `v4.0` Signal Hardening
-- **Signal 2 Extreme-Vol Chaos Guard (`iv30 < 85.0`):** In `v3`, a stock crashing at `113% IV` with `121% RV` (`VRP = -8%`) received `+1` constructive VRP carry while simultaneously triggering `-2` `EXTREME VOL`. In `v4`, negative VRP only awards `+1` when `30d IV < 85%` (normal-to-moderate vol regimes where buying options is genuinely cheap rather than distressed realized-vol chaos).
-- **Signal 5 XBRL Cash Quality (`<6Q` runway & `<60%` OCF/NI):** Audited SEC EDGAR XBRL directly captures balance-sheet financing risk and working-capital divergence (`BE` 9M 2026 `OCF/NI = 52%`, `$273M / $522M`), guarded by `not fpi_annual_lag` so stale `20-F` annual numbers (`NBIS` FY2025) never trigger false current-quarter alerts.
-- **Signal 7 `dc_offtaker` Offtaker Credit Wiring:** AI Power Grid names (`BE`, `EROC`) depend on hyperscaler/Oracle data-center capex solvency (e.g., Oracle Project Jupiter). `v4` wires `ORCL 5Y CDS >= 250 bp` (`-1`) and `>= 400 bp` (`-2`) directly into Signal 7 instead of printing ORCL CDS as passive text.
+### 3.1 Rationale for `v4.0` & `v4.2` Signal Hardening
+- **Signal 2 Extreme-Vol Chaos Guard (`iv30 < 85.0`):** In `v3`, a stock crashing at `113% IV` with `121% RV` (`VRP = -8%`) received `+1` constructive VRP carry while simultaneously triggering `-2` `EXTREME VOL`. In `v4`, negative VRP only awards `+1` when `30d IV < 85%`.
+- **Signal 5 XBRL Cash Quality & `v4.2` Low-Frequency Signals:** Adds `90d` sustained discretionary selling (`-1`), multi-buyer `90d` buying (`+1`), heavy YoY share dilution (`>= 12%` → `-1`), RPO/GM+Rev fundamental inflection (`+1`), and `1M`/`3M` consensus revision momentum (`±1`), all guarded by `not fpi_annual_lag`.
+- **Signal 6 Decoupling (`v4.2`):** `thin_tape` (`Rel Vol < 0.65x`) moves to `execution_flags` (`0` pts) so holiday volume cannot falsely knock healthy setups into `NO NEW ADDS`.
+- **Signal 7/8 Macro De-Duplication (`v4.2`):** Tracks `s7_deducted` so `10Y Real` and `ORCL`/`CRWV` CDS are not penalized twice (once in Signal 7 and again via `pm_score <= -8` in Signal 8).
 
 ---
 
 ## 4. Five Canonical `PM Sizing Directive` Bands
 
-Given `score` (clamped to `[-12, +5]`) and active hard caps:
+Given `score` (clamped to `[-12, +7]` in `v4.2`, expanded from `[-12, +5]`) and active hard caps:
 
 | Priority / Score Band | Canonical `PM Sizing Directive` | Web Pill Class |
 | :--- | :--- | :---: |
@@ -117,8 +122,9 @@ Given `score` (clamped to `[-12, +5]`) and active hard caps:
 | :--- | :--- | :--- |
 | **INV-SC-1** | **Routine `S-8` Non-Escalation:** An `S-8` filing alone contributes `0` points and does **NOT** trigger `MATERIAL DILUTION / OFFERING`. | `test_wave3_pm_sizing_scorecard_directives_and_vetoes` |
 | **INV-SC-2** | **Binary Earnings & Extreme Vol Hard Caps:** Even in a clean `UPTREND`, `upcoming_binary=True` or `30d IV >= 100%` caps `PM Sizing Directive` at `HALF WEIGHT / TACTICAL ONLY (0.5x)` or lower and emits the alert. | `test_wave3_pm_sizing_scorecard_directives_and_vetoes` |
-| **INV-SC-3** | **Thin-Tape, Trigger-Cliff & Neocloud Credit Wiring:** `Rel Vol < 0.65x`, `cliff_breach`, and `CRWV 5Y CDS >= 1000 bp` on `NBIS` all enter `Desk Alerts` and deduct points. | `test_wave3_pm_sizing_scorecard_directives_and_vetoes` |
+| **INV-SC-3** | **Thin-Tape, Trigger-Cliff & Neocloud Credit Wiring:** `cliff_breach` and `CRWV 5Y CDS >= 1000 bp` on `NBIS` enter `Desk Alerts` and deduct points; `Rel Vol < 0.65x` enters `execution_flags` & `Desk Alerts` with `0` pt deduction (`v4.2`). | `test_wave3_pm_sizing_scorecard_directives_and_vetoes` |
 | **INV-SC-4** | **`MECHANICAL FLUSH` & Deep Negative Score Veto:** `regime="MECHANICAL FLUSH"` caps sizing at `QUARTER WEIGHT / DEFENSIVE (0.25x)` or lower; combined vetoes (`score <= -7`) return `NO NEW ADDS / MACRO & EVENT VETO`. | `test_wave3_pm_sizing_scorecard_directives_and_vetoes` |
 | **INV-SC-5** | **All-Missing / Clean Uptrend Boundaries:** All-empty inputs return `UNCLASSIFIED TREND` + `STANDARD WEIGHT (0.75x–1.0x)` (`score=0`); clean uptrend + constructive vol + `ASYMMETRIC LONG` returns `FULL WEIGHT / CORE ADD (1.0x)`. | `test_wave3_pm_sizing_scorecard_directives_and_vetoes` |
 | **INV-SC-6** | **Extreme-Vol VRP Chaos Guard (`v4`):** `VRP <= -5.0%` awards `+1` when `iv30 < 85%` (or `None`), and awards `0` when `iv30 >= 85%` (preventing false bull credit during `90–120% IV` blowups). | `test_v4_scorecard_vol_guard_offtaker_cds_and_xbrl_runway` |
 | **INV-SC-7** | **AI Offtaker Credit & XBRL Cash Quality (`v4`):** `dc_offtaker` (`BE`/`EROC`) deducts `-1` at `ORCL CDS >= 250 bp` and `-2` at `>= 400 bp`; non-lagged XBRL `<6Q` runway deducts `-1` (`fpi_annual_lag=True` suppressed); `OCF/NI < 60%` (`NI >= $10M`) and `|idio_z_1d| >= 2.2σ` emit clean info alerts. | `test_v4_scorecard_vol_guard_offtaker_cds_and_xbrl_runway` |
+| **INV-SC-8** | **Low-Frequency Alignment (`v4.2`):** Signal 5 incorporates `90d` sustained discretionary selling, multi-buyer `90d` buying, XBRL YoY share dilution/inflection (suppressed when `fpi_annual_lag=True`), and `1M`/`3M` consensus revisions; Signal 6 decouples `thin_tape` (`0` pts); Signal 8 suppresses the extra `pm_score <= -8` deduction when `s7_deducted > 0`; score clamps to `[-12, +7]`. | `test_v42_xbrl_trajectories_revisions_own_valuation_90d_insider_and_dedup` |

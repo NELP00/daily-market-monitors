@@ -101,6 +101,11 @@ Per `free-market-data-sources`, stocks and ETFs **MUST** be fetched in strictly 
 1. **Hierarchy:** Primary = Tauric `/analyst`; fallback = Finnhub `/stock/recommendation` + Finviz `Target Price`; final fallback = Finviz `Target Price`.
 2. **Cross-Source Divergence Guard:** When both Tauric `target_mean` and Finviz `Target Price` are positive and `abs(tauric - finviz) / finviz >= 0.15`, annotate `_(Finviz tgt $X.XX, Δ±Y%)_`.
 3. **Historical Revision Delta (`prior_snapshot`):** Annotate signed WoW Target Price and Short Interest deltas inline from `stocks-history.csv`.
+4. **Multi-Horizon Revisions & Own-History Valuation (`v4.2`):**
+   - `load_prior_stock_snapshot` additionally returns `m1` (`20–45d` / fallback `<=60d`), `m3` (`65–120d` / fallback `<=150d`), and `history_stats` (`<=365d` positive series for `ev_sales`, `fwd_pe`, `pb`).
+   - `reconcile_analyst_consensus` computes `revisions["1w"|"1m"|"3m"]` (`tgt_pct`, `eps_delta_usd`, `fwd_eps_pct` gated on `prev_eps > 0.10`, `eps_turnaround`, `si_pts`) and renders `1M`/`3M` snippets inline.
+   - `compute_own_valuation_context(..., min_obs=15)` computes empirical percentiles and min/max ranges against each stock's own trailing-365d history, annotated inline in `Valuation & EV`.
+   - `parse_sec_xbrl_fundamentals` (`v4.2`) extracts multi-quarter trajectories from the same `$0` EDGAR `companyfacts` JSON (`rev_yoy_pct`, `rpo_qoq_pct`, `rpo_yoy_pct`, `gm_pct`, `gm_yoy_bps`, `shares_diluted`, `shares_yoy_pct` with `dei` fallback, `cash_conversion_yoy_pp`, `capex_intensity_yoy_pp`), rendered in `XBRL Multi-Q Trajectory` (flags `shares_yoy_pct >= 10.0%` with `⚠️`; tags `20-F` annual).
 
 ---
 
@@ -115,3 +120,4 @@ Per `free-market-data-sources`, stocks and ETFs **MUST** be fetched in strictly 
 | **INV-FUND-5** | **Analyst Target Divergence & WoW Drift:** `>= 15%` Tauric vs. Finviz target gap flags divergence; `prior_snapshot` computes signed WoW target & SI deltas. | `test_wave3_fundamentals_upc_financials_batch_peers_and_consensus` |
 | **INV-FUND-6** | **Audited SEC XBRL Same-Period Coherence & Anti-Fabrication (`v4`):** Historical zombie balance-sheet tags from prior periods are rejected (`end != bs_end`); `fcf` is `None` when `capex` is untagged (never fabricated as `ocf`); `20-F` / `>180d` filings set `fpi_annual_lag=True`. | `test_v4_sec_xbrl_fundamentals_and_strict_peer_valuation` |
 | **INV-FUND-7** | **Strict `EV/Sales` vs. `P/S` Separation & Subject Fallbacks (`v4`):** A peer reporting only `P/S` is excluded from `EV/Sales` peer median; subject `EV/Ann.Sales (XBRL)` (when non-lagged) and `Fwd P/E (Tauric EPS)` populate cleanly when Finviz is blank. | `test_v4_sec_xbrl_fundamentals_and_strict_peer_valuation` |
+| **INV-FUND-8** | **Multi-Q XBRL, `1M/3M` Revisions & Own-History Valuation (`v4.2`):** Prior-year/prior-quarter XBRL trajectories compute cleanly without contaminating missing periods; `fwd_eps_pct` gates on `prev_eps > 0.10` (`eps_turnaround` on loss→profit); `compute_own_valuation_context` returns `{}` below `min_obs=15`. | `test_v42_xbrl_trajectories_revisions_own_valuation_90d_insider_and_dedup` |
