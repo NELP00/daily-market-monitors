@@ -6,6 +6,7 @@ import datetime as dt
 import io
 import json
 import tempfile
+import time
 import unittest
 import urllib.error
 from contextlib import redirect_stderr
@@ -24,6 +25,7 @@ from scripts.common.analytics import (
 )
 from scripts.common.csv_history import load_csv_by_date, parse_float, upsert_csv_rows, write_csv_rows
 from scripts.common.errors import classify_fetch_error as direct_classify_fetch_error
+from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import (
     classify_fetch_error,
     clean_text,
@@ -38,7 +40,7 @@ from scripts.common.html_parsers import (
     extract_visible_text,
     parse_finviz_screener_html,
 )
-from scripts.common.http import close_http_client, http_get_bytes, send_webhook
+from scripts.common.http import close_http_client, get_http_client, http_get_bytes, run_parallel, send_webhook
 from scripts.common.models import FeedState, GloomCdsSnapshot, ReportIndexEntry, WatchlistItem
 from scripts.common.parsing import fmt_num, safe_median
 from scripts.common.svg import render_svg_document, svg_escape
@@ -46,8 +48,12 @@ from scripts.common.tauric import fetch_tauric_move_series, parse_tauric_http_er
 from scripts.common.time_utils import HKT, format_hkt_timestamp, iso_date_age_days, us_market_date
 from scripts.monitors import monitor_gpu_rent as mgr
 from scripts.ops.publish_report import publish_report
+from scripts.ops.run_daily_dag import main as dag_main
+from scripts.ops.run_daily_dag import resolve_waves, run_dag
 from scripts.ops.run_stocks_watchlist import (
     build_stock_monitor_env,
+    load_open_issues_map,
+    make_cached_issue_resolver,
     run_ticker_pipeline,
     select_watchlist_targets,
 )
@@ -350,11 +356,42 @@ class TestCommonHelpers(unittest.TestCase):
         self.assertEqual(env["NEWS_LOOKBACK_HOURS"], "36")
 
         calls: list[list[str]] = []
+        monitor_calls: list[tuple[str, str, str]] = []
+        publish_calls: list[tuple[str, Path, int, str]] = []
 
         def fake_runner(cmd: list[str], *, env: dict[str, str], check: bool) -> None:
             calls.append(cmd)
             self.assertTrue(check)
             self.assertEqual(env["MONITOR_TICKER"], "NBIS")
+
+        def fake_monitor(item: dict[str, object], *, out_file: str, history_csv: str, env: dict[str, str]) -> str:
+            monitor_calls.append((str(item["ticker"]), out_file, history_csv))
+            return "digest body"
+
+        def fake_publisher(mon_id: str, input_path: Path, *, issue_number: int, repo: str) -> None:
+            publish_calls.append((mon_id, input_path, issue_number, repo))
+
+        gh_calls: list[list[str]] = []
+
+        def fake_check_output(cmd: list[str], *, env: dict[str, str], text: bool) -> str:
+            gh_calls.append(cmd)
+            if cmd[:3] == ["gh", "issue", "list"]:
+                return json.dumps(
+                    [
+                        {"number": 9, "title": "NBIS Daily News & Catalyst Monitor"},
+                        {"number": 4, "title": "NBIS Daily News & Catalyst Monitor"},
+                    ]
+                )
+            return "https://github.com/NELP00/daily-market-monitors/issues/17\n"
+
+        open_issues = load_open_issues_map({}, check_output=fake_check_output)
+        self.assertEqual(open_issues, {"NBIS Daily News & Catalyst Monitor": "4"})
+        resolver = make_cached_issue_resolver(open_issues, check_output=fake_check_output)
+        self.assertEqual(resolver("NBIS", "Nebius", {}), "4")
+        self.assertEqual(resolver("BE", "Bloom Energy", {}), "17")
+        self.assertEqual(resolver("BE", "Bloom Energy", {}), "17")
+        self.assertEqual(len([c for c in gh_calls if c[:3] == ["gh", "issue", "list"]]), 1)
+        self.assertEqual(len([c for c in gh_calls if c[:3] == ["gh", "issue", "create"]]), 1)
 
         with tempfile.TemporaryDirectory() as td:
             summary = Path(td) / "summary.md"
@@ -370,15 +407,17 @@ class TestCommonHelpers(unittest.TestCase):
                     base_env={"PATH": "/usr/bin"},
                     runner=fake_runner,
                     issue_resolver=lambda t, c, e: "42",
+                    monitor_runner=fake_monitor,
+                    publisher=fake_publisher,
                 )
             self.assertEqual(issue_num, "42")
-            self.assertEqual(len(calls), 3)
-            self.assertIn("scripts/monitors/monitor_stock.py", calls[0])
-            self.assertEqual(calls[1][:4], ["gh", "issue", "comment", "42"])
-            self.assertIn("scripts/ops/publish_report.py", calls[2])
+            self.assertEqual(monitor_calls, [("NBIS", "nbis-digest.md", "data/stocks-history.csv")])
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][:4], ["gh", "issue", "comment", "42"])
+            self.assertEqual(publish_calls, [("nbis", digest_path, 42, "NELP00/daily-market-monitors")])
             self.assertEqual(summary.read_text(encoding="utf-8"), "digest body\n")
 
-            def failing_runner(cmd: list[str], *, env: dict[str, str], check: bool) -> None:
+            def failing_monitor(item: dict[str, object], *, out_file: str, history_csv: str, env: dict[str, str]) -> str:
                 raise RuntimeError("monitor failed")
 
             with self.assertRaises(RuntimeError):
@@ -388,8 +427,10 @@ class TestCommonHelpers(unittest.TestCase):
                     repo="NELP00/daily-market-monitors",
                     py_exe="python3",
                     base_env={},
-                    runner=failing_runner,
+                    runner=fake_runner,
                     issue_resolver=lambda t, c, e: "42",
+                    monitor_runner=failing_monitor,
+                    publisher=fake_publisher,
                 )
 
     def test_svg_and_gpu_rent_jinja2_templates(self) -> None:
@@ -466,6 +507,130 @@ class TestCommonHelpers(unittest.TestCase):
                 sent_body = json.loads(hook_route.calls[0].request.content.decode("utf-8"))
                 self.assertTrue(sent_body["content"].endswith("\n...(truncated)"))
                 self.assertEqual(sent_body["content"], sent_body["text"])
+
+    def test_is_http_auth_or_blocked_and_run_parallel(self) -> None:
+        def _status_err(code: int) -> httpx.HTTPStatusError:
+            req = httpx.Request("GET", "https://example.com")
+            return httpx.HTTPStatusError(f"HTTP {code}", request=req, response=httpx.Response(code, request=req))
+
+        self.assertTrue(is_http_auth_or_blocked(_status_err(401)))
+        self.assertTrue(is_http_auth_or_blocked(_status_err(403)))
+        self.assertFalse(is_http_auth_or_blocked(_status_err(404)))
+        self.assertFalse(is_http_auth_or_blocked(_status_err(429)))
+        self.assertFalse(is_http_auth_or_blocked(_status_err(500)))
+        self.assertTrue(is_http_auth_or_blocked(urllib.error.HTTPError("https://example.com", 403, "Forbidden", None, None)))  # type: ignore[arg-type]
+        self.assertFalse(is_http_auth_or_blocked(urllib.error.HTTPError("https://example.com", 503, "Unavailable", None, None)))  # type: ignore[arg-type]
+        self.assertFalse(is_http_auth_or_blocked(RuntimeError("boom")))
+
+        self.assertEqual(run_parallel({}), {})
+        self.assertEqual(run_parallel({"only": lambda: 7}, max_workers=4), {"only": 7})
+        self.assertEqual(run_parallel({"a": lambda: 1, "b": lambda: 2}, max_workers=1), {"a": 1, "b": 2})
+
+        def _delayed(val: str, delay: float) -> str:
+            time.sleep(delay)
+            return val
+
+        ordered = run_parallel(
+            {
+                "slow": lambda: _delayed("first", 0.04),
+                "fast": lambda: _delayed("second", 0.0),
+                "mid": lambda: _delayed("third", 0.02),
+            },
+            max_workers=3,
+        )
+        self.assertEqual(list(ordered.keys()), ["slow", "fast", "mid"])
+        self.assertEqual(ordered, {"slow": "first", "fast": "second", "mid": "third"})
+
+        with self.assertRaises(KeyError):
+            run_parallel({"ok": lambda: 1, "bad": lambda: (_ for _ in ()).throw(KeyError("missing"))}, max_workers=2)
+
+        clients = run_parallel({f"c{i}": get_http_client for i in range(6)}, max_workers=6)
+        first_client = clients["c0"]
+        self.assertTrue(all(c is first_client for c in clients.values()))
+
+    def test_run_daily_dag_orchestrator(self) -> None:
+        self.assertEqual(len(resolve_waves("all")), 5)
+        self.assertEqual(resolve_waves("ai-credit"), [("ai-credit",)])
+        with self.assertRaises(ValueError):
+            resolve_waves("nonexistent")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            wl_path = root / "watchlist.json"
+            wl_path.write_text(json.dumps([{"ticker": "NBIS", "companyName": "Nebius", "cik": "0001513845"}]), encoding="utf-8")
+            summary = root / "summary.md"
+            gh_list_calls = 0
+            exec_order: list[str] = []
+            published: list[tuple[str, int]] = []
+
+            def fake_check_output(cmd: list[str], *, env: dict[str, str], text: bool) -> str:
+                nonlocal gh_list_calls
+                if cmd[:3] == ["gh", "issue", "list"]:
+                    gh_list_calls += 1
+                    return json.dumps(
+                        [
+                            {"number": 7, "title": "GPU Rental Pricing Daily Monitor"},
+                            {"number": 6, "title": "FedWatch & US Rates Daily Monitor"},
+                            {"number": 8, "title": "AI Credit Stress Daily Monitor"},
+                            {"number": 9, "title": "Systematic Flows & Positioning Daily Monitor"},
+                            {"number": 10, "title": "Cybersecurity Theme Daily Monitor"},
+                            {"number": 11, "title": "NBIS Daily News & Catalyst Monitor"},
+                        ]
+                    )
+                raise AssertionError(f"unexpected check_output: {cmd}")
+
+            def fake_runner(cmd: list[str], *, env: dict[str, str], check: bool) -> None:
+                if cmd[:3] == ["gh", "issue", "comment"]:
+                    return
+                script_name = Path(cmd[1]).stem
+                if script_name == "monitor_ai_credit":
+                    exec_order.append("ai-credit")
+                    raise RuntimeError("boom in ai-credit")
+                exec_order.append(script_name.removeprefix("monitor_").replace("_", "-"))
+
+            def fake_monitor(item: dict[str, object], *, out_file: str, history_csv: str, env: dict[str, str]) -> str:
+                exec_order.append(f"stocks:{str(item['ticker']).lower()}")
+                return "nbis body"
+
+            def fake_publisher(mon_id: str, input_path: Path, *, issue_number: int, repo: str) -> None:
+                published.append((mon_id, issue_number))
+
+            with mock.patch("scripts.ops.run_daily_dag.Path", return_value=root / "digest.md"), mock.patch(
+                "scripts.ops.run_stocks_watchlist.Path", return_value=root / "digest.md"
+            ):
+                (root / "digest.md").write_text("digest", encoding="utf-8")
+                results = run_dag(
+                    only="all",
+                    watchlist_path=wl_path,
+                    history_csv=str(root / "stocks-history.csv"),
+                    repo="NELP00/daily-market-monitors",
+                    summary_path=str(summary),
+                    base_env={"PATH": "/usr/bin"},
+                    py_exe="python3",
+                    runner=fake_runner,
+                    check_output=fake_check_output,
+                    monitor_runner=fake_monitor,
+                    publisher=fake_publisher,
+                )
+
+            self.assertEqual(gh_list_calls, 1)
+            self.assertEqual(set(exec_order[:2]), {"gpu-rent", "fedwatch"})
+            self.assertEqual(exec_order[2:], ["ai-credit", "positioning", "cybersecurity", "stocks:nbis"])
+            by_id = {r.monitor_id: r for r in results}
+            self.assertTrue(by_id["gpu-rent"].ok)
+            self.assertFalse(by_id["ai-credit"].ok)
+            self.assertTrue(by_id["positioning"].ok)
+            self.assertTrue(by_id["cybersecurity"].ok)
+            self.assertTrue(by_id["stocks:nbis"].ok)
+            self.assertEqual(len(published), 5)
+            self.assertNotIn(("ai-credit", 8), published)
+            self.assertIn(("stocks:nbis", 11) if False else ("nbis", 11), published)
+            self.assertTrue(summary.read_text(encoding="utf-8").count("digest") == 5)
+
+            with mock.patch("scripts.ops.run_daily_dag.run_dag", return_value=results):
+                self.assertEqual(dag_main(["--only", "all"]), 1)
+            with mock.patch("scripts.ops.run_daily_dag.run_dag", return_value=[by_id["gpu-rent"]]):
+                self.assertEqual(dag_main(["--only", "gpu-rent"]), 0)
 
 
 if __name__ == "__main__":

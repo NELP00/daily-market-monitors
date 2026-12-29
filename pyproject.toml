@@ -29,6 +29,7 @@ select = ["E4", "E7", "E9", "F", "I", "B"]
 [tool.ruff.lint.per-file-ignores]
 "scripts/monitors/monitor_*.py" = ["E402"]
 "scripts/ops/run_stocks_watchlist.py" = ["E402"]
+"scripts/ops/run_daily_dag.py" = ["E402"]
 "scripts/ops/publish_report.py" = ["E402"]
 
 [tool.pytest.ini_options]

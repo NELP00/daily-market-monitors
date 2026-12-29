@@ -29,6 +29,7 @@ if str(_REPO_ROOT) not in sys.path:
 from scripts.common.csv_history import load_csv_by_date, write_csv_rows
 from scripts.common.html_parsers import extract_html_tables, extract_visible_text
 from scripts.common.http import http_request as _common_http_request
+from scripts.common.http import run_parallel
 from scripts.common.http import send_webhook as _common_send_webhook
 from scripts.common.svg import render_svg_document
 from scripts.common.templates import render_template
@@ -918,14 +919,25 @@ def main() -> int:
     hkt = dt.timezone(dt.timedelta(hours=8))
     date_str = now_utc.astimezone(hkt).date().isoformat()
 
-    nebius = fetch_nebius_prices()
-    coreweave = fetch_coreweave_prices()
-    lambda_data = fetch_lambda_prices()
-    runpod = fetch_runpod_prices()
-    vast = fetch_vast_spot_prices()
-    gloom_index = fetch_gloom_gpu_index()
-    gloom_overview = fetch_gloom_overview()
-    news = fetch_gpu_pricing_news(limit=5)
+    fetched = run_parallel(
+        {
+            "nebius": fetch_nebius_prices,
+            "coreweave": fetch_coreweave_prices,
+            "lambda_data": fetch_lambda_prices,
+            "runpod": fetch_runpod_prices,
+            "vast": fetch_vast_spot_prices,
+            "gloom": lambda: (fetch_gloom_gpu_index(), fetch_gloom_overview()),
+            "news": lambda: fetch_gpu_pricing_news(limit=5),
+        },
+        max_workers=7,
+    )
+    nebius = fetched["nebius"]
+    coreweave = fetched["coreweave"]
+    lambda_data = fetched["lambda_data"]
+    runpod = fetched["runpod"]
+    vast = fetched["vast"]
+    gloom_index, gloom_overview = fetched["gloom"]
+    news = fetched["news"]
 
     history_rows = update_history_csv(
         Path(args.history), date_str, nebius, coreweave, lambda_data, runpod, vast, gloom_index

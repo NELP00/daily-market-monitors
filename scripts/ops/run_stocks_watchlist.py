@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import subprocess
@@ -17,6 +18,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from scripts.common.models import WatchlistItem
+from scripts.ops.publish_report import publish_report
 
 
 def load_watchlist(watchlist_path: Path) -> list[dict[str, object]]:
@@ -52,33 +54,94 @@ def build_stock_monitor_env(
     return env
 
 
-def _find_or_create_issue(
-    ticker: str,
-    company: str,
+def load_open_issues_map(
     env: dict[str, str],
-) -> str:
-    issue_title = f"{ticker} Daily News & Catalyst Monitor"
-    issues_raw = subprocess.check_output(
+    *,
+    check_output: Callable[..., str] = subprocess.check_output,
+) -> dict[str, str]:
+    """Fetch open GitHub Issues once and map exact title -> lowest open issue number string."""
+    issues_raw = check_output(
         ["gh", "issue", "list", "--state", "open", "--limit", "100", "--json", "number,title"],
         env=env,
         text=True,
     )
     issues = json.loads(issues_raw)
-    matches = sorted(i["number"] for i in issues if i["title"] == issue_title)
-    if matches:
-        return str(matches[0])
+    mapping: dict[str, int] = {}
+    for issue in issues:
+        title = str(issue.get("title") or "")
+        num = int(issue["number"])
+        if title and (title not in mapping or num < mapping[title]):
+            mapping[title] = num
+    return {title: str(num) for title, num in mapping.items()}
 
-    body = (
-        f"Automated daily briefing thread for **{ticker} ({company})** "
-        "price, positioning, options flow, sentiment, SEC EDGAR filings, and news catalysts. "
-        "Subscribe to this issue to receive daily notifications at 6:45 AM HKT."
+
+def make_cached_issue_resolver(
+    open_issues: dict[str, str],
+    *,
+    check_output: Callable[..., str] = subprocess.check_output,
+) -> Callable[[str, str, dict[str, str]], str]:
+    """Return an issue resolver backed by a single pre-fetched open-issues map."""
+
+    def _resolve(ticker: str, company: str, env: dict[str, str]) -> str:
+        issue_title = f"{ticker} Daily News & Catalyst Monitor"
+        if issue_title in open_issues:
+            return open_issues[issue_title]
+
+        body = (
+            f"Automated daily briefing thread for **{ticker} ({company})** "
+            "price, positioning, options flow, sentiment, SEC EDGAR filings, and news catalysts. "
+            "Subscribe to this issue to receive daily notifications at 6:45 AM HKT."
+        )
+        url = check_output(
+            ["gh", "issue", "create", "--title", issue_title, "--body", body],
+            env=env,
+            text=True,
+        ).strip()
+        issue_num = url.rstrip("/").split("/")[-1]
+        open_issues[issue_title] = issue_num
+        return issue_num
+
+    return _resolve
+
+
+def _find_or_create_issue(
+    ticker: str,
+    company: str,
+    env: dict[str, str],
+) -> str:
+    open_issues = load_open_issues_map(env)
+    return make_cached_issue_resolver(open_issues)(ticker, company, env)
+
+
+def _run_stock_monitor_in_process(
+    item: dict[str, object],
+    *,
+    out_file: str,
+    history_csv: str,
+    env: dict[str, str],
+) -> str:
+    """Invoke monitor_stock.run_stock_monitor in-process so pooled HTTP connections are reused across tickers."""
+    # Dynamic import keeps `mypy scripts/common scripts/ops` from traversing monitor_stock.py.
+    mod: Any = importlib.import_module("scripts.monitors.monitor_stock")
+    ticker = env["MONITOR_TICKER"]
+    cfg = mod.StockConfig(
+        ticker=ticker,
+        company_name=env["COMPANY_NAME"],
+        sec_cik=mod.normalize_sec_cik(env.get("SEC_CIK", "")),
+        lookback_hours=int(env.get("NEWS_LOOKBACK_HOURS", "36")),
+        finnhub_api_key=env.get("FINNHUB_API_KEY", "").strip(),
+        tauric_api_key=env.get("TAURIC_API_KEY", "").strip(),
+        news_query=env.get("NEWS_QUERY", "").strip(),
+        watchlist_entry=dict(item),
     )
-    url = subprocess.check_output(
-        ["gh", "issue", "create", "--title", issue_title, "--body", body],
-        env=env,
-        text=True,
-    ).strip()
-    return url.rstrip("/").split("/")[-1]
+    return str(
+        mod.run_stock_monitor(
+            cfg,
+            output_path=out_file,
+            history_csv=history_csv,
+            webhook_url=env.get("ALERT_WEBHOOK_URL", "").strip(),
+        )
+    )
 
 
 def run_ticker_pipeline(
@@ -91,8 +154,10 @@ def run_ticker_pipeline(
     base_env: dict[str, str] | None = None,
     runner: Callable[..., Any] = subprocess.run,
     issue_resolver: Callable[[str, str, dict[str, str]], str] = _find_or_create_issue,
+    monitor_runner: Callable[..., str] | None = None,
+    publisher: Callable[..., Any] | None = publish_report,
 ) -> str:
-    """Execute monitor_stock.py, post the rolling GitHub Issue comment, and publish one ticker report."""
+    """Run monitor_stock in-process, post the rolling GitHub Issue comment, and publish one ticker report."""
     ticker = str(item.get("ticker", "")).strip().upper()
     company = str(item.get("companyName") or ticker).strip()
     out_file = f"{ticker.lower()}-digest.md"
@@ -100,18 +165,8 @@ def run_ticker_pipeline(
     print(f"=== Running monitor for {ticker} ({company}) ===", flush=True)
     env = build_stock_monitor_env(item, base_env=base_env)
 
-    runner(
-        [
-            py_exe,
-            "scripts/monitors/monitor_stock.py",
-            "--output",
-            out_file,
-            "--history-csv",
-            history_csv,
-        ],
-        env=env,
-        check=True,
-    )
+    active_monitor = monitor_runner if monitor_runner is not None else _run_stock_monitor_in_process
+    active_monitor(item, out_file=out_file, history_csv=history_csv, env=env)
 
     if summary_path:
         digest_text = Path(out_file).read_text(encoding="utf-8")
@@ -124,22 +179,13 @@ def run_ticker_pipeline(
         env=env,
         check=True,
     )
-    runner(
-        [
-            py_exe,
-            "scripts/ops/publish_report.py",
-            "--id",
+    if publisher is not None:
+        publisher(
             ticker.lower(),
-            "--input",
-            out_file,
-            "--issue-number",
-            issue_num,
-            "--repo",
-            repo,
-        ],
-        env=env,
-        check=True,
-    )
+            Path(out_file),
+            issue_number=int(issue_num),
+            repo=repo,
+        )
     print(f"Posted {ticker} briefing to Issue #{issue_num} and data/reports/{ticker.lower()}.md", flush=True)
     return issue_num
 
@@ -162,6 +208,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     summary_path = os.getenv("GITHUB_STEP_SUMMARY", "")
+    open_issues = load_open_issues_map(dict(os.environ))
+    issue_resolver = make_cached_issue_resolver(open_issues)
     for item in targets:
         run_ticker_pipeline(
             item,
@@ -169,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
             repo=repo,
             summary_path=summary_path,
             py_exe=sys.executable,
+            issue_resolver=issue_resolver,
         )
 
     return 0

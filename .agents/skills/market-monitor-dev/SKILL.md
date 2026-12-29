@@ -28,9 +28,9 @@ Use this skill when adding a new daily market monitor, modifying an existing `sc
    - **CRITICAL:** Root `.gitignore` ignores `*.csv` by default — always add `!data/<id>-history.csv` to `.gitignore` when introducing a new history CSV.
 
 5. **GitHub Actions Schedule, Composite Actions & Commits**
-   - Give every `*-daily-monitor.yml` a unique, simple daily cron in the `22:00`–`22:45 UTC` (`06:00–06:45 HKT`) window and mirror it in `web/server.js` `MACRO_MONITORS[].scheduleHkt`. Slots are **not** listed here (a hand-kept list drifts); the `workflows` gate in `python3 scripts/ops/verify_gates.py` enforces uniqueness and the HKT mirror.
+   - Scheduled daily runs execute inside the single unified 5-wave DAG `.github/workflows/daily-monitors-dag.yml` (`20 22 * * *` / `06:20 HKT`), mirrored by `web/server.js` `MACRO_MONITORS[].scheduleHkt` and `stockMonitors[].scheduleHkt`. Individual `*-daily-monitor.yml` files stay `workflow_dispatch`-only (zero duplicate crons); `python3 scripts/ops/verify_gates.py` enforces DAG window, HKT mirror, and dispatch-only rules.
    - Reuse `./.github/actions/setup-monitor-env`, `./.github/actions/publish-monitor-issue`, and `./.github/actions/commit-monitor-data` in daily workflows.
-   - **Staggering alone is not enough.** GitHub delays cron starts, so monitors still collide on `git push` — `.github/actions/commit-monitor-data/action.yml` enforces `[skip ci]` and the 5-attempt `git pull --rebase origin main && git push` retry loop.
+   - `.github/actions/commit-monitor-data/action.yml` enforces `[skip ci]` and the 5-attempt `git pull --rebase --no-tags origin main && git push` retry loop (protecting against concurrent manual dispatches and scheduled DAG runs).
    - Every monitor needs `tests/python/monitors/test_monitor_<name>.py` covering graceful degradation with empty inputs, the `Coverage Boundary` section, and the exact summary rows `web/server.js` parses.
 
 ## Verification Checklist

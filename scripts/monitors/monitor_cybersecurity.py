@@ -41,8 +41,10 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from scripts.common.csv_history import upsert_csv_rows as _common_upsert_csv_rows
+from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
+from scripts.common.http import run_parallel
 from scripts.common.parsing import fmt_num, safe_median
 from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.svg import render_svg_document
@@ -245,17 +247,20 @@ def _fetch_finviz_group(tickers: list[str], legacy_views: tuple[str, ...], label
         out = {tk: {k: v for k, v in rec.items() if v and v != "-"} for tk, rec in _parse_finviz_view("152", tickers, FINVIZ_CUSTOM_COLUMNS).items()}
     except Exception as exc:
         print(f"[warn] Finviz custom {label} view failed: {exc}", file=sys.stderr)
-    time.sleep(0.4)
+        if is_http_auth_or_blocked(exc):
+            return out
     if len(out) >= max(1, len(tickers) // 2):
         return out
     print(f"[warn] Finviz custom {label} view parsed {len(out)}/{len(tickers)}; falling back to legacy views", file=sys.stderr)
     for view in legacy_views:
+        time.sleep(0.4)
         try:
             for tk, rec in _parse_finviz_view(view, tickers).items():
                 out.setdefault(tk, {}).update({k: v for k, v in rec.items() if v and v != "-"})
         except Exception as exc:
             print(f"[warn] Finviz {label} v={view} failed: {exc}", file=sys.stderr)
-        time.sleep(0.4)
+            if is_http_auth_or_blocked(exc):
+                break
     return out
 
 
@@ -1576,13 +1581,25 @@ def main() -> int:
     now_utc = dt.datetime.now(dt.timezone.utc)
     hkt_today = (now_utc + dt.timedelta(hours=8)).date()
 
-    etfs, stocks = fetch_cyber_market_data()
-    kev = fetch_cisa_kev(hkt_today)
-    ransomware = fetch_ransomware(hkt_today, Path(args.ransomware_cache) if args.ransomware_cache else None)
-    sec = fetch_sec_cyber_filings(hkt_today, lookback_days=90)
+    fetched = run_parallel(
+        {
+            "market": fetch_cyber_market_data,
+            "kev": lambda: fetch_cisa_kev(hkt_today),
+            "ransomware": lambda: fetch_ransomware(
+                hkt_today, Path(args.ransomware_cache) if args.ransomware_cache else None
+            ),
+            "sec": lambda: fetch_sec_cyber_filings(hkt_today, lookback_days=90),
+            "news": lambda: fetch_cyber_news(limit=7),
+        },
+        max_workers=5,
+    )
+    etfs, stocks = fetched["market"]
+    kev = fetched["kev"]
+    ransomware = fetched["ransomware"]
+    sec = fetched["sec"]
+    news = fetched["news"]
     macro_rates = read_latest_macro_rates(Path(args.fedwatch_csv))
     positioning = read_latest_positioning(Path(args.positioning_csv))
-    news = fetch_cyber_news(limit=7)
 
     revisions: dict[str, dict[str, Any]] = {}
     if args.comps_history and stocks:

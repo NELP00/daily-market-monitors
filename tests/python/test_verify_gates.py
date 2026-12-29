@@ -170,6 +170,48 @@ class TestVerifyGates(unittest.TestCase):
         )
         self.assertEqual(vg.gate_architecture_and_docs(root), [])
 
+    def test_workflow_gate_dag_mode_accepts_good_and_flags_duplicate_cron_or_drift(self):
+        dag_good = (
+            "on:\n  schedule:\n    - cron: '20 22 * * *'\n  workflow_dispatch:\n"
+            "steps:\n  - uses: ./.github/actions/commit-monitor-data\n"
+        )
+        manual_good = "on:\n  workflow_dispatch:\nsteps:\n  - uses: ./.github/actions/commit-monitor-data\n"
+        root = self._root(
+            {
+                "daily-monitors-dag.yml": dag_good,
+                "gpu-rent-daily-monitor.yml": manual_good,
+                "stocks-daily-monitor.yml": manual_good,
+            }
+        )
+        (root / "web" / "server.js").write_text(
+            "const MACRO_MONITORS = [\n  { id: 'gpu-rent', scheduleHkt: '06:20 HKT' },\n];\n"
+            "const s = { category: 'stock', scheduleHkt: '06:20 HKT' };\n"
+        )
+        action_dir = root / ".github" / "actions" / "commit-monitor-data"
+        action_dir.mkdir(parents=True)
+        (action_dir / "action.yml").write_text(
+            "run: |\n  git commit -m 'x [skip ci]'\n  for attempt in 1 2; do git push; done\n"
+        )
+        self.assertEqual(vg.gate_workflows(root), [])
+
+        # Duplicate cron on individual workflow, missing workflow_dispatch, HKT drift, raw pip install
+        (root / ".github" / "workflows" / "gpu-rent-daily-monitor.yml").write_text(
+            "on:\n  schedule:\n    - cron: '25 22 * * *'\nsteps:\n  - uses: ./.github/actions/commit-monitor-data\n"
+        )
+        (root / ".github" / "workflows" / "daily-monitors-dag.yml").write_text(
+            dag_good + "  - run: pip install foo\n"
+        )
+        (root / "web" / "server.js").write_text(
+            "const MACRO_MONITORS = [\n  { id: 'gpu-rent', scheduleHkt: '06:25 HKT' },\n];\n"
+            "const s = { category: 'stock', scheduleHkt: '06:45 HKT' };\n"
+        )
+        msgs = " | ".join(m for _, m in vg.gate_workflows(root))
+        self.assertIn("duplicate cron schedule", msgs)
+        self.assertIn("missing workflow_dispatch", msgs)
+        self.assertIn("MACRO_MONITORS[gpu-rent].scheduleHkt", msgs)
+        self.assertIn("stockMonitors scheduleHkt", msgs)
+        self.assertIn("pip install", msgs)
+
     def test_repo_workflows_pass_against_real_tree(self):
         root = Path(__file__).resolve().parents[2]
         self.assertEqual(vg.gate_workflows(root), [])

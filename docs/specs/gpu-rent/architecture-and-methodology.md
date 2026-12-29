@@ -26,7 +26,7 @@
 
 - **Runtime:** Python 3.12 via locked [`uv`](../../../pyproject.toml) 5-package runtime allowlist (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`). Uses `load_csv_by_date` / `write_csv_rows`, `render_svg_document`, `render_template`, and `HKT` from [`scripts/common/`](../../../scripts/common/__init__.py).
 - **Template-Driven Report:** `build_markdown()` prepares structured view models via `_build_gloom_index_rows`, `_build_provider_rows`, `_build_reserved_lines`, and `_build_pricing_signals`, then renders [`scripts/templates/gpu_rent_report.md.j2`](../../../scripts/templates/gpu_rent_report.md.j2) (which also contains the literal `### Coverage Boundary — What Free Public Data Cannot Observe` heading checked by `verify_gates.py`).
-- **Schedule:** Daily cron `20 22 * * *` (`22:20 UTC` / `06:20 HKT`) in [`gpu-rent-daily-monitor.yml`](../../../.github/workflows/gpu-rent-daily-monitor.yml); commits via `.github/actions/commit-monitor-data` with `[skip ci]`.
+- **Schedule:** Daily Wave 1 in [`daily-monitors-dag.yml`](../../../.github/workflows/daily-monitors-dag.yml) (`20 22 * * *` / `22:20 UTC` / `06:20 HKT`); manual `workflow_dispatch` via [`gpu-rent-daily-monitor.yml`](../../../.github/workflows/gpu-rent-daily-monitor.yml); commits via `.github/actions/commit-monitor-data` with `[skip ci]`.
 
 ### Six Free Public Pricing Sources (+ News RSS)
 

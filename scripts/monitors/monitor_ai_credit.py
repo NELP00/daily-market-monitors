@@ -43,6 +43,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from scripts.common.analytics import parse_tauric_credit_ladder, parse_tauric_move_bars
 from scripts.common.csv_history import load_csv_by_date, write_csv_rows
+from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
 from scripts.common.feed_state import make_feed_state, render_feed_provenance_markdown
 from scripts.common.html_parsers import (
@@ -52,6 +53,7 @@ from scripts.common.html_parsers import (
 from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
 from scripts.common.http import http_get_text as _common_http_get_text
+from scripts.common.http import run_parallel
 from scripts.common.models import GloomCdsSnapshot
 from scripts.common.parsing import clean_text as _clean_text
 from scripts.common.parsing import parse_float as _common_parse_float
@@ -1316,7 +1318,9 @@ def _fetch_finviz_screener_perf(
         "shortInterestShare",
         "shortInterestRatio",
     )
-    for view in views:
+    for idx, view in enumerate(views):
+        if idx > 0:
+            time.sleep(0.35)
         url = f"https://finviz.com/screener.ashx?v={view}&t={','.join(tickers)}"
         html = http_get(url, timeout=16)
         parsed = _common_parse_finviz_screener_html(html, tickers)
@@ -1325,7 +1329,6 @@ def _fetch_finviz_screener_perf(
             for k in keep_keys:
                 if cleaned.get(k) and cleaned[k] != "-":
                     rec[k] = cleaned[k]
-        time.sleep(0.35)
     return out
 
 
@@ -1345,6 +1348,8 @@ def fetch_credit_equity_proxies(
             reason, retryable = _classify_fetch_error(exc)
             errors.append((group_name, reason, retryable))
             print(f"[warn] Finviz {group_name} credit proxy fetch failed: {exc}", file=sys.stderr)
+            if is_http_auth_or_blocked(exc):
+                break
     if feed_states is not None:
         total = len(stock_tks) + len(etf_tks)
         if not merged:
@@ -4767,43 +4772,99 @@ def _collect_ai_credit_feeds(
     mkt_date: dt.date,
     feed_states: Dict[str, Dict[str, Any]],
 ) -> Dict[str, Any]:
-    series_map = fetch_all_gloom_cds(ALL_CDS_ISSUERS, ref_date=mkt_date, feed_states=feed_states)
+    def _fetch_gloom_group() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+        fs: Dict[str, Dict[str, Any]] = {}
+        return fetch_all_gloom_cds(ALL_CDS_ISSUERS, ref_date=mkt_date, feed_states=fs), fs
+
+    def _fetch_finra_group() -> Tuple[Optional[Dict], Dict[str, Dict[str, Any]]]:
+        fs: Dict[str, Dict[str, Any]] = {}
+        bond_data: Optional[Dict] = None
+        try:
+            bond_data = fetch_finra_bond_spreads(now_utc, feed_states=fs)
+        except Exception as exc:
+            reason, retryable = _classify_fetch_error(exc)
+            fs["finra_trace"] = make_feed_state(
+                "FINRA TRACE (`Cash Bonds`)",
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+            print(f"[warn] FINRA TRACE / Treasury bond spread fetch failed: {exc}", file=sys.stderr)
+        return bond_data, fs
+
+    def _fetch_finviz_group() -> Tuple[Dict[str, Dict[str, str]], Dict[str, Dict[str, Any]]]:
+        fs: Dict[str, Dict[str, Any]] = {}
+        return fetch_credit_equity_proxies(feed_states=fs), fs
+
+    def _fetch_sec_group() -> Tuple[Any, Any, Dict[str, Dict[str, Any]]]:
+        fs: Dict[str, Dict[str, Any]] = {}
+        sec_filings = fetch_sec_debt_filings(mkt_date, user_agent=cfg.sec_user_agent, feed_states=fs)
+        sec_xbrl = fetch_sec_xbrl_fundamentals(SEC_DEBT_ISSUERS, user_agent=cfg.sec_user_agent, feed_states=fs)
+        return sec_filings, sec_xbrl, fs
+
+    def _fetch_tauric_group() -> Dict[str, Tuple[Any, Dict[str, Dict[str, Any]]]]:
+        tasks: Dict[str, Any] = {
+            "credit": lambda: _run_with_fs(fetch_tauric_credit_spreads, cfg.tauric_api_key, ref_date=mkt_date),
+            "move": lambda: (fetch_tauric_move(cfg.tauric_api_key, ref_date=mkt_date), {}),
+        }
+        for tkr in TAURIC_CREDIT_THESIS_TICKERS:
+            tasks[f"thesis:{tkr}"] = (
+                lambda t=tkr: _run_with_fs(fetch_tauric_credit_thesis, t, cfg.tauric_api_key, ref_date=mkt_date)
+            )
+        return run_parallel(tasks, max_workers=4)
+
+    def _run_with_fs(fn: Any, *args: Any, **kwargs: Any) -> Tuple[Any, Dict[str, Dict[str, Any]]]:
+        fs: Dict[str, Dict[str, Any]] = {}
+        return fn(*args, feed_states=fs, **kwargs), fs
+
+    def _fetch_news_group() -> Tuple[Any, Dict[str, Dict[str, Any]]]:
+        fs: Dict[str, Dict[str, Any]] = {}
+        return fetch_credit_news(limit=8, ref_date=mkt_date, max_age_days=30, feed_states=fs), fs
+
+    fetched = run_parallel(
+        {
+            "gloom": _fetch_gloom_group,
+            "finra": _fetch_finra_group,
+            "finviz": _fetch_finviz_group,
+            "sec": _fetch_sec_group,
+            "tauric": _fetch_tauric_group,
+            "news": _fetch_news_group,
+        },
+        max_workers=6,
+    )
+    series_map, fs_gloom = fetched["gloom"]
     peers = (
         series_map.get("CRWV", {}).get("peers")
         or series_map.get("ORCL", {}).get("peers")
         or []
     )
-    bond_data: Optional[Dict] = None
-    try:
-        bond_data = fetch_finra_bond_spreads(now_utc, feed_states=feed_states)
-    except Exception as exc:
-        reason, retryable = _classify_fetch_error(exc)
-        feed_states["finra_trace"] = make_feed_state(
-            "FINRA TRACE (`Cash Bonds`)",
-            "unavailable",
-            reason=reason,
-            retryable=retryable,
-        )
-        print(f"[warn] FINRA TRACE / Treasury bond spread fetch failed: {exc}", file=sys.stderr)
+    bond_data, fs_finra = fetched["finra"]
+    market_proxies, fs_finviz = fetched["finviz"]
+    sec_filings, sec_xbrl, fs_sec = fetched["sec"]
+    tauric_res = fetched["tauric"]
+    tauric_credit, fs_t_credit = tauric_res["credit"]
+    rates_vol, fs_t_move = tauric_res["move"]
+    tauric_theses: Dict[str, Dict[str, Any]] = {}
+    fs_t_theses: List[Dict[str, Dict[str, Any]]] = []
+    for tkr in TAURIC_CREDIT_THESIS_TICKERS:
+        th, fs_th = tauric_res[f"thesis:{tkr}"]
+        fs_t_theses.append(fs_th)
+        if th:
+            tauric_theses[tkr] = th
+    news, fs_news = fetched["news"]
 
-    market_proxies = fetch_credit_equity_proxies(feed_states=feed_states)
-    sec_filings = fetch_sec_debt_filings(mkt_date, user_agent=cfg.sec_user_agent, feed_states=feed_states)
-    sec_xbrl = fetch_sec_xbrl_fundamentals(SEC_DEBT_ISSUERS, user_agent=cfg.sec_user_agent, feed_states=feed_states)
+    fs_upstream: Dict[str, Dict[str, Any]] = {}
     upstream_context = load_upstream_macro_context(
         cfg.fedwatch_csv_path,
         cfg.gpu_csv_path,
         gpu_index_csv=cfg.gpu_index_csv_path,
         ref_date=mkt_date,
-        feed_states=feed_states,
+        feed_states=fs_upstream,
     )
-    tauric_credit = fetch_tauric_credit_spreads(cfg.tauric_api_key, ref_date=mkt_date, feed_states=feed_states)
-    rates_vol = fetch_tauric_move(cfg.tauric_api_key, ref_date=mkt_date)
-    tauric_theses: Dict[str, Dict[str, Any]] = {}
-    for tkr in TAURIC_CREDIT_THESIS_TICKERS:
-        th = fetch_tauric_credit_thesis(tkr, cfg.tauric_api_key, ref_date=mkt_date, feed_states=feed_states)
-        if th:
-            tauric_theses[tkr] = th
-    news = fetch_credit_news(limit=8, ref_date=mkt_date, max_age_days=30, feed_states=feed_states)
+
+    for sub_fs in (fs_gloom, fs_finra, fs_finviz, fs_sec, fs_upstream, fs_t_credit, fs_t_move, *fs_t_theses, fs_news):
+        feed_states.update(sub_fs)
+
     return {
         "series_map": series_map,
         "peers": peers,

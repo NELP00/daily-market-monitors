@@ -34,9 +34,11 @@ runs:
           # GitHub delays cron starts, so staggered monitors can still race on push:
           # retry the rebase+push instead of failing the run (lost data commit).
           for attempt in 1 2 3 4 5; do
-            if git pull --rebase origin main && git push; then exit 0; fi
+            if git pull --rebase --no-tags origin main && git push; then exit 0; fi
             git rebase --abort 2>/dev/null || true
-            sleep $((attempt * 7))
+            if [ "$attempt" -lt 5 ]; then
+              sleep $((attempt * 3))
+            fi
           done
           echo "::error::git push failed after 5 attempts"
           exit 1

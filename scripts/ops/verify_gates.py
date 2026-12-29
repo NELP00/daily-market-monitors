@@ -156,6 +156,31 @@ def gate_svg_chain(root: Path) -> list[Finding]:
     return findings
 
 
+def _check_workflow_hygiene(root: Path, wf: Path, text: str) -> list[Finding]:
+    """Validate [skip ci], push retry loop (inline or via commit-monitor-data), and uv-only policy."""
+    findings: list[Finding] = []
+    if "./.github/actions/commit-monitor-data" in text:
+        action_path = root / ".github" / "actions" / "commit-monitor-data" / "action.yml"
+        if not action_path.exists():
+            findings.append((FAIL, f"{wf.name}: references missing commit-monitor-data composite action"))
+        else:
+            action_text = _read(action_path)
+            if "[skip ci]" not in action_text:
+                findings.append((FAIL, "commit-monitor-data/action.yml: lacks [skip ci]"))
+            if not re.search(r"for\s+attempt\s+in\b", action_text):
+                findings.append((FAIL, "commit-monitor-data/action.yml: `git push` has no retry loop"))
+    else:
+        if "[skip ci]" not in text:
+            findings.append((FAIL, f"{wf.name}: data commit message lacks [skip ci]"))
+        if "git push" in text and not re.search(r"for\s+attempt\s+in\b", text):
+            findings.append(
+                (FAIL, f"{wf.name}: `git push` has no retry loop (GitHub delays crons; 5-min stagger does not prevent push races)")
+            )
+    if "pip install" in text:
+        findings.append((FAIL, f"{wf.name}: raw `pip install` violates the locked uv dependency policy"))
+    return findings
+
+
 def gate_workflows(root: Path) -> list[Finding]:
     findings: list[Finding] = []
     server = _read(root / "web" / "server.js")
@@ -163,8 +188,50 @@ def gate_workflows(root: Path) -> list[Finding]:
         m[0]: (m[1], m[2])
         for m in re.findall(r"id:\s*'([\w\-]+)',[^}]*?scheduleHkt:\s*'(\d\d):(\d\d) HKT'", server, re.DOTALL)
     }
+    wf_dir = root / ".github" / "workflows"
+    dag_wf = wf_dir / "daily-monitors-dag.yml"
+    if dag_wf.exists():
+        dag_text = _read(dag_wf)
+        crons = CRON_RE.findall(dag_text)
+        expected_hkt: tuple[str, str] | None = None
+        if len(crons) != 1:
+            findings.append((FAIL, f"{dag_wf.name}: expected exactly one simple daily cron, found {len(crons)}"))
+        else:
+            minute, hour = int(crons[0][0]), int(crons[0][1])
+            if hour != 22 or minute > 45:
+                findings.append((FAIL, f"{dag_wf.name}: cron {hour:02d}:{minute:02d} UTC outside 22:00-22:45 slot"))
+            expected_hkt = (f"{(hour + 8) % 24:02d}", f"{minute:02d}")
+            for wid, hkt_pair in schedules.items():
+                if hkt_pair != expected_hkt:
+                    findings.append(
+                        (
+                            FAIL,
+                            f"{dag_wf.name}: cron {hour:02d}:{minute:02d} UTC != MACRO_MONITORS[{wid}].scheduleHkt {hkt_pair}",
+                        )
+                    )
+            stock_hkt = re.search(r"category:\s*'stock',[^}]*?scheduleHkt:\s*'(\d\d):(\d\d) HKT'", server, re.DOTALL)
+            if stock_hkt and (stock_hkt.group(1), stock_hkt.group(2)) != expected_hkt:
+                findings.append(
+                    (
+                        FAIL,
+                        f"{dag_wf.name}: cron {hour:02d}:{minute:02d} UTC != stockMonitors scheduleHkt {(stock_hkt.group(1), stock_hkt.group(2))}",
+                    )
+                )
+        findings.extend(_check_workflow_hygiene(root, dag_wf, dag_text))
+        for wf in sorted(wf_dir.glob("*-daily-monitor.yml")):
+            text = _read(wf)
+            extra_crons = CRON_RE.findall(text)
+            if extra_crons:
+                findings.append(
+                    (FAIL, f"{wf.name}: duplicate cron schedule alongside {dag_wf.name} (keep workflow_dispatch only)")
+                )
+            if "workflow_dispatch:" not in text:
+                findings.append((FAIL, f"{wf.name}: missing workflow_dispatch trigger for manual re-runs"))
+            findings.extend(_check_workflow_hygiene(root, wf, text))
+        return findings
+
     seen: dict[tuple[int, int], str] = {}
-    for wf in sorted((root / ".github" / "workflows").glob("*-daily-monitor.yml")):
+    for wf in sorted(wf_dir.glob("*-daily-monitor.yml")):
         text, wid = _read(wf), wf.name.removesuffix("-daily-monitor.yml")
         crons = CRON_RE.findall(text)
         if len(crons) != 1:
@@ -180,25 +247,7 @@ def gate_workflows(root: Path) -> list[Finding]:
             findings.append(
                 (FAIL, f"{wf.name}: cron {hour:02d}:{minute:02d} UTC != MACRO_MONITORS scheduleHkt {schedules[wid]}")
             )
-        if "./.github/actions/commit-monitor-data" in text:
-            action_path = root / ".github" / "actions" / "commit-monitor-data" / "action.yml"
-            if not action_path.exists():
-                findings.append((FAIL, f"{wf.name}: references missing commit-monitor-data composite action"))
-            else:
-                action_text = _read(action_path)
-                if "[skip ci]" not in action_text:
-                    findings.append((FAIL, "commit-monitor-data/action.yml: lacks [skip ci]"))
-                if not re.search(r"for\s+attempt\s+in\b", action_text):
-                    findings.append((FAIL, "commit-monitor-data/action.yml: `git push` has no retry loop"))
-        else:
-            if "[skip ci]" not in text:
-                findings.append((FAIL, f"{wf.name}: data commit message lacks [skip ci]"))
-            if "git push" in text and not re.search(r"for\s+attempt\s+in\b", text):
-                findings.append(
-                    (FAIL, f"{wf.name}: `git push` has no retry loop (GitHub delays crons; 5-min stagger does not prevent push races)")
-                )
-        if "pip install" in text:
-            findings.append((FAIL, f"{wf.name}: raw `pip install` violates the locked uv dependency policy"))
+        findings.extend(_check_workflow_hygiene(root, wf, text))
     return findings
 
 

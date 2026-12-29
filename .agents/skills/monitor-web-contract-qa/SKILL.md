@@ -29,7 +29,7 @@ The same commands run in CI (`.github/workflows/ci.yml`) on every PR and non-dat
 | `coverage-boundary` | Each `scripts/monitors/monitor_*.py` (or its referenced `scripts/templates/*.j2`) emits a `### Coverage Boundary` heading **and** a unit test asserts it; published `data/reports/*.md` carry it (`WARN` while stale, `FAIL` with `--strict-reports`). |
 | `gitignore-csv` | Every `data/*.csv` a workflow `git add`s survives the root `*.csv` ignore (`git check-ignore`). |
 | `svg-chain` | workflow chart → `server.js` raw loader → `app.js formatInline` allowlist → `/api/...svg` route all exist. |
-| `workflows` | Unique cron in `22:00`–`22:45 UTC`, mirrors `MACRO_MONITORS.scheduleHkt`, no raw `pip install`, `[skip ci]` and **push retry loop** (inline or via `.github/actions/commit-monitor-data/action.yml`). |
+| `workflows` | Single daily cron in `daily-monitors-dag.yml` (`22:00`–`22:45 UTC`), mirrors `MACRO_MONITORS` + `stockMonitors` `scheduleHkt`, zero duplicate crons on `workflow_dispatch`-only `*-daily-monitor.yml`, no raw `pip install`, `[skip ci]` and **push retry loop** (via `.github/actions/commit-monitor-data/action.yml`). |
 | `dependency-policy` | Every Python import in `scripts/` is stdlib, `scripts.*`, or allowlisted in `pyproject.toml` `[project].dependencies` with `uv.lock` present; `scripts/ops/verify_gates.py` is stdlib-only; zero npm deps in `web/package.json`; no `Dockerfile`. |
 | `secrets` | No PAT / Google API key / Slack / Discord webhook patterns in tracked files. |
 | `skills-catalog` | Every skill has valid frontmatter and is listed in `AGENTS.md` and `README.md`; no dangling skill references. |

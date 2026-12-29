@@ -11,6 +11,8 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
+import httpx
+
 from scripts.monitors import monitor_stock as ms
 
 
@@ -559,14 +561,19 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
 
     def test_wave1_workflow_cron_and_gitignore_contract(self) -> None:
         repo_root = Path(__file__).resolve().parents[3]
+        dag_wf = (repo_root / ".github" / "workflows" / "daily-monitors-dag.yml").read_text(encoding="utf-8")
+        self.assertIn("cron: '20 22 * * *'", dag_wf)
+        self.assertIn("scripts/ops/run_daily_dag.py", dag_wf)
+        self.assertIn("data/stocks-history.csv", dag_wf)
         wf = (repo_root / ".github" / "workflows" / "stocks-daily-monitor.yml").read_text(encoding="utf-8")
-        self.assertIn("cron: '45 22 * * *'", wf)
+        self.assertNotIn("cron:", wf)
+        self.assertIn("workflow_dispatch:", wf)
         self.assertIn("--history-csv", wf)
         self.assertIn("data/stocks-history.csv", wf)
         gi = (repo_root / ".gitignore").read_text(encoding="utf-8")
         self.assertIn("!data/stocks-history.csv", gi)
         srv = (repo_root / "web" / "server.js").read_text(encoding="utf-8")
-        self.assertIn("scheduleHkt: '06:45 HKT'", srv)
+        self.assertIn("scheduleHkt: '06:20 HKT'", srv)
 
     def test_wave2_sec_form4_13d_ixbrl_dilution_and_mspr(self) -> None:
         # INV-SEC-1 & INV-SEC-2: Form 4 nonDerivativeTransaction holds 301,736 followed by derivativeTransaction holds 0
@@ -1755,6 +1762,57 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         )
         self.assertIn("Foreign Private Issuer (`20-F`) XBRL Cadence", fpi_boundary)
         self.assertIn("third-party AI thesis narratives should always be verified against primary SEC filings", fpi_boundary)
+
+    def test_finviz_403_short_circuit_and_etf_cache(self) -> None:
+        def _http_403(url: str) -> Exception:
+            req = httpx.Request("GET", url)
+            resp = httpx.Response(403, request=req)
+            return httpx.HTTPStatusError("403 Forbidden", request=req, response=resp)
+
+        seen_peer_urls: list[str] = []
+
+        def fake_peer_get(url: str, timeout: int = 16, **kwargs: object) -> bytes:
+            seen_peer_urls.append(url)
+            raise _http_403(url)
+
+        with mock.patch.object(ms, "http_get", side_effect=fake_peer_get), mock.patch.object(ms.time, "sleep"):
+            rows = ms.fetch_finviz_batch_peers([("CRWV", "CoreWeave"), ("IREN", "IREN")])
+        self.assertEqual(rows, [])
+        # 1 screener.ashx v=152 call (no 4 legacy retries) + 1 quote.ashx fallback call (stops on 403)
+        self.assertEqual(len([u for u in seen_peer_urls if "screener.ashx" in u]), 1)
+        self.assertEqual(len([u for u in seen_peer_urls if "quote.ashx" in u]), 1)
+
+        seen_etf_urls: list[str] = []
+
+        def fake_etf_403(url: str, timeout: int = 16, **kwargs: object) -> bytes:
+            seen_etf_urls.append(url)
+            raise _http_403(url)
+
+        with mock.patch.object(ms, "http_get", side_effect=fake_etf_403), mock.patch.object(ms.time, "sleep"):
+            etf_res = ms.fetch_benchmark_etfs(("SPY", "QQQ"))
+        self.assertEqual(etf_res, {})
+        self.assertEqual(len(seen_etf_urls), 1)
+
+        cache_store: dict[str, object] = {}
+        fetch_calls = 0
+
+        def fake_etf_view(view: str, tickers: list[str], columns: str = "") -> dict[str, dict[str, str]]:
+            nonlocal fetch_calls
+            fetch_calls += 1
+            return {tk: {"price": "500.00", "perf1w": "1.2%"} for tk in tickers}
+
+        ref_day = dt.date(2026, 12, 29)
+        with (
+            mock.patch.object(ms, "_fetch_finviz_screener_view", side_effect=fake_etf_view),
+            mock.patch.object(ms, "_read_daily_cache", side_effect=lambda k, d: cache_store.get(k)),
+            mock.patch.object(ms, "_write_daily_cache", side_effect=lambda k, v, d: cache_store.__setitem__(k, v)),
+            mock.patch.object(ms.time, "sleep"),
+        ):
+            first = ms.fetch_benchmark_etfs(("SPY", "QQQ"), ref_date=ref_day)
+            second = ms.fetch_benchmark_etfs(("SPY", "QQQ"), ref_date=ref_day)
+        self.assertEqual(first, second)
+        self.assertEqual(first["SPY"]["Price"], "500.00")
+        self.assertEqual(fetch_calls, len(ms.FINVIZ_ETF_VIEWS))
 
 
 if __name__ == "__main__":

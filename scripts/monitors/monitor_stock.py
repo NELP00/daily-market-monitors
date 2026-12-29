@@ -21,6 +21,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -35,11 +36,13 @@ if str(_REPO_ROOT) not in sys.path:
 
 from scripts.common.analytics import compute_ohlcv_core
 from scripts.common.csv_history import write_csv_rows
+from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
 from scripts.common.feed_state import make_feed_state, render_feed_provenance_markdown
 from scripts.common.html_parsers import extract_finviz_snapshot_cells as _common_extract_finviz_snapshot_cells
 from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
+from scripts.common.http import run_parallel
 from scripts.common.http import send_webhook as _common_send_webhook
 from scripts.common.parsing import clean_text as _common_clean_text
 from scripts.common.parsing import parse_float as _common_parse_float
@@ -2177,33 +2180,44 @@ def parse_yahoo_chart_ohlcv(payload: Any) -> dict[str, Any]:
     return analytics
 
 
+_DAILY_CACHE_LOCK = threading.Lock()
+
+
 def _read_daily_cache(cache_key: str, ref_date: dt.date | None) -> Any | None:
     if ref_date is None:
         return None
     cache_path = Path(f"/tmp/dmm_stock_cache_{ref_date.isoformat()}.json")
-    if not cache_path.exists():
-        return None
-    try:
-        blob = json.loads(cache_path.read_text(encoding="utf-8"))
-        return blob.get(cache_key) if isinstance(blob, dict) else None
-    except Exception:
-        return None
+    with _DAILY_CACHE_LOCK:
+        if not cache_path.exists():
+            return None
+        try:
+            blob = json.loads(cache_path.read_text(encoding="utf-8"))
+            return blob.get(cache_key) if isinstance(blob, dict) else None
+        except Exception:
+            return None
 
 
 def _write_daily_cache(cache_key: str, value: Any, ref_date: dt.date | None) -> None:
     if ref_date is None:
         return
     cache_path = Path(f"/tmp/dmm_stock_cache_{ref_date.isoformat()}.json")
-    try:
-        blob: dict[str, Any] = {}
-        if cache_path.exists():
-            raw = json.loads(cache_path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                blob = raw
-        blob[cache_key] = value
-        cache_path.write_text(json.dumps(blob), encoding="utf-8")
-    except Exception:
-        pass
+    tmp_path = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    with _DAILY_CACHE_LOCK:
+        try:
+            blob: dict[str, Any] = {}
+            if cache_path.exists():
+                raw = json.loads(cache_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    blob = raw
+            blob[cache_key] = value
+            tmp_path.write_text(json.dumps(blob), encoding="utf-8")
+            os.replace(tmp_path, cache_path)
+        except Exception:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except Exception:
+                pass
 
 
 YAHOO_BROWSER_UA = (
@@ -2522,7 +2536,7 @@ def fetch_natgas_fuel_context(
     ung = (benchmark_etfs or {}).get("UNG")
     if not ung:
         try:
-            ung_map = fetch_benchmark_etfs(("UNG",))
+            ung_map = fetch_benchmark_etfs(("UNG",), ref_date=ref_date)
             ung = ung_map.get("UNG")
         except Exception:
             ung = None
@@ -3004,38 +3018,79 @@ def _normalize_screener_row_to_pos(rec: dict[str, str]) -> dict[str, str]:
 
 def fetch_finviz_batch_peers(
     peers: list[tuple[str, str]],
+    *,
+    ref_date: dt.date | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch homogeneous stock peer comps via Finviz batch screener (1 call primary, quote.ashx fallback)."""
     if not peers:
         return []
-    tickers = [p[0].upper() for p in peers]
-    merged: dict[str, dict[str, str]] = {}
-    try:
-        merged = _fetch_finviz_screener_view("152", tickers, FINVIZ_STOCK_PEER_COLUMNS)
-    except Exception as exc:
-        print(f"[warn] Finviz custom peer batch failed: {exc}", file=sys.stderr)
+    cached_by_ticker: dict[str, dict[str, str]] = {}
+    missing_tickers: list[str] = []
+    seen_missing: set[str] = set()
+    for peer_ticker, _peer_name in peers:
+        tk = peer_ticker.upper()
+        if ref_date is not None:
+            cached = _read_daily_cache(f"finviz_peer:{tk}", ref_date)
+            if isinstance(cached, dict) and cached:
+                cached_by_ticker[tk] = cached
+                continue
+        if tk not in seen_missing:
+            seen_missing.add(tk)
+            missing_tickers.append(tk)
 
-    # Check if critical peer columns are missing and supplement via legacy views if needed
-    need_legacy = len(merged) < max(1, len(tickers) // 2) or not any(
-        r.get("perf1w") and (r.get("shortInterestShare") or r.get("shortFloat")) for r in merged.values()
-    )
-    if need_legacy:
-        for view in FINVIZ_LEGACY_STOCK_VIEWS:
-            time.sleep(0.4)
-            try:
-                for tk, rec in _fetch_finviz_screener_view(view, tickers).items():
-                    merged.setdefault(tk, {}).update(rec)
-            except Exception as exc:
-                print(f"[warn] Finviz legacy peer batch v={view} failed: {exc}", file=sys.stderr)
+    fetched_pos: dict[str, dict[str, str]] = {}
+    if missing_tickers:
+        merged: dict[str, dict[str, str]] = {}
+        screener_blocked = False
+        try:
+            merged = _fetch_finviz_screener_view("152", missing_tickers, FINVIZ_STOCK_PEER_COLUMNS)
+        except Exception as exc:
+            print(f"[warn] Finviz custom peer batch failed: {exc}", file=sys.stderr)
+            if is_http_auth_or_blocked(exc):
+                screener_blocked = True
+
+        # Check if critical peer columns are missing and supplement via legacy views if needed
+        need_legacy = (not screener_blocked) and (
+            len(merged) < max(1, len(missing_tickers) // 2)
+            or not any(
+                r.get("perf1w") and (r.get("shortInterestShare") or r.get("shortFloat")) for r in merged.values()
+            )
+        )
+        if need_legacy:
+            for view in FINVIZ_LEGACY_STOCK_VIEWS:
+                time.sleep(0.4)
+                try:
+                    for tk, rec in _fetch_finviz_screener_view(view, missing_tickers).items():
+                        merged.setdefault(tk, {}).update(rec)
+                except Exception as exc:
+                    print(f"[warn] Finviz legacy peer batch v={view} failed: {exc}", file=sys.stderr)
+                    if is_http_auth_or_blocked(exc):
+                        screener_blocked = True
+                        break
+
+        fallback_calls = 0
+        fallback_blocked = False
+        for tk in missing_tickers:
+            rec = merged.get(tk)
+            pos = _normalize_screener_row_to_pos(rec) if rec else {}
+            if not pos and not fallback_blocked:
+                # Final fallback to quote.ashx with safe >=0.55s pacing
+                if fallback_calls > 0 or not screener_blocked:
+                    time.sleep(0.55)
+                fallback_calls += 1
+                peer_fs: dict[str, dict[str, Any]] = {}
+                pos = fetch_finviz_positioning(tk, feed_states=peer_fs)
+                if peer_fs.get("finviz_positioning", {}).get("reason", "").startswith("auth_error"):
+                    fallback_blocked = True
+            if pos:
+                fetched_pos[tk] = pos
+                if ref_date is not None:
+                    _write_daily_cache(f"finviz_peer:{tk}", pos, ref_date)
 
     rows: list[dict[str, Any]] = []
     for peer_ticker, peer_name in peers:
-        rec = merged.get(peer_ticker.upper())
-        pos = _normalize_screener_row_to_pos(rec) if rec else {}
-        if not pos:
-            # Final fallback to quote.ashx with safe >=0.55s pacing
-            time.sleep(0.55)
-            pos = fetch_finviz_positioning(peer_ticker)
+        tk = peer_ticker.upper()
+        pos = cached_by_ticker.get(tk) or fetched_pos.get(tk) or {}
         if pos:
             rows.append({"ticker": peer_ticker, "name": peer_name, "pos": pos})
     return rows
@@ -3043,27 +3098,53 @@ def fetch_finviz_batch_peers(
 
 def fetch_benchmark_etfs(
     etf_tickers: tuple[str, ...] | list[str],
+    *,
+    ref_date: dt.date | None = None,
 ) -> dict[str, dict[str, str]]:
     """Fetch homogeneous ETF benchmark returns via Finviz screener (strictly separate from stocks)."""
     tickers = [t.strip().upper() for t in etf_tickers if str(t).strip()]
     if not tickers:
         return {}
-    merged: dict[str, dict[str, str]] = {}
-    for idx, view in enumerate(FINVIZ_ETF_VIEWS):
-        if idx > 0:
-            time.sleep(0.45)
-        try:
-            for tk, rec in _fetch_finviz_screener_view(view, tickers).items():
-                merged.setdefault(tk, {}).update(rec)
-        except Exception as exc:
-            print(f"[warn] Finviz ETF benchmark batch v={view} failed: {exc}", file=sys.stderr)
-    return {tk: _normalize_screener_row_to_pos(rec) for tk, rec in merged.items() if rec}
+    out: dict[str, dict[str, str]] = {}
+    missing_tickers: list[str] = []
+    seen_missing: set[str] = set()
+    for tk in tickers:
+        if ref_date is not None:
+            cached = _read_daily_cache(f"finviz_etf:{tk}", ref_date)
+            if isinstance(cached, dict) and cached:
+                out[tk] = cached
+                continue
+        if tk not in seen_missing:
+            seen_missing.add(tk)
+            missing_tickers.append(tk)
+
+    if missing_tickers:
+        merged: dict[str, dict[str, str]] = {}
+        for idx, view in enumerate(FINVIZ_ETF_VIEWS):
+            if idx > 0:
+                time.sleep(0.45)
+            try:
+                for tk, rec in _fetch_finviz_screener_view(view, missing_tickers).items():
+                    merged.setdefault(tk, {}).update(rec)
+            except Exception as exc:
+                print(f"[warn] Finviz ETF benchmark batch v={view} failed: {exc}", file=sys.stderr)
+                if is_http_auth_or_blocked(exc):
+                    break
+        for tk, rec in merged.items():
+            if rec:
+                pos = _normalize_screener_row_to_pos(rec)
+                if pos:
+                    out[tk] = pos
+                    if ref_date is not None:
+                        _write_daily_cache(f"finviz_etf:{tk}", pos, ref_date)
+    return {tk: out[tk] for tk in tickers if tk in out}
 
 
 def fetch_peer_comps(
     ticker: str,
     *,
     profile: dict[str, Any] | None = None,
+    ref_date: dt.date | None = None,
     feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch institutional relative-value peer comps via anti-429 Finviz batch screener."""
@@ -3072,7 +3153,7 @@ def fetch_peer_comps(
         peers: list[tuple[str, str]] = [(str(p).strip().upper(), str(p).strip().upper()) for p in raw_override if str(p).strip()]
     else:
         peers = PEER_GROUPS.get(ticker.upper(), [])
-    rows = fetch_finviz_batch_peers(peers) if peers else []
+    rows = fetch_finviz_batch_peers(peers, ref_date=ref_date) if peers else []
     if feed_states is not None:
         if not peers:
             feed_states["peer_comps"] = make_feed_state(
@@ -6429,80 +6510,180 @@ def _collect_stock_feeds(
     profile: dict[str, Any],
     feed_states: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    quote = fetch_quote_finnhub(cfg.ticker, cfg.finnhub_api_key, feed_states=feed_states)
-    positioning = fetch_finviz_positioning(cfg.ticker, feed_states=feed_states)
-    options_flow = fetch_options_flow(cfg.ticker, ref_date=mkt_date, feed_states=feed_states)
-    tauric_ohlcv = fetch_tauric_ohlcv(cfg.ticker, cfg.tauric_api_key, feed_states=feed_states)
-    tauric_options = fetch_tauric_options(cfg.ticker, cfg.tauric_api_key, feed_states=feed_states)
-    tauric_digest = fetch_tauric_digest(cfg.ticker, cfg.tauric_api_key, ref_date=mkt_date, feed_states=feed_states)
-    tauric_thesis = fetch_tauric_thesis(cfg.ticker, cfg.tauric_api_key, ref_date=mkt_date, feed_states=feed_states)
-    tauric_analyst = fetch_tauric_analyst(cfg.ticker, cfg.tauric_api_key, feed_states=feed_states)
-    tauric_calendar = fetch_tauric_calendar(cfg.ticker, cfg.tauric_api_key, feed_states=feed_states)
-    tauric_research = fetch_tauric_research(cfg.ticker, cfg.tauric_api_key, ref_date=mkt_date, feed_states=feed_states)
-    sentiment = fetch_finnhub_sentiment(
-        cfg.ticker,
-        cfg.finnhub_api_key,
-        now_utc,
-        skip_analyst=bool(tauric_analyst),
-        feed_states=feed_states,
-    )
-    sec_xbrl = fetch_sec_xbrl_fundamentals(cfg.sec_cik, ref_date=mkt_date, feed_states=feed_states)
-    filings = fetch_sec_filings(
-        cfg.ticker,
-        cfg.sec_cik,
-        limit=5,
-        api_key=cfg.finnhub_api_key,
-        ref_date=mkt_date,
-        feed_states=feed_states,
-    )
-    news = fetch_news(
-        cfg.ticker,
-        now_utc,
-        company_name=cfg.company_name,
-        api_key=cfg.finnhub_api_key,
-        custom_query=cfg.news_query,
-        lookback_hours=cfg.lookback_hours,
-        feed_states=feed_states,
-    )
-    peer_comps = fetch_peer_comps(cfg.ticker, profile=profile, feed_states=feed_states)
-    benchmark_etfs = fetch_benchmark_etfs(profile.get("benchmarks") or ())
-    if benchmark_etfs and "peer_comps" in feed_states:
-        b_list = ", ".join(sorted(benchmark_etfs.keys()))
-        prev_det = feed_states["peer_comps"].get("detail") or ""
-        feed_states["peer_comps"]["detail"] = (
-            f"{prev_det} · {len(benchmark_etfs)} benchmarks ({b_list})"
-            if prev_det
-            else f"{len(benchmark_etfs)} benchmarks ({b_list})"
+    def _fetch_finviz_group() -> tuple[dict[str, str], list[dict[str, Any]], dict[str, dict[str, str]], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+        fs_pos: dict[str, dict[str, Any]] = {}
+        fs_peers: dict[str, dict[str, Any]] = {}
+        positioning = fetch_finviz_positioning(cfg.ticker, feed_states=fs_pos)
+        peer_comps = fetch_peer_comps(cfg.ticker, profile=profile, ref_date=mkt_date, feed_states=fs_peers)
+        benchmark_etfs = fetch_benchmark_etfs(profile.get("benchmarks") or (), ref_date=mkt_date)
+        if benchmark_etfs and "peer_comps" in fs_peers:
+            b_list = ", ".join(sorted(benchmark_etfs.keys()))
+            prev_det = fs_peers["peer_comps"].get("detail") or ""
+            fs_peers["peer_comps"]["detail"] = (
+                f"{prev_det} · {len(benchmark_etfs)} benchmarks ({b_list})"
+                if prev_det
+                else f"{len(benchmark_etfs)} benchmarks ({b_list})"
+            )
+        return positioning, peer_comps, benchmark_etfs, fs_pos, fs_peers
+
+    def _fetch_quote_group() -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
+        fs: dict[str, dict[str, Any]] = {}
+        return fetch_quote_finnhub(cfg.ticker, cfg.finnhub_api_key, feed_states=fs), fs
+
+    def _fetch_options_group() -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+        fs: dict[str, dict[str, Any]] = {}
+        return fetch_options_flow(cfg.ticker, ref_date=mkt_date, feed_states=fs), fs
+
+    def _fetch_tauric_group() -> dict[str, tuple[Any, dict[str, dict[str, Any]]]]:
+        def _wrap(fn: Any, *args: Any, **kwargs: Any) -> Any:
+            def _call() -> tuple[Any, dict[str, dict[str, Any]]]:
+                fs: dict[str, dict[str, Any]] = {}
+                return fn(*args, feed_states=fs, **kwargs), fs
+            return _call
+
+        return run_parallel(
+            {
+                "tauric_ohlcv": _wrap(fetch_tauric_ohlcv, cfg.ticker, cfg.tauric_api_key),
+                "tauric_options": _wrap(fetch_tauric_options, cfg.ticker, cfg.tauric_api_key),
+                "tauric_digest": _wrap(fetch_tauric_digest, cfg.ticker, cfg.tauric_api_key, ref_date=mkt_date),
+                "tauric_thesis": _wrap(fetch_tauric_thesis, cfg.ticker, cfg.tauric_api_key, ref_date=mkt_date),
+                "tauric_analyst": _wrap(fetch_tauric_analyst, cfg.ticker, cfg.tauric_api_key),
+                "tauric_calendar": _wrap(fetch_tauric_calendar, cfg.ticker, cfg.tauric_api_key),
+                "tauric_research": _wrap(fetch_tauric_research, cfg.ticker, cfg.tauric_api_key, ref_date=mkt_date),
+            },
+            max_workers=4,
         )
 
-    # Factor Beta & Idiosyncratic Alpha (SPY + primary theme ETF, cached per day in /tmp)
-    factor_beta: dict[str, Any] | None = None
-    if isinstance(tauric_ohlcv, dict) and tauric_ohlcv.get("close_series"):
-        fb_syms = ("SPY", str(profile.get("factor_benchmark") or "QQQ"))
-        bench_ohlcv = fetch_benchmark_ohlcv_series(
-            fb_syms,
-            cfg.tauric_api_key,
+    def _fetch_sec_group() -> tuple[dict[str, Any] | None, list[dict[str, str]], dict[str, dict[str, Any]]]:
+        fs: dict[str, dict[str, Any]] = {}
+        sec_xbrl = fetch_sec_xbrl_fundamentals(cfg.sec_cik, ref_date=mkt_date, feed_states=fs)
+        filings = fetch_sec_filings(
+            cfg.ticker,
+            cfg.sec_cik,
+            limit=5,
+            api_key=cfg.finnhub_api_key,
             ref_date=mkt_date,
-            feed_states=feed_states,
+            feed_states=fs,
         )
-        factor_beta = compute_factor_beta_alpha(tauric_ohlcv, bench_ohlcv, profile)
+        return sec_xbrl, filings, fs
 
-    # Power fuel input (Henry Hub NG / UNG) for ai_power_grid / energy-linked names
-    energy_fuel: dict[str, Any] | None = None
-    if "energy" in (profile.get("macro_links") or ()):
-        energy_fuel = fetch_natgas_fuel_context(
-            cfg.tauric_api_key,
-            benchmark_etfs=benchmark_etfs,
-            ref_date=mkt_date,
-            feed_states=feed_states,
+    def _fetch_news_group() -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+        fs: dict[str, dict[str, Any]] = {}
+        news = fetch_news(
+            cfg.ticker,
+            now_utc,
+            company_name=cfg.company_name,
+            api_key=cfg.finnhub_api_key,
+            custom_query=cfg.news_query,
+            lookback_hours=cfg.lookback_hours,
+            feed_states=fs,
         )
+        return news, fs
 
+    # Wave 1: 6 distinct host groups (Finviz and SEC stay strictly serialized within their worker)
+    w1 = run_parallel(
+        {
+            "quote": _fetch_quote_group,
+            "finviz": _fetch_finviz_group,
+            "options_flow": _fetch_options_group,
+            "tauric": _fetch_tauric_group,
+            "sec": _fetch_sec_group,
+            "news": _fetch_news_group,
+        },
+        max_workers=6,
+    )
+    quote, fs_quote = w1["quote"]
+    positioning, peer_comps, benchmark_etfs, fs_finviz_pos, fs_finviz_peers = w1["finviz"]
+    options_flow, fs_opt = w1["options_flow"]
+    tauric_res = w1["tauric"]
+    tauric_ohlcv, fs_t_ohlcv = tauric_res["tauric_ohlcv"]
+    tauric_options, fs_t_opt = tauric_res["tauric_options"]
+    tauric_digest, fs_t_digest = tauric_res["tauric_digest"]
+    tauric_thesis, fs_t_thesis = tauric_res["tauric_thesis"]
+    tauric_analyst, fs_t_analyst = tauric_res["tauric_analyst"]
+    tauric_calendar, fs_t_cal = tauric_res["tauric_calendar"]
+    tauric_research, fs_t_res = tauric_res["tauric_research"]
+    sec_xbrl, filings, fs_sec = w1["sec"]
+    news, fs_news = w1["news"]
+
+    # Wave 2: dependent tail tasks (sentiment depends on tauric_analyst; factor_beta on tauric_ohlcv; energy on benchmark_etfs)
+    def _fetch_sentiment_group() -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+        fs: dict[str, dict[str, Any]] = {}
+        sentiment = fetch_finnhub_sentiment(
+            cfg.ticker,
+            cfg.finnhub_api_key,
+            now_utc,
+            skip_analyst=bool(tauric_analyst),
+            feed_states=fs,
+        )
+        return sentiment, fs
+
+    def _fetch_factor_beta_group() -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
+        fs: dict[str, dict[str, Any]] = {}
+        if isinstance(tauric_ohlcv, dict) and tauric_ohlcv.get("close_series"):
+            fb_syms = ("SPY", str(profile.get("factor_benchmark") or "QQQ"))
+            bench_ohlcv = fetch_benchmark_ohlcv_series(
+                fb_syms,
+                cfg.tauric_api_key,
+                ref_date=mkt_date,
+                feed_states=fs,
+            )
+            return compute_factor_beta_alpha(tauric_ohlcv, bench_ohlcv, profile), fs
+        return None, fs
+
+    def _fetch_energy_group() -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
+        fs: dict[str, dict[str, Any]] = {}
+        if "energy" in (profile.get("macro_links") or ()):
+            fuel = fetch_natgas_fuel_context(
+                cfg.tauric_api_key,
+                benchmark_etfs=benchmark_etfs,
+                ref_date=mkt_date,
+                feed_states=fs,
+            )
+            return fuel, fs
+        return None, fs
+
+    w2 = run_parallel(
+        {
+            "sentiment": _fetch_sentiment_group,
+            "factor_beta": _fetch_factor_beta_group,
+            "energy_fuel": _fetch_energy_group,
+        },
+        max_workers=3,
+    )
+    sentiment, fs_sent = w2["sentiment"]
+    factor_beta, fs_fb = w2["factor_beta"]
+    energy_fuel, fs_energy = w2["energy_fuel"]
+
+    fs_cross: dict[str, dict[str, Any]] = {}
     cross_context = load_cross_monitor_context(
         cfg.ticker,
         ref_date=mkt_date,
         profile=profile,
-        feed_states=feed_states,
+        feed_states=fs_cross,
     )
+
+    for sub_fs in (
+        fs_quote,
+        fs_finviz_pos,
+        fs_opt,
+        fs_t_ohlcv,
+        fs_t_opt,
+        fs_t_digest,
+        fs_t_thesis,
+        fs_t_analyst,
+        fs_t_cal,
+        fs_t_res,
+        fs_sent,
+        fs_sec,
+        fs_news,
+        fs_finviz_peers,
+        fs_fb,
+        fs_energy,
+        fs_cross,
+    ):
+        feed_states.update(sub_fs)
+
     return {
         "quote": quote,
         "positioning": positioning,
@@ -6526,25 +6707,24 @@ def _collect_stock_feeds(
     }
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Daily stock positioning, flow, sentiment, SEC & news monitor")
-    parser.add_argument("--output", "-o", help="Write markdown report to file")
-    parser.add_argument("--history-csv", help="Upsert daily snapshot row into CSV (e.g. data/stocks-history.csv)")
-    parser.add_argument("--ticker", help="Override MONITOR_TICKER")
-    parser.add_argument("--company", help="Override COMPANY_NAME")
-    parser.add_argument("--cik", help="Override SEC_CIK")
-    args = parser.parse_args()
-
-    cfg = config_from_env(ticker=args.ticker, company_name=args.company, sec_cik=args.cik)
-    now_utc = dt.datetime.now(dt.timezone.utc)
-    mkt_date = us_market_date(now_utc)
+def run_stock_monitor(
+    cfg: StockConfig,
+    *,
+    output_path: Path | str | None = None,
+    history_csv: Path | str | None = None,
+    now_utc: dt.datetime | None = None,
+    webhook_url: str = "",
+) -> str:
+    """Execute one stock monitor run in-process (reusable by watchlist orchestrator) and return Markdown."""
+    ts_utc = now_utc if now_utc is not None else dt.datetime.now(dt.timezone.utc)
+    mkt_date = us_market_date(ts_utc)
     feed_states: dict[str, dict[str, Any]] = {}
     profile = cfg.resolved_profile()
-    feeds = _collect_stock_feeds(cfg, now_utc, mkt_date, profile, feed_states)
+    feeds = _collect_stock_feeds(cfg, ts_utc, mkt_date, profile, feed_states)
 
     prior_snapshot = (
-        load_prior_stock_snapshot(Path(args.history_csv), cfg.ticker, mkt_date.isoformat())
-        if args.history_csv
+        load_prior_stock_snapshot(Path(history_csv), cfg.ticker, mkt_date.isoformat())
+        if history_csv
         else None
     )
 
@@ -6555,7 +6735,7 @@ def main() -> int:
         feeds["options_flow"],
         feeds["sentiment"],
         feeds["filings"],
-        now_utc,
+        ts_utc,
         peer_comps=feeds["peer_comps"],
         cross_context=feeds["cross_context"],
         config=cfg,
@@ -6576,7 +6756,7 @@ def main() -> int:
         feeds["sentiment"],
         feeds["filings"],
         feeds["news"],
-        now_utc,
+        ts_utc,
         peer_comps=feeds["peer_comps"],
         cross_context=feeds["cross_context"],
         config=cfg,
@@ -6596,7 +6776,7 @@ def main() -> int:
         _analytics=analytics,
     )
 
-    if args.history_csv:
+    if history_csv:
         hist_row = build_stock_history_row(
             market_date=mkt_date,
             ticker=cfg.ticker,
@@ -6612,21 +6792,39 @@ def main() -> int:
             tauric_options=feeds["tauric_options"],
             sec_xbrl=feeds["sec_xbrl"],
         )
-        update_stocks_history_csv(Path(args.history_csv), hist_row)
+        update_stocks_history_csv(Path(history_csv), hist_row)
 
-    if args.output:
-        with open(args.output, "w", encoding="utf-8") as f:
-            f.write(md)
-    else:
-        print(md)
+    if output_path:
+        Path(output_path).write_text(md, encoding="utf-8")
 
-    webhook_url = os.getenv("ALERT_WEBHOOK_URL", "").strip()
-    if webhook_url:
+    clean_webhook = webhook_url.strip()
+    if clean_webhook:
         try:
-            send_webhook(webhook_url, md)
+            send_webhook(clean_webhook, md)
         except Exception as exc:
             print(f"[warn] Webhook delivery failed: {exc}", file=sys.stderr)
 
+    return md
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Daily stock positioning, flow, sentiment, SEC & news monitor")
+    parser.add_argument("--output", "-o", help="Write markdown report to file")
+    parser.add_argument("--history-csv", help="Upsert daily snapshot row into CSV (e.g. data/stocks-history.csv)")
+    parser.add_argument("--ticker", help="Override MONITOR_TICKER")
+    parser.add_argument("--company", help="Override COMPANY_NAME")
+    parser.add_argument("--cik", help="Override SEC_CIK")
+    args = parser.parse_args()
+
+    cfg = config_from_env(ticker=args.ticker, company_name=args.company, sec_cik=args.cik)
+    md = run_stock_monitor(
+        cfg,
+        output_path=args.output,
+        history_csv=args.history_csv,
+        webhook_url=os.getenv("ALERT_WEBHOOK_URL", "").strip(),
+    )
+    if not args.output:
+        print(md)
     return 0
 
 

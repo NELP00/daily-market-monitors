@@ -9,7 +9,7 @@ from scripts.common.analytics import (
     parse_tauric_move_bars,
 )
 from scripts.common.csv_history import load_csv_by_date, parse_float, upsert_csv_rows, write_csv_rows
-from scripts.common.errors import classify_fetch_error
+from scripts.common.errors import classify_fetch_error, is_http_auth_or_blocked
 from scripts.common.feed_state import (
     format_feed_provenance_rows,
     format_feed_status_badge,
@@ -30,6 +30,7 @@ from scripts.common.http import (
     http_get_bytes,
     http_get_text,
     http_request,
+    run_parallel,
     send_webhook,
 )
 from scripts.common.models import (
@@ -82,6 +83,7 @@ __all__ = [
     "http_get_bytes",
     "http_get_text",
     "http_request",
+    "is_http_auth_or_blocked",
     "iso_date_age_days",
     "load_csv_by_date",
     "make_feed_state",
@@ -93,6 +95,7 @@ __all__ = [
     "render_feed_provenance_markdown",
     "render_svg_document",
     "render_template",
+    "run_parallel",
     "safe_median",
     "send_webhook",
     "svg_escape",

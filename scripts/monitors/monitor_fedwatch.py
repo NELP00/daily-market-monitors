@@ -37,10 +37,12 @@ if str(_REPO_ROOT) not in sys.path:
 
 from scripts.common.analytics import parse_tauric_move_bars
 from scripts.common.csv_history import load_csv_by_date, write_csv_rows
+from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
 from scripts.common.feed_state import make_feed_state, render_feed_provenance_markdown
 from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
+from scripts.common.http import run_parallel
 from scripts.common.http import send_webhook as _common_send_webhook
 from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.svg import render_svg_document
@@ -880,7 +882,9 @@ def fetch_nyfed_plumbing(
 def _fetch_finviz_batch(tickers: list[str]) -> dict[str, dict[str, str]]:
     """Fetch performance, SMA200, and volatility from Finviz (keep ETFs and stocks separated)."""
     out: dict[str, dict[str, str]] = {}
-    for view in ("141", "171"):
+    for idx, view in enumerate(("141", "171")):
+        if idx > 0:
+            time.sleep(0.35)
         url = f"https://finviz.com/screener.ashx?v={view}&t={','.join(tickers)}"
         html = http_get(url, timeout=16).decode("utf-8", errors="replace")
         parsed = _common_parse_finviz_screener_html(html, tickers)
@@ -889,7 +893,6 @@ def _fetch_finviz_batch(tickers: list[str]) -> dict[str, dict[str, str]]:
             for k in ("price", "change", "perf1w", "perf4w", "perfYtd", "sma200", "volatility1w", "volatility4w"):
                 if cleaned.get(k) and cleaned[k] != "-":
                     rec[k] = cleaned[k]
-        time.sleep(0.35)
     return out
 
 
@@ -911,6 +914,8 @@ def fetch_rates_transmission_tape(
             print(f"[warn] Finviz {grp} rates tape unavailable: {exc}", file=sys.stderr)
             r, ret = _classify_fetch_error(exc)
             errors.append((grp, r, ret))
+            if is_http_auth_or_blocked(exc):
+                break
     if feed_states is not None:
         if len(merged) == expected_total and not errors:
             feed_states["finviz_tape"] = make_feed_state(
@@ -1658,13 +1663,33 @@ def main() -> int:
 
     now_utc = dt.datetime.now(dt.timezone.utc)
     feed_states: dict[str, dict[str, Any]] = {}
-    meetings = fetch_fomc_probabilities(max_meetings=8, feed_states=feed_states)
-    polymarket = fetch_polymarket_fomc_odds(max_meetings=8, feed_states=feed_states)
-    treasury = fetch_treasury_curves(now_utc, feed_states=feed_states)
-    plumbing = fetch_nyfed_plumbing(feed_states=feed_states)
-    move_data = fetch_tauric_move(TAURIC_API_KEY, feed_states=feed_states)
-    tape = fetch_rates_transmission_tape(feed_states=feed_states)
-    news = fetch_fed_news(limit=6, feed_states=feed_states)
+    def _wrap(fn: Any, *args: Any, **kwargs: Any) -> Any:
+        def _call() -> tuple[Any, dict[str, dict[str, Any]]]:
+            fs: dict[str, dict[str, Any]] = {}
+            return fn(*args, feed_states=fs, **kwargs), fs
+        return _call
+
+    fetched = run_parallel(
+        {
+            "meetings": _wrap(fetch_fomc_probabilities, max_meetings=8),
+            "polymarket": _wrap(fetch_polymarket_fomc_odds, max_meetings=8),
+            "treasury": _wrap(fetch_treasury_curves, now_utc),
+            "plumbing": _wrap(fetch_nyfed_plumbing),
+            "move_data": _wrap(fetch_tauric_move, TAURIC_API_KEY),
+            "tape": _wrap(fetch_rates_transmission_tape),
+            "news": _wrap(fetch_fed_news, limit=6),
+        },
+        max_workers=7,
+    )
+    meetings, fs_meetings = fetched["meetings"]
+    polymarket, fs_polymarket = fetched["polymarket"]
+    treasury, fs_treasury = fetched["treasury"]
+    plumbing, fs_plumbing = fetched["plumbing"]
+    move_data, fs_move = fetched["move_data"]
+    tape, fs_tape = fetched["tape"]
+    news, fs_news = fetched["news"]
+    for sub_fs in (fs_meetings, fs_polymarket, fs_treasury, fs_plumbing, fs_move, fs_tape, fs_news):
+        feed_states.update(sub_fs)
 
     if args.chart and treasury and treasury.get("series_60d"):
         render_rates_svg(treasury["series_60d"], Path(args.chart))

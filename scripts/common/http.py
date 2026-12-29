@@ -5,8 +5,10 @@ from __future__ import annotations
 import atexit
 import json
 import sys
-from collections.abc import Callable
-from typing import TypeVar
+import threading
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, TypeVar
 
 import httpx
 from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter, wait_none
@@ -19,6 +21,7 @@ RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
 
 _T = TypeVar("_T")
 _CLIENT: httpx.Client | None = None
+_CLIENT_LOCK = threading.Lock()
 
 
 def _is_retryable_httpx_exc(exc: BaseException) -> bool:
@@ -31,20 +34,37 @@ def _is_retryable_httpx_exc(exc: BaseException) -> bool:
 def get_http_client() -> httpx.Client:
     """Return a lazily initialized pooled httpx.Client (HTTP/1.1, redirects enabled)."""
     global _CLIENT
-    if _CLIENT is None or _CLIENT.is_closed:
-        _CLIENT = httpx.Client(follow_redirects=True, http2=False)
-    return _CLIENT
+    with _CLIENT_LOCK:
+        if _CLIENT is None or _CLIENT.is_closed:
+            _CLIENT = httpx.Client(
+                follow_redirects=True,
+                http2=False,
+                limits=httpx.Limits(max_connections=24, max_keepalive_connections=12),
+            )
+        return _CLIENT
 
 
 def close_http_client() -> None:
     """Close and reset the module-level pooled httpx.Client."""
     global _CLIENT
-    if _CLIENT is not None and not _CLIENT.is_closed:
-        _CLIENT.close()
-    _CLIENT = None
+    with _CLIENT_LOCK:
+        if _CLIENT is not None and not _CLIENT.is_closed:
+            _CLIENT.close()
+        _CLIENT = None
 
 
 atexit.register(close_http_client)
+
+
+def run_parallel(tasks: Mapping[str, Callable[[], Any]], *, max_workers: int = 6) -> dict[str, Any]:
+    """Run independent callables concurrently and return results in deterministic input key order."""
+    if not tasks:
+        return {}
+    if len(tasks) == 1 or max_workers <= 1:
+        return {k: fn() for k, fn in tasks.items()}
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(tasks))) as executor:
+        futures = {k: executor.submit(fn) for k, fn in tasks.items()}
+        return {k: futures[k].result() for k in tasks}
 
 
 def _run_with_retry(

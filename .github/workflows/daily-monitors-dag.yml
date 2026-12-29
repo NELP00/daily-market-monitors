@@ -1,0 +1,72 @@
+name: Daily Market Monitors DAG
+
+on:
+  schedule:
+    # Unified 5-wave DAG runs daily at 22:20 UTC (06:20 AM Hong Kong Time)
+    - cron: '20 22 * * *'
+  workflow_dispatch:
+    inputs:
+      monitor:
+        description: 'Monitor to run (all runs the full 5-wave DAG)'
+        type: choice
+        required: false
+        default: all
+        options:
+          - all
+          - gpu-rent
+          - fedwatch
+          - ai-credit
+          - positioning
+          - cybersecurity
+          - stocks
+      ticker:
+        description: 'Optional single ticker override when running stocks or all'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: daily-monitors-dag
+  cancel-in-progress: false
+
+jobs:
+  run-daily-dag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup monitor environment
+        uses: ./.github/actions/setup-monitor-env
+
+      - name: Run daily monitors DAG
+        id: dag
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          uv run --no-sync python scripts/ops/run_daily_dag.py \
+            --only "${{ github.event.inputs.monitor || 'all' }}" \
+            --ticker "${{ github.event.inputs.ticker || '' }}" \
+            --repo "${{ github.repository }}"
+
+      - name: Commit updated history CSVs, SVG trend charts & reports
+        if: always()
+        uses: ./.github/actions/commit-monitor-data
+        with:
+          files: data/gpu-rent-history.csv data/gpu-market-index.csv data/gpu-rent-trend.svg data/fedwatch-history.csv data/fedwatch-trend.svg data/ai-credit-history.csv data/ai-credit-trend.svg data/positioning-history.csv data/positioning-trend.svg data/cybersecurity-history.csv data/cybersecurity-comps-history.csv data/cybersecurity-ransomware-monthly.csv data/cybersecurity-trend.svg data/stocks-history.csv data/reports/
+          commit-message: "Update daily market monitor reports, history & charts [skip ci]"
+
+      - name: Fail job if any monitor reported an error
+        if: steps.dag.outcome == 'failure'
+        run: |
+          echo "::error::One or more monitors failed during the daily DAG run (healthy artifacts were committed)"
+          exit 1

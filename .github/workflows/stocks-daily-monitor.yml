@@ -1,9 +1,7 @@
 name: Stocks Daily News Monitor
 
 on:
-  schedule:
-    # Runs daily at 22:45 UTC (06:45 AM Hong Kong Time, after upstream macro CSV monitors finish)
-    - cron: '45 22 * * *'
+  # Scheduled daily by .github/workflows/daily-monitors-dag.yml (22:20 UTC / 06:20 HKT)
   workflow_dispatch:
     inputs:
       ticker:
@@ -15,9 +13,14 @@ permissions:
   contents: write
   issues: write
 
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   monitor-stocks:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

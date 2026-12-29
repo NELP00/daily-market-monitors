@@ -26,7 +26,7 @@
 
 - **Runtime:** Python 3.12 via locked [`uv`](../../../pyproject.toml) 5-package runtime allowlist (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`). Delegates shared parsing/time/analytics/CSV/SVG/Tauric/provenance helpers to [`scripts/common/`](../../../scripts/common/__init__.py) (`parse_float`, `HKT`, `parse_tauric_move_bars`, `fetch_tauric_move_series`, `load_csv_by_date`, `write_csv_rows`, `render_svg_document`, `render_feed_provenance_markdown`).
 - **Modular Renderers:** `build_markdown()` delegates to `_render_executive_snapshot`, `_render_fomc_section`, `_render_treasury_curve_section`, and `_render_transmission_and_news_sections`.
-- **Schedule:** Mon–Sun cron `25 22 * * *` (`22:25 UTC` / `06:25 HKT`) in [`fedwatch-daily-monitor.yml`](../../../.github/workflows/fedwatch-daily-monitor.yml); commits use `[skip ci]` and `.github/actions/commit-monitor-data`.
+- **Schedule:** Daily Wave 1 in [`daily-monitors-dag.yml`](../../../.github/workflows/daily-monitors-dag.yml) (`20 22 * * *` / `22:20 UTC` / `06:20 HKT`); manual `workflow_dispatch` via [`fedwatch-daily-monitor.yml`](../../../.github/workflows/fedwatch-daily-monitor.yml); commits use `[skip ci]` and `.github/actions/commit-monitor-data`.
 
 ```mermaid
 flowchart LR

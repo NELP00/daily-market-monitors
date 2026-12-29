@@ -61,11 +61,13 @@ from scripts.common.analytics import (
 )
 from scripts.common.analytics import compute_percentile as _common_compute_percentile
 from scripts.common.csv_history import upsert_csv_rows
+from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
 from scripts.common.feed_state import make_feed_state, render_feed_provenance_markdown
 from scripts.common.html_parsers import extract_finviz_snapshot_cells as _common_extract_finviz_snapshot_cells
 from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
+from scripts.common.http import run_parallel
 from scripts.common.parsing import fmt_num
 from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.svg import render_svg_document
@@ -373,14 +375,19 @@ def summarize_cboe_options(daily_snapshots: list[dict[str, Any]]) -> dict[str, A
 
 def fetch_cboe_options_stats(trading_dates: list[str], lookback: int = 5) -> dict[str, Any]:
     """Fetch last `lookback` trading dates of official CBOE options market statistics JSON."""
-    snaps: list[dict[str, Any]] = []
-    for d_str in trading_dates[-lookback:]:
+    dates = trading_dates[-lookback:]
+
+    def _fetch_one(d_str: str) -> dict[str, Any] | None:
         try:
             raw = json.loads(http_get(CBOE_DAILY_OPTIONS_URL.format(date=d_str), timeout=12).decode("utf-8"))
             if isinstance(raw, dict) and raw.get("ratios"):
-                snaps.append(parse_cboe_daily_options_payload(d_str, raw))
+                return parse_cboe_daily_options_payload(d_str, raw)
         except Exception as exc:
             print(f"[warn] CBOE daily_options unavailable ({d_str}): {exc}", file=sys.stderr)
+        return None
+
+    results = run_parallel({d_str: (lambda d=d_str: _fetch_one(d)) for d_str in dates}, max_workers=min(5, max(1, len(dates))))
+    snaps = [results[d_str] for d_str in dates if results[d_str] is not None]
     return summarize_cboe_options(snaps)
 
 
@@ -732,7 +739,7 @@ def _parse_finviz_screener_view(view: str, tickers: list[str]) -> dict[str, dict
     return _common_parse_finviz_screener_html(html, tickers)
 
 
-def fetch_finviz_etf(ticker: str) -> dict[str, str]:
+def fetch_finviz_etf(ticker: str, *, raise_on_blocked: bool = False) -> dict[str, str]:
     """Single-ticker fallback via Finviz quote page."""
     url = f"https://finviz.com/quote.ashx?t={urllib.parse.quote(ticker)}"
     fields = [
@@ -759,12 +766,15 @@ def fetch_finviz_etf(ticker: str) -> dict[str, str]:
                     out[label] = clean[idx + 1]
     except Exception as exc:
         print(f"[warn] Finviz ETF unavailable ({ticker}): {exc}", file=sys.stderr)
+        if raise_on_blocked and is_http_auth_or_blocked(exc):
+            raise
     return out
 
 
 def fetch_finviz_etf_batch(tickers: list[str]) -> dict[str, dict[str, str]]:
     """Fetch technical + performance fields for all ETFs in 2 batch requests (avoids HTTP 429)."""
     out: dict[str, dict[str, str]] = {}
+    screener_blocked = False
     try:
         tech = _parse_finviz_screener_view("171", tickers)
         time.sleep(0.5)
@@ -798,11 +808,21 @@ def fetch_finviz_etf_batch(tickers: list[str]) -> dict[str, dict[str, str]]:
                 out[tk] = entry
     except Exception as exc:
         print(f"[warn] Finviz batch screener failed ({exc}); falling back to individual quotes", file=sys.stderr)
+        if is_http_auth_or_blocked(exc):
+            screener_blocked = True
 
+    fallback_idx = 0
     for tk in tickers:
         if tk not in out:
-            time.sleep(0.9)
-            pos = fetch_finviz_etf(tk)
+            if fallback_idx > 0 or not screener_blocked:
+                time.sleep(0.9)
+            fallback_idx += 1
+            try:
+                pos = fetch_finviz_etf(tk, raise_on_blocked=True)
+            except Exception as exc:
+                if is_http_auth_or_blocked(exc):
+                    break
+                pos = {}
             if pos:
                 out[tk] = pos
     return out
@@ -1903,19 +1923,27 @@ def fetch_tauric_etf_history(
     raw_bars_map: dict[str, list[dict[str, Any]]] = {}
     last_err: tuple[str, bool] = ("", False)
     latest_date = ""
-    for tk in tickers:
+    def _fetch_one(tk: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]], tuple[str, bool] | None]:
         try:
             payload = json.loads(
                 tauric_http_get(f"/v1/securities/{urllib.parse.quote(tk)}/history?interval=1d&limit=260", api_key).decode("utf-8")
             )
-            a = parse_tauric_ohlcv_bars(payload)
+            return parse_tauric_ohlcv_bars(payload), (payload.get("data") or []), None
+        except Exception as exc:
+            print(f"[warn] Tauric OHLCV unavailable ({tk}): {exc}", file=sys.stderr)
+            return None, [], _classify_fetch_error(exc)
+
+    results = run_parallel({tk: (lambda t=tk: _fetch_one(t)) for tk in tickers}, max_workers=4)
+    for tk in tickers:
+        a, raw_bars, err = results[tk]
+        if err is not None:
+            last_err = err
+            continue
+        if a is not None:
             analytics_map[tk] = a
-            raw_bars_map[tk] = payload.get("data") or []
+            raw_bars_map[tk] = raw_bars
             if a.get("as_of") and str(a["as_of"]) > latest_date:
                 latest_date = str(a["as_of"])
-        except Exception as exc:
-            last_err = _classify_fetch_error(exc)
-            print(f"[warn] Tauric OHLCV unavailable ({tk}): {exc}", file=sys.stderr)
 
     if feed_states is not None:
         n_ok, n_exp = len(analytics_map), len(tickers)
@@ -3903,17 +3931,61 @@ def main() -> int:
     now_utc = dt.datetime.now(dt.timezone.utc)
     market_date = us_market_date(now_utc)
     feed_states: dict[str, dict[str, Any]] = {}
-    cboe: dict[str, list[tuple[str, float]]] = {
-        key: fetch_cboe_series(url, col, tail=260) for key, (url, col) in CBOE_URLS.items()
-    }
+    all_tickers = [sym for sym, _ in CTA_BENCHMARKS] + [sym for sym, _, _ in FACTOR_BENCHMARKS]
+
+    def _fetch_cboe_group() -> tuple[dict[str, list[tuple[str, float]]], dict[str, Any]]:
+        cboe_res: dict[str, list[tuple[str, float]]] = run_parallel(
+            {
+                key: (lambda u=url, c=col: fetch_cboe_series(u, c, tail=260))
+                for key, (url, col) in CBOE_URLS.items()
+            },
+            max_workers=6,
+        )
+        vix_s = cboe_res["VIX"]
+        opt_stats = fetch_cboe_options_stats([d for d, _ in vix_s], lookback=5) if vix_s else {}
+        return cboe_res, opt_stats
+
+    def _fetch_tauric_group() -> dict[str, tuple[Any, dict[str, dict[str, Any]]]]:
+        def _wrap(fn: Any, *args: Any, **kwargs: Any) -> Any:
+            def _call() -> tuple[Any, dict[str, dict[str, Any]]]:
+                fs: dict[str, dict[str, Any]] = {}
+                return fn(*args, feed_states=fs, **kwargs), fs
+            return _call
+
+        return run_parallel(
+            {
+                "tauric_ohlcv": _wrap(fetch_tauric_etf_history, TAURIC_API_KEY),
+                "tauric_options": _wrap(fetch_tauric_options_positioning, TAURIC_API_KEY),
+                "tauric_move": _wrap(fetch_tauric_move, TAURIC_API_KEY),
+                "tauric_credit": _wrap(fetch_tauric_credit_spreads, TAURIC_API_KEY),
+                "tauric_vts": _wrap(fetch_tauric_vts, TAURIC_API_KEY),
+            },
+            max_workers=4,
+        )
+
+    fetched = run_parallel(
+        {
+            "cboe_group": _fetch_cboe_group,
+            "finviz": lambda: fetch_finviz_etf_batch(all_tickers),
+            "cot": lambda: fetch_cftc_cot(ref_date=market_date),
+            "tauric_group": _fetch_tauric_group,
+        },
+        max_workers=4,
+    )
+    cboe, options_stats = fetched["cboe_group"]
     cboe_loaded = sum(1 for v in cboe.values() if v)
     vix_series = cboe["VIX"]
-    options_stats = fetch_cboe_options_stats([d for d, _ in vix_series], lookback=5) if vix_series else {}
+    etf_data = fetched["finviz"]
+    cot_rows = fetched["cot"]
+    tauric_res = fetched["tauric_group"]
+    (tauric_ohlcv, tauric_raw_bars), fs_t_ohlcv = tauric_res["tauric_ohlcv"]
+    tauric_options, fs_t_options = tauric_res["tauric_options"]
+    tauric_move, fs_t_move = tauric_res["tauric_move"]
+    tauric_credit, fs_t_credit = tauric_res["tauric_credit"]
+    tauric_vts, fs_t_vts = tauric_res["tauric_vts"]
+    for sub_fs in (fs_t_ohlcv, fs_t_options, fs_t_move, fs_t_credit, fs_t_vts):
+        feed_states.update(sub_fs)
 
-    all_tickers = [sym for sym, _ in CTA_BENCHMARKS] + [sym for sym, _, _ in FACTOR_BENCHMARKS]
-    etf_data = fetch_finviz_etf_batch(all_tickers)
-
-    tauric_ohlcv, tauric_raw_bars = fetch_tauric_etf_history(TAURIC_API_KEY, feed_states=feed_states)
     # Resilient fallback: if Finviz drops a core ticker covered by Tauric OHLCV, hydrate it cleanly from OHLCV
     for sym, bars in tauric_raw_bars.items():
         if sym not in etf_data and bars:
@@ -3933,16 +4005,11 @@ def main() -> int:
         if pos:
             factor_rows.append({"ticker": sym, "label": label, "role": role, "pos": pos, "metrics": compute_cta_metrics(pos)})
 
-    cot_rows = fetch_cftc_cot(ref_date=market_date)
     cross_context = read_cross_monitor_context(
         Path(args.fedwatch_csv) if args.fedwatch_csv else None,
         Path(args.ai_credit_csv) if args.ai_credit_csv else None,
         ref_date=market_date,
     )
-    tauric_options = fetch_tauric_options_positioning(TAURIC_API_KEY, feed_states=feed_states)
-    tauric_move = fetch_tauric_move(TAURIC_API_KEY, feed_states=feed_states)
-    tauric_credit = fetch_tauric_credit_spreads(TAURIC_API_KEY, feed_states=feed_states)
-    tauric_vts = fetch_tauric_vts(TAURIC_API_KEY, feed_states=feed_states)
 
     if args.chart:
         render_vix_term_svg(

@@ -48,3 +48,13 @@ def classify_fetch_error(exc: Exception, *, style: str = "standard") -> tuple[st
     if isinstance(exc, (json.JSONDecodeError, ET.ParseError, ValueError)):
         return (f"malformed_payload ({type(exc).__name__})", True)
     return (f"fetch_error ({type(exc).__name__})", True)
+
+
+def is_http_auth_or_blocked(exc: BaseException) -> bool:
+    """Return True for HTTP 401/403 responses from httpx or urllib (fail-fast signal)."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in (401, 403)
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in (401, 403)
+    return False
+

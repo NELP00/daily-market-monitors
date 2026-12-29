@@ -1,18 +1,21 @@
 name: Cybersecurity Theme Daily Monitor
 
 on:
-  schedule:
-    # Runs daily at 22:40 UTC (06:40 AM Hong Kong Time)
-    - cron: '40 22 * * *'
+  # Scheduled daily by .github/workflows/daily-monitors-dag.yml (22:20 UTC / 06:20 HKT)
   workflow_dispatch:
 
 permissions:
   contents: write
   issues: write
 
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   monitor-cybersecurity:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

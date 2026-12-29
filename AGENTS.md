@@ -13,10 +13,10 @@ Project-level instructions automatically discovered by Antigravity, `/swarm` wor
 
 Cross-cutting rules (Coverage Boundary, cron window/HKT mirror, CSV allowlist, and `[skip ci]`/push-retry are enforced by `scripts/ops/verify_gates.py` and CI; the rest rely on you):
 - **Coverage Boundary:** every `scripts/monitors/monitor_*.py` report ends with a domain-specific `### Coverage Boundary — What Free Public Data Cannot Observe` section (inline or in its referenced `scripts/templates/` `.j2` template), asserted by a unit test. No generic boilerplate.
-- **Timestamps** in reports are Hong Kong Time (HKT, UTC+8); workflow crons are UTC in the `22:00`–`22:45` window and mirror `MACRO_MONITORS[].scheduleHkt` in `web/server.js`.
+- **Timestamps** in reports are Hong Kong Time (HKT, UTC+8); scheduled daily runs execute via the unified 5-wave DAG in `.github/workflows/daily-monitors-dag.yml` (`22:20 UTC` / `06:20 HKT`), mirrored by `MACRO_MONITORS[].scheduleHkt` and `stockMonitors` in `web/server.js`. Individual `*-daily-monitor.yml` files stay `workflow_dispatch`-only (zero duplicate crons).
 - **CSV allowlist:** root `.gitignore` ignores `*.csv`; every history CSV a workflow commits needs an explicit `!data/<file>.csv` entry.
 - **Bot-owned data:** `data/` is written by the scheduled workflows. Never hand-edit `data/reports/*` or history CSVs to "fix" output — fix the script and let the next run regenerate it.
-- **Workflow commits:** automated commits carry `[skip ci]` and use the `pull --rebase` + `push` retry loop via `.github/actions/commit-monitor-data/action.yml` (GitHub delays crons, so staggering alone does not prevent push races). `main` moves under you: `git pull --rebase --autostash origin main` before pushing.
+- **Workflow commits:** automated commits carry `[skip ci]` and use the `pull --rebase` + `push` retry loop via `.github/actions/commit-monitor-data/action.yml` (prevents push races between scheduled DAG runs and manual dispatches). `main` moves under you: `git pull --rebase --autostash origin main` before pushing.
 
 ## 2. Deployment & Security Guardrails
 

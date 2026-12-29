@@ -41,10 +41,9 @@ runs:
       run: |
         ISSUE_NUM=$(gh issue list \
           --state open \
-          --search "\"$ISSUE_TITLE\" in:title" \
+          --limit 100 \
           --json number,title \
-          --jq ".[] | select(.title == \"$ISSUE_TITLE\") | .number" \
-          | head -n 1)
+          | jq -r --arg title "$ISSUE_TITLE" '[.[] | select(.title == $title) | .number] | min // empty')
 
         if [ -z "$ISSUE_NUM" ]; then
           ISSUE_URL=$(gh issue create \
