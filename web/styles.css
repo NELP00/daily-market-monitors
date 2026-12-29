@@ -1231,6 +1231,23 @@ select {
   padding: 0.35rem 0.15rem;
 }
 
+.ornn-moat-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  margin-left: 0.5rem;
+  vertical-align: middle;
+}
+
 .ornn-empty-msg {
   text-align: center;
   font-size: 0.82rem;

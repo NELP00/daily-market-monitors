@@ -41,6 +41,10 @@
 {% endif %}
 {% if otpi_rows %}
 ### Ornn Token Price Index (OTPI — Inference Output Pricing{% if otpi_as_of %}, {{ otpi_as_of }}{% endif %})
+{% if otpi_chart_url %}
+![Ornn Token Price Index (OTPI) Trend]({{ otpi_chart_url }})
+
+{% endif %}
 | Segment / Lab | Latest ($/Mtok) | 5D Med | 1W (5D Med) | 1M (5D Med) | 3M (5D Med) | Coverage |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
 {% for row in otpi_rows %}

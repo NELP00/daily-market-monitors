@@ -62,7 +62,7 @@ jobs:
         if: always()
         uses: ./.github/actions/commit-monitor-data
         with:
-          files: data/gpu-rent-history.csv data/gpu-market-index.csv data/gpu-rent-trend.svg data/fedwatch-history.csv data/fedwatch-trend.svg data/ai-credit-history.csv data/ai-credit-trend.svg data/positioning-history.csv data/positioning-trend.svg data/cybersecurity-history.csv data/cybersecurity-comps-history.csv data/cybersecurity-ransomware-monthly.csv data/cybersecurity-trend.svg data/stocks-history.csv data/reports/
+          files: data/gpu-rent-history.csv data/gpu-market-index.csv data/gpu-rent-trend.svg data/gpu-rent-otpi-trend.svg data/fedwatch-history.csv data/fedwatch-trend.svg data/ai-credit-history.csv data/ai-credit-trend.svg data/positioning-history.csv data/positioning-trend.svg data/cybersecurity-history.csv data/cybersecurity-comps-history.csv data/cybersecurity-ransomware-monthly.csv data/cybersecurity-trend.svg data/stocks-history.csv data/reports/
           commit-message: "Update daily market monitor reports, history & charts [skip ci]"
 
       - name: Fail job if any monitor reported an error

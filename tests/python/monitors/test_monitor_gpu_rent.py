@@ -420,6 +420,105 @@ class TestMonitorGpuRent(unittest.TestCase):
         self.assertNotIn("### Ornn Token Price Index", md_total)
         self.assertIn("Ornn OTPI", md_total)
 
+    def test_ornn_otpi_trend_svg_and_template_embedding(self):
+        import xml.etree.ElementTree as ET
+
+        # 1. Rolling median damps a single-day spike cleanly
+        noisy = [
+            ("2026-12-01", 0.40),
+            ("2026-12-02", 0.40),
+            ("2026-12-03", 0.90),  # spike
+            ("2026-12-04", 0.40),
+            ("2026-12-05", 0.40),
+        ]
+        med = mg._rolling_median_series(noisy, window=5)
+        self.assertEqual(len(med), 5)
+        self.assertAlmostEqual(med[-1][1], 0.40, places=4)
+
+        # 2. Dual-panel OTPI SVG writes valid XML with expected labels & moat ratio
+        start = dt.date(2026, 9, 29)
+        n_days = 91
+        otpi = {
+            "date": "2026-12-28",
+            "classes": {
+                "closed": {
+                    "latest": 0.62,
+                    "med_5d": 0.64,
+                    "chg_7d": 12.0,
+                    "chg_30d": 9.1,
+                    "chg_90d": -5.1,
+                    "history": _make_otpi_history(start, [0.68 - 0.0005 * i for i in range(n_days)]),
+                },
+                "open": {
+                    "latest": 0.04,
+                    "med_5d": 0.038,
+                    "chg_7d": -17.3,
+                    "chg_30d": -38.6,
+                    "chg_90d": -60.5,
+                    "history": _make_otpi_history(start, [0.095 - 0.0006 * i for i in range(n_days)]),
+                },
+            },
+            "labs": {
+                "anthropic": {
+                    "latest": 0.79,
+                    "med_5d": 0.79,
+                    "chg_7d": 11.1,
+                    "chg_30d": 4.3,
+                    "chg_90d": -43.2,
+                    "history": _make_otpi_history(start, [1.40 - 0.006 * i for i in range(n_days)]),
+                },
+                "google": {
+                    "latest": 0.65,
+                    "med_5d": 0.655,
+                    "chg_7d": -2.7,
+                    "chg_30d": -10.6,
+                    "chg_90d": 7.3,
+                    "history": _make_otpi_history(start, [0.61 + 0.0005 * i for i in range(n_days)]),
+                },
+                "openai": {
+                    "latest": 0.43,
+                    "med_5d": 0.426,
+                    "chg_7d": 10.0,
+                    "chg_30d": 29.3,
+                    "chg_90d": -4.6,
+                    "history": _make_otpi_history(start, [0.45 - 0.0002 * i for i in range(n_days)]),
+                },
+                "deepseek": {
+                    "latest": 0.018,
+                    "med_5d": 0.018,
+                    "chg_7d": -15.6,
+                    "chg_30d": -39.0,
+                    "chg_90d": -68.2,
+                    "history": _make_otpi_history(start, [0.055 - 0.0004 * i for i in range(n_days)]),
+                },
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            svg_path = Path(tmp) / "gpu-rent-otpi-trend.svg"
+            ok = mg.generate_otpi_trend_svg(otpi, svg_path)
+            self.assertTrue(ok)
+            self.assertTrue(svg_path.exists())
+            svg_txt = svg_path.read_text(encoding="utf-8")
+            ET.fromstring(svg_txt)  # Must be valid XML
+            for expected in ("Ornn OTPI", "Closed Comp", "Anthropic", "Open Comp", "DeepSeek", "C/O Moat", "×"):
+                self.assertIn(expected, svg_txt)
+
+            # 3. Graceful skip on None / empty data (must not create file)
+            empty_path = Path(tmp) / "empty-otpi.svg"
+            self.assertFalse(mg.generate_otpi_trend_svg(None, empty_path))
+            self.assertFalse(mg.generate_otpi_trend_svg({}, empty_path))
+            self.assertFalse(empty_path.exists())
+
+        # 4. Template embedding controlled strictly by otpi_chart_url
+        url = "https://example.com/gpu-rent-otpi-trend.svg"
+        md_with = mg.build_markdown({}, {}, {}, [], [], NOW, ornn_otpi=otpi, otpi_chart_url=url)
+        self.assertIn(f"![Ornn Token Price Index (OTPI) Trend]({url})", md_with)
+        self.assertLess(md_with.index("### Ornn Token Price Index"), md_with.index(url))
+        self.assertLess(md_with.index(url), md_with.index("| **Closed Composite** |"))
+
+        md_without = mg.build_markdown({}, {}, {}, [], [], NOW, ornn_otpi=otpi, otpi_chart_url=None)
+        self.assertNotIn("![Ornn Token Price Index (OTPI) Trend]", md_without)
+
 
 if __name__ == "__main__":
     unittest.main()

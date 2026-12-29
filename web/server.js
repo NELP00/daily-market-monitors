@@ -104,6 +104,7 @@ const MIME_TYPES = {
 
 let monitorsCache = { fetchedAt: 0, payload: null };
 let svgCache = { fetchedAt: 0, body: null };
+let gpuOtpiSvgCache = { fetchedAt: 0, body: null };
 let aiCreditSvgCache = { fetchedAt: 0, body: null };
 let positioningSvgCache = { fetchedAt: 0, body: null };
 let fedwatchSvgCache = { fetchedAt: 0, body: null };
@@ -122,6 +123,19 @@ const ORNN_OCPI_GPUS = [
 ];
 let ornnOcpiCache = { fetchedAt: 0, payload: null };
 let ornnOcpiInflight = null;
+
+const ORNN_OTPI_CLASSES = [
+  { id: 'closed', key: 'Closed Composite', group: 'composite', weightClass: 'closed', color: '#a78bfa' },
+  { id: 'open', key: 'Open Composite', group: 'composite', weightClass: 'open', color: '#22d3ee' },
+];
+const ORNN_OTPI_LABS = [
+  { id: 'anthropic', key: 'Anthropic', group: 'lab', weightClass: 'closed', color: '#fb923c' },
+  { id: 'google', key: 'Google', group: 'lab', weightClass: 'closed', color: '#38bdf8' },
+  { id: 'openai', key: 'OpenAI', group: 'lab', weightClass: 'closed', color: '#34d399' },
+  { id: 'deepseek', key: 'DeepSeek', group: 'lab', weightClass: 'open', color: '#f472b6' },
+];
+let ornnOtpiCache = { fetchedAt: 0, payload: null };
+let ornnOtpiInflight = null;
 
 function githubHeaders(token = '') {
   const headers = {
@@ -408,11 +422,13 @@ async function loadMonitorsData(forceRefresh = false, token = '') {
     forceRefresh && (Boolean(token) || now - monitorsCache.fetchedAt >= UNAUTH_REFRESH_COOLDOWN_MS);
   if (canBypassCache) {
     svgCache = { fetchedAt: 0, body: null };
+    gpuOtpiSvgCache = { fetchedAt: 0, body: null };
     aiCreditSvgCache = { fetchedAt: 0, body: null };
     positioningSvgCache = { fetchedAt: 0, body: null };
     fedwatchSvgCache = { fetchedAt: 0, body: null };
     cybersecuritySvgCache = { fetchedAt: 0, body: null };
     ornnOcpiCache = { fetchedAt: 0, payload: null };
+    ornnOtpiCache = { fetchedAt: 0, payload: null };
   }
   if (!canBypassCache && monitorsCache.payload && now - monitorsCache.fetchedAt < CACHE_TTL_MS) {
     return monitorsCache.payload;
@@ -545,6 +561,20 @@ async function loadGpuSvg(forceRefresh = false, token = '') {
     `https://raw.githubusercontent.com/${GITHUB_REPO}/main/data/gpu-rent-trend.svg`
   );
   svgCache = { fetchedAt: now, body };
+  return body;
+}
+
+async function loadGpuOtpiSvg(forceRefresh = false, token = '') {
+  const now = Date.now();
+  const canBypassCache =
+    forceRefresh && (Boolean(token) || now - gpuOtpiSvgCache.fetchedAt >= UNAUTH_REFRESH_COOLDOWN_MS);
+  if (!canBypassCache && gpuOtpiSvgCache.body && now - gpuOtpiSvgCache.fetchedAt < CACHE_TTL_MS) {
+    return gpuOtpiSvgCache.body;
+  }
+  const body = await fetchText(
+    `https://raw.githubusercontent.com/${GITHUB_REPO}/main/data/gpu-rent-otpi-trend.svg`
+  );
+  gpuOtpiSvgCache = { fetchedAt: now, body };
   return body;
 }
 
@@ -734,6 +764,220 @@ async function loadOrnnOcpiTrend(forceRefresh = false, token = '') {
     }
   })();
   return ornnOcpiInflight;
+}
+
+function computeMedian(values) {
+  const arr = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  if (!arr.length) return null;
+  const mid = Math.floor(arr.length / 2);
+  return arr.length % 2 === 1 ? arr[mid] : (arr[mid - 1] + arr[mid]) / 2;
+}
+
+function computeRollingMedianPts(pts, windowSize = 5) {
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const start = Math.max(0, i - windowSize + 1);
+    const med = computeMedian(pts.slice(start, i + 1).map((p) => p[1]));
+    if (med !== null && med > 0) {
+      out.push([pts[i][0], Math.round(med * 10000) / 10000]);
+    }
+  }
+  return out;
+}
+
+function computeSmoothedPctChg(pts, targetDays, windowSize = 5) {
+  if (!Array.isArray(pts) || pts.length < 2) return null;
+  const latMs = Date.parse(`${pts[pts.length - 1][0]}T00:00:00Z`);
+  if (Number.isNaN(latMs)) return null;
+  const minAge = targetDays <= 10 ? Math.max(targetDays - 2, 1) : Math.max(targetDays - 5, 1);
+  const maxAge = targetDays <= 10 ? targetDays + 5 : targetDays + 15;
+  let bestDiff = Infinity;
+  let bestIdx = -1;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const dMs = Date.parse(`${pts[i][0]}T00:00:00Z`);
+    if (Number.isNaN(dMs)) continue;
+    const ageDays = Math.round((latMs - dMs) / 86400000);
+    if (ageDays >= minAge && ageDays <= maxAge) {
+      const diff = Math.abs(ageDays - targetDays);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+  }
+  if (bestIdx < 0) return null;
+  if (pts.length >= windowSize * 2) {
+    const curMed = computeMedian(pts.slice(-windowSize).map((p) => p[1]));
+    const prevStart = bestIdx >= windowSize - 1 ? bestIdx - windowSize + 1 : 0;
+    const prevEnd = bestIdx >= windowSize - 1 ? bestIdx + 1 : Math.min(pts.length, windowSize);
+    const prevMed = computeMedian(pts.slice(prevStart, prevEnd).map((p) => p[1]));
+    if (curMed === null || prevMed === null || prevMed <= 0) return null;
+    return Math.round(((curMed / prevMed) - 1) * 1000) / 10;
+  }
+  const prevV = pts[bestIdx][1];
+  const curV = pts[pts.length - 1][1];
+  if (!Number.isFinite(prevV) || prevV <= 0 || !Number.isFinite(curV)) return null;
+  return Math.round(((curV / prevV) - 1) * 1000) / 10;
+}
+
+function summarizeOtpiSeries(meta, byDateMap) {
+  const rawPts = [...byDateMap.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([ds, v]) => [ds, Math.round(v * 10000) / 10000]);
+  if (rawPts.length < 2) return null;
+  const medPts = computeRollingMedianPts(rawPts, 5);
+  const lastDate = rawPts[rawPts.length - 1][0];
+  return {
+    id: meta.id,
+    key: meta.key,
+    group: meta.group,
+    weightClass: meta.weightClass,
+    color: meta.color,
+    lastDate,
+    latest: rawPts[rawPts.length - 1][1],
+    med5d: medPts.length ? medPts[medPts.length - 1][1] : rawPts[rawPts.length - 1][1],
+    d7: computeSmoothedPctChg(rawPts, 7, 5),
+    d30: computeSmoothedPctChg(rawPts, 30, 5),
+    d90: computeSmoothedPctChg(rawPts, 90, 5),
+    rawPts,
+    medPts,
+  };
+}
+
+function pickNearestRatio(pts, targetDays) {
+  if (!pts.length) return null;
+  const latMs = Date.parse(`${pts[pts.length - 1][0]}T00:00:00Z`);
+  if (Number.isNaN(latMs)) return null;
+  const minAge = Math.max(targetDays - 5, 1);
+  const maxAge = targetDays + 15;
+  let bestDiff = Infinity;
+  let bestVal = null;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const dMs = Date.parse(`${pts[i][0]}T00:00:00Z`);
+    if (Number.isNaN(dMs)) continue;
+    const ageDays = Math.round((latMs - dMs) / 86400000);
+    if (ageDays >= minAge && ageDays <= maxAge) {
+      const diff = Math.abs(ageDays - targetDays);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestVal = pts[i][1];
+      }
+    }
+  }
+  return bestVal;
+}
+
+async function loadOrnnOtpiTrend(forceRefresh = false, token = '') {
+  const now = Date.now();
+  const canBypassCache =
+    forceRefresh && (Boolean(token) || now - ornnOtpiCache.fetchedAt >= UNAUTH_REFRESH_COOLDOWN_MS);
+  if (!canBypassCache && ornnOtpiCache.payload && now - ornnOtpiCache.fetchedAt < ORNN_OCPI_TTL_MS) {
+    return ornnOtpiCache.payload;
+  }
+  if (ornnOtpiInflight) {
+    return ornnOtpiInflight;
+  }
+  ornnOtpiInflight = (async () => {
+    try {
+      const endDate = new Date(now).toISOString().slice(0, 10);
+      const startDate = new Date(now - 95 * 86400000).toISOString().slice(0, 10);
+      const series = [];
+      let latestAsOf = '';
+
+      try {
+        const wcJson = await fetchOrnnJson(
+          `/api/otpi/weight-class?startDate=${startDate}&endDate=${endDate}`
+        );
+        const byCls = new Map();
+        for (const row of wcJson?.data || []) {
+          const cls = String(row?.class || '').trim().toLowerCase();
+          const ds = String(row?.date || '').slice(0, 10);
+          const val = Number(row?.indexPerMtok);
+          if (!cls || !/^\d{4}-\d{2}-\d{2}$/.test(ds) || !Number.isFinite(val) || val <= 0) continue;
+          if (!byCls.has(cls)) byCls.set(cls, new Map());
+          byCls.get(cls).set(ds, val);
+        }
+        for (const meta of ORNN_OTPI_CLASSES) {
+          const map = byCls.get(meta.id);
+          if (!map) continue;
+          const entry = summarizeOtpiSeries(meta, map);
+          if (entry) {
+            if (entry.lastDate > latestAsOf) latestAsOf = entry.lastDate;
+            series.push(entry);
+          }
+        }
+      } catch (err) {
+        console.error('[warn] Ornn OTPI weight-class fetch failed:', err.message);
+      }
+
+      try {
+        const labJson = await fetchOrnnJson(
+          `/api/otpi?startDate=${startDate}&endDate=${endDate}`
+        );
+        const byLab = new Map();
+        for (const row of labJson?.data || []) {
+          const lab = String(row?.lab || '').trim().toLowerCase();
+          const ds = String(row?.date || '').slice(0, 10);
+          const val = Number(row?.indexPerMtok);
+          if (!lab || !/^\d{4}-\d{2}-\d{2}$/.test(ds) || !Number.isFinite(val) || val <= 0) continue;
+          if (!byLab.has(lab)) byLab.set(lab, new Map());
+          byLab.get(lab).set(ds, val);
+        }
+        for (const meta of ORNN_OTPI_LABS) {
+          const map = byLab.get(meta.id);
+          if (!map) continue;
+          const entry = summarizeOtpiSeries(meta, map);
+          if (entry) {
+            if (entry.lastDate > latestAsOf) latestAsOf = entry.lastDate;
+            series.push(entry);
+          }
+        }
+      } catch (err) {
+        console.error('[warn] Ornn OTPI per-lab fetch failed:', err.message);
+      }
+
+      if (series.length === 0) {
+        throw new Error('No Ornn OTPI history available');
+      }
+
+      const closedS = series.find((s) => s.id === 'closed');
+      const openS = series.find((s) => s.id === 'open');
+      const moatPts = [];
+      if (closedS && openS) {
+        const openMedMap = new Map(openS.medPts);
+        for (const [ds, cv] of closedS.medPts) {
+          const ov = openMedMap.get(ds);
+          if (ov != null && ov > 0 && cv > 0) {
+            moatPts.push([ds, Math.round((cv / ov) * 10) / 10]);
+          }
+        }
+      }
+      const moat = {
+        latest: moatPts.length ? moatPts[moatPts.length - 1][1] : null,
+        d30Ago: pickNearestRatio(moatPts, 30),
+        d90Ago: pickNearestRatio(moatPts, 90),
+        pts: moatPts,
+      };
+
+      const payload = {
+        asOf: latestAsOf,
+        fetchedAt: new Date(now).toISOString(),
+        series,
+        moat,
+      };
+      ornnOtpiCache = { fetchedAt: now, payload };
+      return payload;
+    } catch (err) {
+      if (ornnOtpiCache.payload) {
+        console.error('[warn] Serving stale Ornn OTPI cache after error:', err.message);
+        return { ...ornnOtpiCache.payload, stale: true };
+      }
+      throw err;
+    } finally {
+      ornnOtpiInflight = null;
+    }
+  })();
+  return ornnOtpiInflight;
 }
 
 function sendJson(res, status, data) {
@@ -936,6 +1180,23 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === '/api/gpu-rent-otpi-trend.svg') {
+      const force = reqUrl.searchParams.get('refresh') === '1';
+      try {
+        const svg = await loadGpuOtpiSvg(force, reqToken);
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'image/svg+xml; charset=utf-8',
+          'Cache-Control': 'public, max-age=300',
+        });
+        res.end(svg);
+      } catch (err) {
+        res.writeHead(502, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Ornn OTPI trend chart temporarily unavailable');
+      }
+      return;
+    }
+
     if (pathname === '/api/ai-credit-trend.svg') {
       const force = reqUrl.searchParams.get('refresh') === '1';
       try {
@@ -1016,6 +1277,22 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify(payload));
       } catch (err) {
         sendJson(res, 502, { error: 'Ornn OCPI trend temporarily unavailable' });
+      }
+      return;
+    }
+
+    if (pathname === '/api/ornn-otpi-trend' && req.method === 'GET') {
+      const force = reqUrl.searchParams.get('refresh') === '1';
+      try {
+        const payload = await loadOrnnOtpiTrend(force, reqToken);
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=300',
+        });
+        res.end(JSON.stringify(payload));
+      } catch (err) {
+        sendJson(res, 502, { error: 'Ornn OTPI trend temporarily unavailable' });
       }
       return;
     }

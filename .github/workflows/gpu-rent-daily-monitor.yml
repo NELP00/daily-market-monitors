@@ -28,12 +28,15 @@ jobs:
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
         run: |
           CHART_URL="https://raw.githubusercontent.com/${{ github.repository }}/main/data/gpu-rent-trend.svg"
+          OTPI_CHART_URL="https://raw.githubusercontent.com/${{ github.repository }}/main/data/gpu-rent-otpi-trend.svg"
           uv run --no-sync python scripts/monitors/monitor_gpu_rent.py \
             --output gpu-rent-digest.md \
             --history data/gpu-rent-history.csv \
             --market-index data/gpu-market-index.csv \
             --chart data/gpu-rent-trend.svg \
-            --chart-url "$CHART_URL"
+            --chart-url "$CHART_URL" \
+            --otpi-chart data/gpu-rent-otpi-trend.svg \
+            --otpi-chart-url "$OTPI_CHART_URL"
           cat gpu-rent-digest.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post briefing to rolling GitHub Issue & publish report
@@ -49,5 +52,5 @@ jobs:
       - name: Commit updated history CSV, SVG trend chart & latest report
         uses: ./.github/actions/commit-monitor-data
         with:
-          files: data/gpu-rent-history.csv data/gpu-market-index.csv data/gpu-rent-trend.svg data/reports/
+          files: data/gpu-rent-history.csv data/gpu-market-index.csv data/gpu-rent-trend.svg data/gpu-rent-otpi-trend.svg data/reports/
           commit-message: "Update GPU rental history, market index, chart & report [skip ci]"

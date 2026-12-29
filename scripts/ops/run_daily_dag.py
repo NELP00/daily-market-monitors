@@ -48,6 +48,7 @@ class MacroMonitorSpec:
     chart_file: str
     issue_title: str
     issue_body: str
+    extra_charts: tuple[tuple[str, str], ...] = ()
 
 
 MACRO_SPECS: dict[str, MacroMonitorSpec] = {
@@ -64,8 +65,11 @@ MACRO_SPECS: dict[str, MacroMonitorSpec] = {
             "data/gpu-market-index.csv",
             "--chart",
             "data/gpu-rent-trend.svg",
+            "--otpi-chart",
+            "data/gpu-rent-otpi-trend.svg",
         ),
         chart_file="data/gpu-rent-trend.svg",
+        extra_charts=(("--otpi-chart-url", "data/gpu-rent-otpi-trend.svg"),),
         issue_title="GPU Rental Pricing Daily Monitor",
         issue_body=(
             "Automated daily briefing thread for **Cloud GPU Rental Pricing** "
@@ -241,6 +245,8 @@ def run_macro_monitor(
     t0 = time.monotonic()
     chart_url = f"https://raw.githubusercontent.com/{repo}/main/{spec.chart_file}"
     cmd = [py_exe, spec.script_path, *spec.cli_args, "--chart-url", chart_url]
+    for flag, rel_path in spec.extra_charts:
+        cmd.extend([flag, f"https://raw.githubusercontent.com/{repo}/main/{rel_path}"])
     print(f"=== [Wave {wave}] Running {spec.monitor_id} ===", flush=True)
     try:
         runner(cmd, env=env, check=True)
