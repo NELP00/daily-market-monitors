@@ -54,13 +54,15 @@ Because `gpu-rent` (`06:20 HKT`) and `fedwatch` (`06:25 HKT`) both complete **be
   - Computes 1W change in `us5y` and `us10y` (from `fedwatch-history.csv` rows `5–9` calendar days earlier when present) so the report explicitly states whether issuer all-in borrowing costs moved due to **rates beta (`ΔUST`)** vs. **idiosyncratic credit spread (`ΔG-Spread`)**.
   - Flags **`REAL-RATE REFI SQUEEZE`** when fresh `real_10y >= 2.50%` or `us10y >= 4.75%` (compounding refinancing risk on sub-IG/BBB- AI CapEx issuers).
 
-### 3.2 Upstream Link B: `data/gpu-rent-history.csv` (Neocloud GPU Collateral & Cash-Flow Coverage)
-- **Columns consumed:** `date`, `settle_h100`, `settle_h200`, `settle_b200`, `settle_b300`, `coreweave_h100`, `coreweave_b200`, `coreweave_b300`, `nebius_h100`, `nebius_b200`.
+### 3.2 Upstream Link B: `data/gpu-rent-history.csv` + `data/gpu-market-index.csv` Fallback (Neocloud GPU Collateral)
+- **Columns consumed:** `date`, `settle_h100`, `settle_h200`, `settle_b200`, `settle_b300`, `coreweave_h100`, `coreweave_b200`, `coreweave_b300`, `nebius_h100`, `nebius_b200` (and `h100_idx`, `b200_idx`, `b300_idx` in `data/gpu-market-index.csv`).
 - **Credit Collateral Read:**
-  - Computes `1W` / `4W` drift in `settle_h100` and `settle_b200` (when `>= 2` dated rows exist in `gpu-rent-history.csv`), plus CoreWeave list-rate premium vs. daily clearing settle (`(coreweave_h100 - settle_h100) / settle_h100`).
+  - Computes `<= 35d` drift in `settle_h100`, `settle_b200`, and `settle_b300` (`drift_source = "daily_settle"`).
+  - **Index Fallback (`v4`):** When `gpu-rent-history.csv` has `< 5d` of daily settle rows (so `settle_*_drift_pct` is `None`), falls back to `data/gpu-market-index.csv` (`14–65d` MoM lookback, `drift_source = "market_index"`).
+  - **No False-Stable Guard:** When `drift_source == "none"` (`has_drift = False`), the report explicitly renders `Drift N/A (<5d settle history) — collateral trend unconfirmed` and **withholds** the Pillar 7 `+1` bonus.
   - **Fundamental vs. Technical Stress Separation:**
-    - If `settle_h100` or `settle_b200` drops `>= 8%` over `<= 30d` while `CRWV` CDS/bonds widen → **`COLLATERAL IMPAIRMENT RISK`** (GPU-SPV debt-service coverage eroding).
-    - If clearing settle rates are stable/rising while `CRWV` CDS widens → **balance-sheet / technical hedging stress** rather than unit-economics collapse.
+    - Active drift `<= -8%` while `CRWV` CDS/bonds widen → **`COLLATERAL IMPAIRMENT RISK`** (GPU-SPV debt-service coverage eroding).
+    - Positive/stable drift while `CRWV` CDS widens → **balance-sheet / technical hedging stress** rather than unit-economics collapse.
 
 ---
 
@@ -81,5 +83,5 @@ Because `gpu-rent` (`06:20 HKT`) and `fedwatch` (`06:25 HKT`) both complete **be
 | ID | Invariant | Enforcing Unit Test (`tests/test_monitor_ai_credit.py`) |
 | :--- | :--- | :--- |
 | **INV-AC-CROSS-1** | **Row Coherence & `<= 7d` Staleness Suppression:** A `fedwatch-history.csv` or `gpu-rent-history.csv` row older than 7 days sets `_meta["stale"] = True`, strips numeric values, marks provenance `degraded`, and never enters active credit alerts. | `test_wave1_cross_monitor_fedwatch_gpu_coherence_and_ttl` |
-| **INV-AC-CROSS-2** | **Rates-vs-Credit & GPU Collateral Decomposition:** Fresh `fedwatch` (`us10y`, `real_10y`, `1W ΔUST`) and `gpu-rent` (`settle_h100`/`b200` drift + `CRWV` premium) compute cleanly and render under `Cross-Monitor Macro & Collateral Backdrop`. | `test_wave1_cross_monitor_fedwatch_gpu_coherence_and_ttl` |
-| **INV-AC-CROSS-3** | **Downstream Contract Preservation:** Generated Markdown always matches `web/server.js` `regime`/`orclCds`/`crwvCds` regexes, and `ai-credit-history.csv` preserves all 26 legacy columns in exact order. | `test_wave1_cross_monitor_fedwatch_gpu_coherence_and_ttl` |
+| **INV-AC-CROSS-2** | **Rates-vs-Credit, GPU Index Fallback & `has_drift` Guard:** Fresh `fedwatch` + `gpu-rent` (with `gpu-market-index.csv` fallback when `< 5d` settle exists and honest `Drift N/A` when neither exists) decompose cleanly. | `test_wave1_cross_monitor_fedwatch_gpu_coherence_and_ttl`, `test_v4_tauric_oas_history_attribution_jan1_drawdown_gpu_fallback_and_scorecard` |
+| **INV-AC-CROSS-3** | **Downstream Contract Preservation:** Generated Markdown always matches `web/server.js` regexes, and `ai-credit-history.csv` preserves all 38 legacy/`v3` columns in exact order (`46` columns total). | `test_wave1_config_resilient_fetch_provenance_csv_and_svg` |
