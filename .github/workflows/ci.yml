@@ -52,12 +52,3 @@ jobs:
           node --check web/app.js
           node tests/web/check_summary_contract.js
           node tests/web/test_portfolio_reconciliation.js
-
-  dotnet:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-      - run: dotnet test --nologo

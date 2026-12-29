@@ -1,6 +1,6 @@
 ---
 name: swarm-repo-workflow
-description: Playbook for running parallel /swarm agents safely on NELP00/daily-market-monitors across Python monitors, Node.js web dashboard, playbooks/docs, and C#/.NET core without merge conflicts or contract drift.
+description: Playbook for running parallel /swarm agents safely on NELP00/daily-market-monitors across Python monitors, Node.js web dashboard, and playbooks/docs without merge conflicts or contract drift.
 ---
 
 # `/swarm` Playbook for `NELP00/daily-market-monitors`
@@ -16,7 +16,6 @@ Assign each editing worker an exclusive directory slice and its matching `.agent
 | `monitors` | `scripts/monitors/**`, `scripts/common/**`, `scripts/ops/**`, `scripts/templates/**`, `tests/python/**`, `pyproject.toml`, `uv.lock`, `.github/workflows/*.yml`, `.github/actions/**`, `.gitignore`, `data/*` | `market-monitor-dev`, `free-market-data-sources` | `ruff` + `mypy` + `pytest` pass; `dependency-policy` allowlist clean; CSV allowlisted in `.gitignore`. |
 | `web` | `web/index.html`, `web/app.js`, `web/styles.css`, `web/server.js`, `tests/web/check_summary_contract.js` | `dashboard-wire-and-deploy` | `node --check web/server.js && node --check web/app.js`; IBKR CSV analyzer stays 100% client-side. |
 | `docs` | `playbooks/**`, `docs/**`, `README.md` | `playbooks-and-gemini-briefs` | All links/URLs use `NELP00/daily-market-monitors` & `https://daily-market-monitors.cloud.run`; HK & privacy rules intact. |
-| `csharp` | `src/IbkrPortfolioAnalyzer/**`, `tests/IbkrPortfolioAnalyzer.Tests/**` | *(core analyzer)* | `dotnet test` passes with zero warnings/errors. |
 | `auditor` | Read-only (no edits) | `institutional-report-auditor` | Audits live generated briefings against the 5 buy-side PM quality gates. |
 | `qa` | Read-only (no edits) | `monitor-web-contract-qa` | Verifies `server.js` regexes against live `data/reports/*.md`, SVG allowlists, cron staggering, and full test suite. |
 
@@ -42,9 +41,8 @@ Before landing `/swarm` output to `main`, the `qa` worker (read-only) runs, in o
 1. `uv sync --frozen && uv run python -m py_compile scripts/monitors/*.py scripts/common/*.py scripts/ops/*.py`
 2. `uv run ruff check scripts tests && uv run mypy scripts/common scripts/ops && uv run pytest -v`
 3. `python3 scripts/ops/verify_gates.py` — any `FAIL` blocks (it replaces the hand-run `.gitignore`/SVG/cron/secrets/dependency-policy greps).
-4. `node --check web/server.js && node --check web/app.js && node tests/web/check_summary_contract.js`
-5. `dotnet test --nologo` (whenever C# files changed).
-6. `git diff` review for what scripts cannot see: no removed unrelated comments/docstrings, no changes to `DEPLOY.md` Starter Tier constraints, no server-side IBKR CSV handling.
-7. If `web/` changed, redeploy via `dashboard-wire-and-deploy` and confirm `Ready: True`.
+4. `node --check web/server.js && node --check web/app.js && node tests/web/check_summary_contract.js && node tests/web/test_portfolio_reconciliation.js`
+5. `git diff` review for what scripts cannot see: no removed unrelated comments/docstrings, no changes to `DEPLOY.md` Starter Tier constraints, no server-side IBKR CSV handling.
+6. If `web/` changed, redeploy via `dashboard-wire-and-deploy` and confirm `Ready: True`.
 
 The same checks run in CI (`.github/workflows/ci.yml`); a green CI run on the pushed commit is the final confirmation. If a push to `main` is rejected, `git pull --rebase --autostash origin main` and re-run steps 1–4 before retrying.

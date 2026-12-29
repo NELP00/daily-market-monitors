@@ -14,7 +14,6 @@
 
 **Consumer & Reconciliation Surface:**
 - Client-side web dashboard: [`web/app.js`](../../web/app.js)
-- Local .NET core analyzer: [`PortfolioAnalyzer.cs`](../../src/IbkrPortfolioAnalyzer/Analysis/PortfolioAnalyzer.cs)
 - Manual research & debrief workflows: [`04-gemini-notebooks-and-thesis-hubs.md`](../../playbooks/04-gemini-notebooks-and-thesis-hubs.md)
 
 > **Normative Language:** The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHOULD**, **SHOULD NOT**, and **MAY** in this document are to be interpreted as described in RFC 2119.
@@ -28,7 +27,7 @@ This specification unifies the 6 individual daily market monitors into a single 
 2. **Correlated theme and sector risk caps** across overlapping AI, Power, Cyber, and Rates exposures.
 3. **Volatility-normalized single-name `% NAV` targets** and options/pair-hedge accounting rules.
 4. **Asymmetric hysteresis**, **entry tranching**, **profit-taking**, and **3-trigger invalidation stops**.
-5. **100% client-side IBKR portfolio reconciliation** rules using exact fields from [`PortfolioAnalyzer.cs`](../../src/IbkrPortfolioAnalyzer/Analysis/PortfolioAnalyzer.cs) and [`web/app.js`](../../web/app.js).
+5. **100% client-side IBKR portfolio reconciliation** rules using exact fields from [`web/app.js`](../../web/app.js).
 
 ### 1.1 Target Desk & Mandate Profile (Low-Frequency Long-Biased Thematic Pod)
 
@@ -49,7 +48,7 @@ This specification unifies the 6 individual daily market monitors into a single 
 
 ### 1.3 Hard Client-Side Privacy Invariant (`INV-PM-1`)
 
-Raw IBKR brokerage CSV exports, account numbers, trade confirmations, and dollar NAV figures **MUST** remain 100% client-side inside [`web/app.js`](../../web/app.js) or the local .NET [`PortfolioAnalyzer.cs`](../../src/IbkrPortfolioAnalyzer/Analysis/PortfolioAnalyzer.cs) process. They **MUST NOT** be transmitted to Cloud Run, committed to GitHub, logged in `data/`, or pasted into external LLMs. Manual Gemini prompts in [`04-gemini-notebooks-and-thesis-hubs.md`](../../playbooks/04-gemini-notebooks-and-thesis-hubs.md) **MUST** receive anonymized `% NAV` weights only (no dollar totals or account identifiers).
+Raw IBKR brokerage CSV exports, account numbers, trade confirmations, and dollar NAV figures **MUST** remain 100% client-side inside [`web/app.js`](../../web/app.js). They **MUST NOT** be transmitted to Cloud Run, committed to GitHub, logged in `data/`, or pasted into external LLMs. Manual Gemini prompts in [`04-gemini-notebooks-and-thesis-hubs.md`](../../playbooks/04-gemini-notebooks-and-thesis-hubs.md) **MUST** receive anonymized `% NAV` weights only (no dollar totals or account identifiers).
 
 ### 1.4 Non-Goals
 
@@ -266,18 +265,18 @@ Trim **`25%–33%`** of position size (or overwrite OTM calls when `VRP >= +10.0
 
 ## 8. Client-Side IBKR Portfolio Reconciliation Contract
 
-Reconciliation runs **100% locally** against either [`PortfolioAnalyzer.cs`](../../src/IbkrPortfolioAnalyzer/Analysis/PortfolioAnalyzer.cs) (C#/.NET) or the browser IBKR CSV analyzer in [`web/app.js`](../../web/app.js). *Note: The local C#/.NET IBKR TWS codebase (`src/IbkrPortfolioAnalyzer/`) is currently **Low Priority / maintenance mode** (unit tests remain active in CI, while browser CSV upload in `web/app.js` is the active day-to-day workflow).*
+Reconciliation runs **100% locally** inside the browser IBKR CSV analyzer in [`web/app.js`](../../web/app.js). *(The legacy C#/.NET IBKR TWS project `src/IbkrPortfolioAnalyzer/` has been removed to keep the repository focused on the daily monitors and browser dashboard.)*
 
-| Risk Dimension | `PortfolioAnalyzer.cs` Field | `web/app.js` Local Variable | Target Limit | Hard Cap |
-| :--- | :--- | :--- | :---: | :---: |
-| **Single Underlying Weight** | `AnalyzedPosition.WeightOfNavPercent`, `DeltaAdjustedExposureBase` | `underlyings[].pct`, `deltaExposure` *(delta-adjusted % NAV)* | `<= W_target(i)` | `<= 12.0% NAV` |
-| **Concentration (`HHI` / `Eff N`)** | `UnderlyingHerfindahlIndex` *(`0..1`, grouped by underlying)*, `EffectiveUnderlyingCount` | `hhi` *(`0..10,000`, grouped by underlying)* / `effN` | `<= 0.18` *(`1,800`, `Eff N >= 5.5`)* | `<= 0.25` *(`2,500`, `Eff N >= 4.0`)* |
-| **Top-N Concentration** | `Top5ConcentrationPercent` | `top3Pct` (`Top 3 Underlyings`) | Top-5 `<= 60%` / Top-3 `<= 40%` | Top-5 `<= 70%` / Top-3 `<= 50%` |
-| **Gross / Net / Cash `% NAV`** | `LongExposureBase`, `ShortExposureBase`, `DeltaAdjusted*`, `TotalCashBase`, `NetLiquidation` | `grossPctNav`, `netPctNav`, `deltaGrossPctNav`, `deltaNetPctNav`, `cashPctNav`, `freeCashPctNav` *(unencumbered cash net of short proceeds)* | Per Section 3 envelope | Envelope upper/lower bound |
-| **Options Mix & Pin Risk** | `AssetClass == "Options"`, `LongOptionPremiumBase` | `optVal`, `longOptPrem`, `curBe`, `notionalShares`, short-aware `retPct`, `precomputedDeltaExp` | Unhedged prem `<= 10%` book / `<= 2%` name | Review any `<= 14 DTE` pin risk |
-| **Non-Base Currency FX** | `CurrencyExposure` (`WeightOfNavPercent`) | `FXRateToBase` / `FxRateToUSD` normalization (non-Flex USD rows never double-converted) + missing-FX `warnings` banner | `<= 15% NAV` unhedged non-base | Review against `positioning` `JPY` carry alert |
+| Risk Dimension | `web/app.js` Local Variable | Target Limit | Hard Cap |
+| :--- | :--- | :---: | :---: |
+| **Single Underlying Weight** | `underlyings[].pct`, `deltaExposure` *(delta-adjusted % NAV)* | `<= W_target(i)` | `<= 12.0% NAV` |
+| **Concentration (`HHI` / `Eff N`)** | `hhi` *(`0..10,000`, grouped by underlying)* / `effN` | `<= 1,800` *(`Eff N >= 5.5`)* | `<= 2,500` *(`Eff N >= 4.0`)* |
+| **Top-N Concentration** | `top3Pct` (`Top 3 Underlyings`) | Top-3 `<= 40%` | Top-3 `<= 50%` |
+| **Gross / Net / Cash `% NAV`** | `grossPctNav`, `netPctNav`, `deltaGrossPctNav`, `deltaNetPctNav`, `cashPctNav`, `freeCashPctNav` *(unencumbered cash net of short proceeds)* | Per Section 3 envelope | Envelope upper/lower bound |
+| **Options Mix & Pin Risk** | `optVal`, `longOptPrem`, `curBe`, `notionalShares`, short-aware `retPct`, `precomputedDeltaExp` | Unhedged prem `<= 10%` book / `<= 2%` name | Review any `<= 14 DTE` pin risk |
+| **Non-Base Currency FX** | `FXRateToBase` / `FxRateToUSD` normalization (non-Flex USD rows never double-converted) + missing-FX `warnings` banner | `<= 15% NAV` unhedged non-base | Review against `positioning` `JPY` carry alert |
 
-> **Dual-Scale Caveat (`INV-PM-9`):** [`PortfolioAnalyzer.cs`](../../src/IbkrPortfolioAnalyzer/Analysis/PortfolioAnalyzer.cs) reports `UnderlyingHerfindahlIndex` on the **`0..1`** scale and calculates `WeightOfNavPercent` against **`NetLiquidation` (including Cash)**. [`web/app.js`](../../web/app.js) reports `hhi` on the **`0..10,000`** scale, parses both IBKR Flex exports and non-Flex / C# `CsvReportExporter` USD exports (`ValueUSD`/`MarketValueUSD`/`DeltaAdjustedExposureUSD` without FX double-conversion), checks Level 1 cash floors against **unencumbered free cash** (`freeCashPctNav`, subtracting short-sale proceeds when shorts are held), evaluates Level 3 clusters on **net signed** delta exposure (so OLS pair hedges offset gross legs), scales AI sub-caps (`15%`/`11.25%`, `20%`) by `creditMult`, flags missing-`Delta` options fallback legs in `#portfolioWarnings`, and runs live client-side Level 1 / Level 2 / Level 3 / `INV-PM-7` / `INV-PM-3/8` compliance checks (`#pmComplianceBox`). Always confirm Cash reflects any cash balances omitted from a positions-only CSV export.
+> **Client-Side Reconciliation Note (`INV-PM-9`):** [`web/app.js`](../../web/app.js) reports `hhi` on the **`0..10,000`** scale, parses both IBKR Flex exports and non-Flex USD CSV exports (`ValueUSD`/`MarketValueUSD`/`DeltaAdjustedExposureUSD` without FX double-conversion), checks Level 1 cash floors against **unencumbered free cash** (`freeCashPctNav`, subtracting short-sale proceeds when shorts are held), evaluates Level 3 clusters on **net signed** delta exposure (so OLS pair hedges offset gross legs), scales AI sub-caps (`15%`/`11.25%`, `20%`) by `creditMult`, flags missing-`Delta` options fallback legs in `#portfolioWarnings`, and runs live client-side Level 1 / Level 2 / Level 3 / `INV-PM-7` / `INV-PM-3/8` compliance checks (`#pmComplianceBox`). Always confirm Cash reflects any cash balances omitted from a positions-only CSV export.
 
 ---
 
@@ -299,7 +298,7 @@ Reconciliation runs **100% locally** against either [`PortfolioAnalyzer.cs`](../
 
 All figures below are quoted verbatim from the live published reports in `data/reports/` as of `2026-12-29 HKT` (`W_base = 8.0%`, `sigma_target = 45%`, `R_1sigma_wk_max = 1.0% NAV`).
 
-> **Note (`v4.3 / v1.2` Code Refinements):** This worked trace reflects the published **`v4.1`** reports in `data/reports/` (which predate the next scheduled DAG run). Under **`v4.2`**, `Rel Vol < 0.65x` moves to execution-only flags (`0` pt sizing penalty), Signal 7/8 macro deductions are de-duplicated in `monitor_stock.py`, `monitor_positioning.py` smooths Options P/C to `5D` and requires broader stress corroboration on `VIX9D`, and `monitor_stock.py` adds multi-quarter XBRL trajectories, `1M`/`3M` revisions, own-history valuation percentiles, and 90D cumulative Form 4 stats. Under **`v4.3 / v1.2`**, fail-closed `DATA UNAVAILABLE` / `PARTIAL DATA / VERIFY CDS` guards, `MILD TRIMMING` low-vol floor, `evaluate_hysteresis` banners (`sizing_score` persisted), `B300` + `List→Settle <= -30%` checks, `8-K Item 2.04` / material dilution / `<6Q` runway / stale-CSV `cap_veto`, `1.50×` pair-hedge cap, ~30D `exec_atm_ba_pct` + unverified-options fail-closed rule, client-side `web/app.js` Cash/FX/delta-adjusted compliance overlay, and C# `DeltaAdjusted*` / `UnderlyingHerfindahlIndex` are all enforced in code and tests.
+> **Note (`v4.3 / v1.2` Code Refinements):** This worked trace reflects the published **`v4.1`** reports in `data/reports/` (which predate the next scheduled DAG run). Under **`v4.2`**, `Rel Vol < 0.65x` moves to execution-only flags (`0` pt sizing penalty), Signal 7/8 macro deductions are de-duplicated in `monitor_stock.py`, `monitor_positioning.py` smooths Options P/C to `5D` and requires broader stress corroboration on `VIX9D`, and `monitor_stock.py` adds multi-quarter XBRL trajectories, `1M`/`3M` revisions, own-history valuation percentiles, and 90D cumulative Form 4 stats. Under **`v4.3 / v1.2`**, fail-closed `DATA UNAVAILABLE` / `PARTIAL DATA / VERIFY CDS` guards, `MILD TRIMMING` low-vol floor, `evaluate_hysteresis` banners (`sizing_score` persisted), `B300` + `List→Settle <= -30%` checks, `8-K Item 2.04` / material dilution / `<6Q` runway / stale-CSV `cap_veto`, `1.50×` pair-hedge cap, ~30D `exec_atm_ba_pct` + unverified-options fail-closed rule, and the client-side `web/app.js` Cash/FX/delta-adjusted compliance overlay are all enforced in code and tests.
 
 ### 10.1 Upstream Level 0–2 Gates
 
@@ -334,7 +333,7 @@ All figures below are quoted verbatim from the live published reports in `data/r
 | Single-day threshold whipsaw | Excessive turnover / costs | Asymmetric hysteresis (Section 6): fast `T+0` de-risk, slow 2-session + 1-pt deadband re-risk, drift deadband. |
 | Hidden AI-factor correlation (`NBIS`/`BE`/`EROC`) | Simultaneous drawdown > sum of parts | Section 4.1 `AI Datacenter & Power Super-Cluster` cap (`30%` base, scaled by `ai-credit` + `gpu-rent`). |
 | Options liquidity slippage | Multi-leg spread losses erode VRP edge | Priority 1 veto (`< 1,000` vol or `>= 12%` ATM spread) forces cash delta only (`INV-PM-7`). |
-| Browser vs. C# HHI / Cash scale mismatch | False cap pass/fail in reconciliation | Dual-scale caveat (`INV-PM-9`) enforces manual IBKR Cash `% NAV` check on browser uploads. |
+| Positions-only CSV missing Cash balance | Overstated invested weight / false cash floor failure | `INV-PM-9` enforces manual IBKR Cash `% NAV` check (`#cashUsdInput`) on browser uploads. |
 | Paid-data blind spots (PB / CTB / signed GEX) | Surprise short squeeze or intraday dealer flush | Section 11.2 Coverage Boundary + `1.0%` weekly `1σ` risk cap + drawdown circuit breakers. |
 
 ### 11.2 Coverage Boundary — What Free Public Data Cannot Observe
@@ -358,9 +357,9 @@ Even when all 6 daily monitors are green (`OK`), this decision framework **canno
 | **`INV-PM-6`** | **Correlated Theme Caps:** Overlapping AI/Power (`NBIS`/`BE`/`EROC`), Cyber (`CIBR`), and Rates/Housing (`RKT`) holdings roll up to Section 4 cluster limits scaled by `ai-credit`, `gpu-rent`, `cybersecurity`, and `fedwatch`. | Section 4.1–4.3. |
 | **`INV-PM-7`** | **Options Liquidity & Premium Caps:** `< 1,000` contracts or `>= 12%` ATM bid-ask forces cash delta only; unhedged long option premium capped at `<= 2.0% NAV` per name / `<= 10.0% NAV` book. | Section 5.3 & Section 7.1. |
 | **`INV-PM-8`** | **No Averaging Down into Downtrend + Veto:** Never add to a losing position with `Setup Trend == DOWNTREND` and directive in `{QUARTER WEIGHT, NO NEW ADDS}`. | Section 7.2. |
-| **`INV-PM-9`** | **Dual-Scale IBKR Reconciliation:** Reconciling across [`web/app.js`](../../web/app.js) (`hhi` `0..10,000`, CSV `CASH` + `#cashUsdInput` NAV, `FXRateToBase`, delta-adjusted Gross/Net, live compliance box) and [`PortfolioAnalyzer.cs`](../../src/IbkrPortfolioAnalyzer/Analysis/PortfolioAnalyzer.cs) (`UnderlyingHerfindahlIndex` `0..1`, `DeltaAdjusted*`, `LongOptionPremiumBase`, `NetLiquidation`) keeps underlying-grouped concentration and Cash `% NAV` aligned. | Section 8, `tests/web/test_portfolio_reconciliation.js` & `PortfolioAnalyzerTests.cs`. |
+| **`INV-PM-9`** | **Client-Side IBKR Reconciliation:** [`web/app.js`](../../web/app.js) (`hhi` `0..10,000`, CSV `CASH` + `#cashUsdInput` NAV, `FXRateToBase`, delta-adjusted Gross/Net, live compliance box) keeps underlying-grouped concentration and Cash `% NAV` aligned. | Section 8 & `tests/web/test_portfolio_reconciliation.js`. |
 | **`INV-PM-10`** | **Tier C Governance & Spec Indexing:** All discretionary parameters carry explicit Tier C disclosure (not backtested), and this spec remains indexed in `docs/README.md` with valid relative links. | `python3 scripts/ops/verify_gates.py` (`architecture-and-docs`). |
 
 ### 11.4 Client-Side Compliance Overlay (Live as of `v1.3`)
 
-As of `v1.3`, [`web/app.js`](../../web/app.js) implements the full **100% client-side compliance overlay** (`#pmComplianceBox`, `#cashUsdInput`, in-memory `#peakNavUsdInput`, `#portfolioWarnings`), joining public `/api/reports` summary directives (`positioning`, `fedwatch`, `ai-credit`, `gpu-rent`, `cybersecurity`, and watchlist stocks) with browser-parsed IBKR Flex **or** non-Flex / C# `CsvReportExporter` USD CSV holdings (without FX double-conversion) to display live Cash/FX-normalized `nav`, delta-adjusted Gross/Net/Cash/`freeCashPctNav` (unencumbered cash net of short-sale proceeds for Level 1 when shorts are held), net signed Level 3 cluster caps (so OLS pair hedges offset gross legs; AI/Power + credit-scaled `neocloudCap`/`powerCap` incl. GPU-impaired `11.25%` base, Cyber, Rates/Housing), non-USD FX exposure cap (`<= 15%`), missing-`Delta` options fallback warnings, `INV-PM-7` option premium caps + `<= 14 DTE` pin-risk warnings, `INV-PM-3/8` held-name veto flags, in-memory 20D Peak NAV drawdown circuit breakers (`-5% / -8% / -12%`), and per-ticker `W_target(i)` + drift deadband sizing guides — without ever transmitting brokerage data off-device or persisting dollar NAV/cash/`peakNavUsd` in `localStorage`. Remaining future enhancement: optional opt-in client-only historical NAV curve upload (never stored server-side).
+As of `v1.3`, [`web/app.js`](../../web/app.js) implements the full **100% client-side compliance overlay** (`#pmComplianceBox`, `#cashUsdInput`, in-memory `#peakNavUsdInput`, `#portfolioWarnings`), joining public `/api/reports` summary directives (`positioning`, `fedwatch`, `ai-credit`, `gpu-rent`, `cybersecurity`, and watchlist stocks) with browser-parsed IBKR Flex **or** non-Flex USD CSV holdings (without FX double-conversion) to display live Cash/FX-normalized `nav`, delta-adjusted Gross/Net/Cash/`freeCashPctNav` (unencumbered cash net of short-sale proceeds for Level 1 when shorts are held), net signed Level 3 cluster caps (so OLS pair hedges offset gross legs; AI/Power + credit-scaled `neocloudCap`/`powerCap` incl. GPU-impaired `11.25%` base, Cyber, Rates/Housing), non-USD FX exposure cap (`<= 15%`), missing-`Delta` options fallback warnings, `INV-PM-7` option premium caps + `<= 14 DTE` pin-risk warnings, `INV-PM-3/8` held-name veto flags, in-memory 20D Peak NAV drawdown circuit breakers (`-5% / -8% / -12%`), and per-ticker `W_target(i)` + drift deadband sizing guides — without ever transmitting brokerage data off-device or persisting dollar NAV/cash/`peakNavUsd` in `localStorage`. Remaining future enhancement: optional opt-in client-only historical NAV curve upload (never stored server-side).

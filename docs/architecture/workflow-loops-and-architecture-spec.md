@@ -23,7 +23,7 @@ The repository operates three nested, deterministic loops designed to keep sched
 | :--- | :--- | :--- | :--- |
 | **Loop A — Daily Scheduled Monitor Execution Loop** | Daily `22:20 UTC` (`06:20 HKT`) via unified 5-wave DAG (`daily-monitors-dag.yml`) or manual `workflow_dispatch` | Single GitHub Actions runner (`ubuntu-latest`) with locked runtime deps (`uv sync --frozen --no-dev`) | Run Wave 1 (`gpu-rent` + `fedwatch`) → W2 (`ai-credit`) → W3 (`positioning`) → W4 (`cybersecurity`) → W5 (`stocks`) in strict order with 1 shared `gh issue list`, fault-isolated commit-before-fail (`[skip ci]` + push-retry loop). |
 | **Loop B — Runtime Data-Pipeline & HTTP Retry Sub-Loop** | Per outbound request / parse / render inside Loop A or local dry-runs | [`scripts/common/`](../../scripts/common/__init__.py) + [`scripts/templates/`](../../scripts/templates) | Thread-safe pooled `httpx` + `tenacity` retries, bounded cross-host `run_parallel`, HTTP 401/403 fail-fast short-circuit, streaming byte caps, Pydantic v2 validation, BeautifulSoup4 parsing, Jinja2 rendering. |
-| **Loop C — Developer & CI Quality-Gate Loop** | Local pre-push, PRs, and pushes to `main` (ignoring `data/**`, `playbooks/**`, `docs/**`) | Local dev + [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) (`uv sync --frozen` + stock `python3` + Node 22 + .NET 10) | Enforce lockfile integrity, lint, shared-layer types, tests, cross-layer contracts, dependency allowlist, and doc/CI parity. |
+| **Loop C — Developer & CI Quality-Gate Loop** | Local pre-push, PRs, and pushes to `main` (ignoring `data/**`, `playbooks/**`, `docs/**`) | Local dev + [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) (`uv sync --frozen` + stock `python3` + Node 22) | Enforce lockfile integrity, lint, shared-layer types, tests, cross-layer contracts, dependency allowlist, and doc/CI parity. |
 
 ```mermaid
 flowchart TB
@@ -51,7 +51,6 @@ flowchart TB
         C2 --> C3["py_compile -> ruff\n-> mypy -> pytest"]
         C3 --> C4["python3 scripts/ops/verify_gates.py\n(stdlib-only, 10 gates)"]
         C4 --> C5["node --check +\ncheck_summary_contract.js"]
-        C5 --> C6["dotnet test --nologo"]
     end
 
     A3 -. invokes .-> LoopB
@@ -217,9 +216,7 @@ Each `scripts/monitors/monitor_*.py` script preserves its standalone `sys.path` 
     4. `uv run mypy scripts/common scripts/ops` *(strict shared/ops typing scope across all 17 files; legacy multi-thousand-line monitor scripts are excluded from blocking `mypy` until incrementally annotated)*
     5. `uv run pytest -v` (`testpaths = ["tests/python"]`, `pythonpath = ["."]`)
     6. `python3 scripts/ops/verify_gates.py` *(invoked on **stock** system `python3`, proving the gate runner stays 100% stdlib-only)*
-    7. `node --check web/server.js && node --check web/app.js && node tests/web/check_summary_contract.js`
-  - `dotnet` (`ubuntu-latest`, .NET `10.0.x`):
-    8. `dotnet test --nologo`
+    7. `node --check web/server.js && node --check web/app.js && node tests/web/check_summary_contract.js && node tests/web/test_portfolio_reconciliation.js`
 
 ### 4.2 Ten Cross-Layer Gates in [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py)
 

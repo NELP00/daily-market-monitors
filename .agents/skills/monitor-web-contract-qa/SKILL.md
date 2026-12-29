@@ -1,6 +1,6 @@
 ---
 name: monitor-web-contract-qa
-description: Cross-layer QA verification runbook for validating Markdown-to-dashboard regex contracts, SVG allowlists, .gitignore CSV allowlists, cron schedules, dependency allowlist, and Python/Node/.NET test suites before merging.
+description: Cross-layer QA verification runbook for validating Markdown-to-dashboard regex contracts, SVG allowlists, .gitignore CSV allowlists, cron schedules, dependency allowlist, and Python/Node test suites before merging.
 ---
 # Cross-Layer Contract & Regression QA Runbook
 
@@ -17,7 +17,7 @@ uv run pytest -v
 python3 scripts/ops/verify_gates.py             # add --strict-reports once every monitor has re-run since a format change
 node --check web/server.js && node --check web/app.js
 node tests/web/check_summary_contract.js        # executes the REAL extractSummaryMetrics sliced from web/server.js
-dotnet test --nologo                            # only when src/ or tests/IbkrPortfolioAnalyzer.Tests/ changed
+node tests/web/test_portfolio_reconciliation.js # client-side IBKR CSV reconciliation & PM compliance suite
 ```
 
 The same commands run in CI (`.github/workflows/ci.yml`) on every PR and non-data push to `main`.

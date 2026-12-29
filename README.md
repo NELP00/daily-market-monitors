@@ -44,14 +44,12 @@ scripts/
 tests/
   python/     # Shared helper & gate tests + monitors/ unit tests (pytest)
   web/        # check_summary_contract.js (real extractSummaryMetrics vs data/reports/)
-  IbkrPortfolioAnalyzer.Tests/   # C# / .NET unit tests
 docs/
   README.md   # Full architecture & domain spec index
   architecture/                  # Cross-cutting workflow loops & runtime specs
   specs/{ai-credit,positioning,stock}/
 data/         # Bot-owned CSV histories, SVG charts, watchlist.json & reports/
 web/          # Zero-dep Node.js 22 dashboard (Cloud Run Starter Tier)
-src/          # C# / .NET core portfolio analyzer & IBKR TWS client (low priority / maintenance mode)
 playbooks/    # Manual Gemini playbooks & Google Sheets comps template
 .github/      # Daily monitor workflows, ci.yml & reusable composite actions/
 .agents/skills/                  # Agent runbooks (catalog below)
@@ -71,13 +69,13 @@ free-market-data-sources ─▶ market-monitor-dev ───▶ institutional-re
 | **Data** | [`free-market-data-sources`](./.agents/skills/free-market-data-sources/SKILL.md) | Verified `$0` cloud-IP endpoints (CBOE, U.S. Treasury, NY Fed, CFTC, FINRA TRACE, CISA KEV, SEC EDGAR, Kalshi, Polymarket, Finviz batch, optional Tauric API) and blocked-source list. |
 | **Build** | [`market-monitor-dev`](./.agents/skills/market-monitor-dev/SKILL.md) | Shared `scripts/common/` + `scripts/templates/` architecture, locked `uv` dependency allowlist, composite actions, report publishing, CSV `.gitignore` allowlisting, SVG charts, staggered crons, and mandatory **Coverage Boundary** section. |
 | **Audit** | [`institutional-report-auditor`](./.agents/skills/institutional-report-auditor/SKILL.md) | Read-only 5-gate buy-side PM review (relative benchmarks, flow convexity, data hygiene, sizing transmission, and blocking **Gate 5: Free-vs-Paid Coverage Boundary**). |
-| **QA** | [`monitor-web-contract-qa`](./.agents/skills/monitor-web-contract-qa/SKILL.md) | Pre-merge cross-layer verification of Markdown-to-dashboard regexes, SVG/CSV allowlists, `Coverage Boundary` gate, push-retry workflow check, dependency allowlist, and Python/Node/.NET tests — all driven by [`scripts/ops/verify_gates.py`](./scripts/ops/verify_gates.py) and [`tests/web/check_summary_contract.js`](./tests/web/check_summary_contract.js). |
+| **QA** | [`monitor-web-contract-qa`](./.agents/skills/monitor-web-contract-qa/SKILL.md) | Pre-merge cross-layer verification of Markdown-to-dashboard regexes, SVG/CSV allowlists, `Coverage Boundary` gate, push-retry workflow check, dependency allowlist, and Python/Node tests — all driven by [`scripts/ops/verify_gates.py`](./scripts/ops/verify_gates.py) and [`tests/web/check_summary_contract.js`](./tests/web/check_summary_contract.js). |
 | **Deploy** | [`dashboard-wire-and-deploy`](./.agents/skills/dashboard-wire-and-deploy/SKILL.md) | 7-point `web/server.js` + `web/app.js` integration (Node.js 22 built-ins, 100% client-side IBKR CSV) and Cloud Run Starter Tier deploy (`--no-build --run-upload`). |
 | **Docs** | [`playbooks-and-gemini-briefs`](./.agents/skills/playbooks-and-gemini-briefs/SKILL.md) | Syncing `playbooks/`, `README.md`, `/brief/<hub>` endpoints, and Google Sheets URLs. |
-| **Parallel** | [`swarm-repo-workflow`](./.agents/skills/swarm-repo-workflow/SKILL.md) | File-ownership boundaries and handoff gates for parallel `/swarm` agent runs across `scripts/`, `web/`, `docs/`, and `src/`. |
+| **Parallel** | [`swarm-repo-workflow`](./.agents/skills/swarm-repo-workflow/SKILL.md) | File-ownership boundaries and handoff gates for parallel `/swarm` agent runs across `scripts/`, `web/`, and `docs/`. |
 
-- **Dependency Policy Invariants:** Locked Python 3.12 allowlist via `pyproject.toml` + `uv.lock` (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`) for `scripts/` (`scripts/ops/verify_gates.py` remains stdlib-only); Node.js 22 built-ins only (`web/`); C#/.NET core (`src/IbkrPortfolioAnalyzer/`).
-- **Specifications Index:** Full index in [`docs/README.md`](./docs/README.md) — covering [PM Decision Framework (`v1.1`)](./docs/specs/pm-decision-framework.md), [`architecture/workflow-loops-and-architecture-spec.md`](./docs/architecture/workflow-loops-and-architecture-spec.md) (`v1.0`), [AI Credit (`v3`)](./docs/specs/ai-credit/architecture-provenance.md), [Positioning (`v4`)](./docs/specs/positioning/architecture-provenance.md), and [Stocks Watchlist (`v3`/`v4`)](./docs/specs/stock/architecture-provenance.md).
+- **Dependency Policy Invariants:** Locked Python 3.12 allowlist via `pyproject.toml` + `uv.lock` (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`) for `scripts/` (`scripts/ops/verify_gates.py` remains stdlib-only); Node.js 22 built-ins only (`web/`).
+- **Specifications Index:** Full index in [`docs/README.md`](./docs/README.md) — covering [PM Decision Framework (`v1.3`)](./docs/specs/pm-decision-framework.md), [`architecture/workflow-loops-and-architecture-spec.md`](./docs/architecture/workflow-loops-and-architecture-spec.md) (`v1.0`), [AI Credit (`v3`)](./docs/specs/ai-credit/architecture-provenance.md), [Positioning (`v4`)](./docs/specs/positioning/architecture-provenance.md), and [Stocks Watchlist (`v3`/`v4`)](./docs/specs/stock/architecture-provenance.md).
 
 ```bash
 # Full verification (also runs in CI: .github/workflows/ci.yml)
@@ -88,7 +86,7 @@ uv run mypy scripts/common scripts/ops
 uv run pytest -v
 python3 scripts/ops/verify_gates.py      # Coverage Boundary, CSV allowlist, SVG chain, crons + push-retry, dependency-policy, secrets, skills catalog, /brief hubs, AGENTS.md drift
 node --check web/server.js && node --check web/app.js && node tests/web/check_summary_contract.js
-dotnet test --nologo
+node tests/web/test_portfolio_reconciliation.js
 ```
 
 ---

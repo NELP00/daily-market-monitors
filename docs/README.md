@@ -14,7 +14,7 @@ Normative architecture docs and domain-level institutional specifications for **
 
 | Document | Scope |
 | :--- | :--- |
-| [`pm-decision-framework.md`](./specs/pm-decision-framework.md) | Normative cross-monitor decision spec (`v1.1`): low-frequency long-biased thematic pod scope, 5-level waterfall, `min()` conflict precedence, book/theme/vol-normalized `% NAV` budgets, asymmetric hysteresis, trade lifecycle/stops, dual-scale client-side IBKR reconciliation, live worked trace & `INV-PM-1..10` |
+| [`pm-decision-framework.md`](./specs/pm-decision-framework.md) | Normative cross-monitor decision spec (`v1.3`): low-frequency long-biased thematic pod scope, 5-level waterfall, `min()` conflict precedence, book/theme/vol-normalized `% NAV` budgets, asymmetric hysteresis, trade lifecycle/stops, client-side IBKR reconciliation, live worked trace & `INV-PM-1..10` |
 
 ## Domain Specifications (`docs/specs/`)
 

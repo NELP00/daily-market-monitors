@@ -8,7 +8,6 @@ Project-level instructions automatically discovered by Antigravity, `/swarm` wor
 | :--- | :--- | :--- | :--- |
 | **Daily Monitors** | `scripts/monitors/`, `scripts/common/`, `scripts/ops/`, `scripts/templates/`, `.github/workflows/*.yml`, `.github/actions/` | Python 3.12 + locked `uv` allowlist (`pyproject.toml`, `uv.lock`) | Curated runtime deps only (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`). `scripts/ops/verify_gates.py` stays **stdlib only**. Publish reports via `scripts/ops/publish_report.py` to `data/reports/`. |
 | **Web Dashboard** | `web/` (`server.js`, `app.js`, `index.html`, `styles.css`) | Node.js 22 **built-ins only** | Zero runtime `npm` dependencies. **IBKR CSV Portfolio Analyzer must remain 100% client-side** (never transmit brokerage CSVs to any server). |
-| **Core Analyzer** | `src/IbkrPortfolioAnalyzer/`, `tests/IbkrPortfolioAnalyzer.Tests/` | C# / .NET | Keep models, IBKR CSV parsing, and unit tests aligned with client-side logic. |
 | **Published Data** | `data/reports/`, `data/*.csv`, `data/*.svg`, `data/watchlist.json` | Static artifacts | Dashboard reads `raw.githubusercontent.com/.../main/data/reports/` to avoid GitHub API rate limits. |
 
 Cross-cutting rules (Coverage Boundary, cron window/HKT mirror, CSV allowlist, and `[skip ci]`/push-retry are enforced by `scripts/ops/verify_gates.py` and CI; the rest rely on you):
@@ -52,9 +51,6 @@ python3 scripts/ops/verify_gates.py
 node --check web/server.js && node --check web/app.js
 node tests/web/check_summary_contract.js
 node tests/web/test_portfolio_reconciliation.js
-
-# C# unit tests
-dotnet test --nologo
 ```
 
 Local run / dry-run helpers (not gates):
@@ -83,6 +79,5 @@ When coordinating parallel agents with `/swarm`, keep edits disjoint across thes
 - **`monitors` worker:** `scripts/monitors/**`, `scripts/common/**`, `scripts/ops/**`, `scripts/templates/**`, `tests/python/**`, `pyproject.toml`, `uv.lock`, `.github/workflows/*.yml`, `.github/actions/**`, `.gitignore`, `data/*`
 - **`web` worker:** `web/index.html`, `web/app.js`, `web/styles.css`, `web/server.js`, `tests/web/check_summary_contract.js`
 - **`docs` worker:** `playbooks/**`, `docs/**`, `README.md`, `DEPLOY.md`
-- **`csharp` worker:** `src/IbkrPortfolioAnalyzer/**`, `tests/IbkrPortfolioAnalyzer.Tests/**`
 - **Coordinator only (not delegated to parallel workers):** `AGENTS.md`, `.agents/skills/**` — these define the contracts every worker follows, so change them serially.
 - **`auditor` / `qa` verifiers (read-only):** Run `institutional-report-auditor` and `monitor-web-contract-qa` gates before merging.
