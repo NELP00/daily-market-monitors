@@ -9,6 +9,12 @@ Normative architecture docs and domain-level institutional specifications for **
 | [`clean-architecture-and-code-standards.md`](./architecture/clean-architecture-and-code-standards.md) | 4-ring Clean Architecture dependency rule (L0–L3), module ownership matrix, Clean Code standards, ADRs (`ADR-01..03`), `INV-CA-1..6` & peer-review checklist |
 | [`workflow-loops-and-architecture-spec.md`](./architecture/workflow-loops-and-architecture-spec.md) | Daily cron/composite-action loop, layered `scripts/common/` `httpx`+`tenacity`+Pydantic+`bs4`+Jinja2 pipeline, CI quality-gate loop (10 gates), `dependency-policy` allowlist, FMEA & traceability |
 
+## Portfolio-Level PM & Trader Decision Governance
+
+| Document | Scope |
+| :--- | :--- |
+| [`pm-decision-framework.md`](./specs/pm-decision-framework.md) | Normative cross-monitor decision spec (`v1.1`): low-frequency long-biased thematic pod scope, 5-level waterfall, `min()` conflict precedence, book/theme/vol-normalized `% NAV` budgets, asymmetric hysteresis, trade lifecycle/stops, dual-scale client-side IBKR reconciliation, live worked trace & `INV-PM-1..10` |
+
 ## Domain Specifications (`docs/specs/`)
 
 ### AI Credit Stress (`v4.1`) — [`scripts/monitors/monitor_ai_credit.py`](../scripts/monitors/monitor_ai_credit.py)

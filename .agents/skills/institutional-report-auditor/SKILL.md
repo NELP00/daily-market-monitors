@@ -7,6 +7,8 @@ description: Read-only buy-side PM audit rubric for reviewing any daily market m
 
 Use this skill as a **read-only reviewer** (or QA subagent) whenever a new daily monitor is built or an existing monitor is upgraded. Audit both the **generated Markdown report (`data/reports/<id>.md`)** and the **source script (`scripts/monitors/monitor_*.py`)**.
 
+> **Target Mandate Scope:** Audit every monitor for a **low-frequency, long-biased thematic pod** (EOD cadence, multi-week to multi-quarter holding horizon — see `docs/specs/pm-decision-framework.md`). Focus on multi-day/multi-quarter thesis, credit, macro, and sizing transmission rather than treating missing HFT/intraday microstructure as defects (while still disclosing those blind spots honestly in Gate 5).
+
 ## Five Mandatory Buy-Side Audit Gates
 
 ### Gate 1: Relative Benchmark & Driver Decomposition

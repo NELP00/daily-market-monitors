@@ -2,6 +2,8 @@
 
 Agent-powered institutional daily market intelligence — built and maintained with AI coding agents ([`AGENTS.md`](./AGENTS.md), [`.agents/skills/`](./.agents/skills)), automated via **GitHub Actions** (Python 3.12 + locked `uv` allowlist), and served on **Google Cloud Run** (**[daily-market-monitors.cloud.run](https://daily-market-monitors.cloud.run)**).
 
+> **Target Desk & Mandate:** Built for a **low-frequency, long-biased thematic pod** (EOD `06:20 HKT` cadence, multi-week to multi-quarter holding horizon, concentrated thematic longs with cash/ETF/options risk overlays — not intraday, HFT, or tight-stop market-neutral trading). See the normative [Portfolio-Level PM & Trader Decision Specification](./docs/specs/pm-decision-framework.md).
+
 ---
 
 ## 1. Automated Daily Monitors (HKT Schedule)
@@ -75,7 +77,7 @@ free-market-data-sources ─▶ market-monitor-dev ───▶ institutional-re
 | **Parallel** | [`swarm-repo-workflow`](./.agents/skills/swarm-repo-workflow/SKILL.md) | File-ownership boundaries and handoff gates for parallel `/swarm` agent runs across `scripts/`, `web/`, `docs/`, and `src/`. |
 
 - **Dependency Policy Invariants:** Locked Python 3.12 allowlist via `pyproject.toml` + `uv.lock` (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`) for `scripts/` (`scripts/ops/verify_gates.py` remains stdlib-only); Node.js 22 built-ins only (`web/`); C#/.NET core (`src/IbkrPortfolioAnalyzer/`).
-- **Specifications Index:** Full index in [`docs/README.md`](./docs/README.md) — covering [`architecture/workflow-loops-and-architecture-spec.md`](./docs/architecture/workflow-loops-and-architecture-spec.md) (`v1.0`), [AI Credit (`v3`)](./docs/specs/ai-credit/architecture-provenance.md), [Positioning (`v4`)](./docs/specs/positioning/architecture-provenance.md), and [Stocks Watchlist (`v3`/`v4`)](./docs/specs/stock/architecture-provenance.md).
+- **Specifications Index:** Full index in [`docs/README.md`](./docs/README.md) — covering [PM Decision Framework (`v1.1`)](./docs/specs/pm-decision-framework.md), [`architecture/workflow-loops-and-architecture-spec.md`](./docs/architecture/workflow-loops-and-architecture-spec.md) (`v1.0`), [AI Credit (`v3`)](./docs/specs/ai-credit/architecture-provenance.md), [Positioning (`v4`)](./docs/specs/positioning/architecture-provenance.md), and [Stocks Watchlist (`v3`/`v4`)](./docs/specs/stock/architecture-provenance.md).
 
 ```bash
 # Full verification (also runs in CI: .github/workflows/ci.yml)
