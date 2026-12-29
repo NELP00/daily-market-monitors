@@ -1,61 +1,121 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 390" width="880" height="390" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
-  <rect width="880" height="390" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
-  <text x="62" y="28" fill="#f8fafc" font-size="16" font-weight="700">Cloud GPU Rental Market Index Trend ($/GPU-hr)</text>
-  <text x="62" y="44" fill="#94a3b8" font-size="11">Window: 2025-01 to 2026-12-29 (26 pts) · On-Demand SXM Index (13–20+ Clouds) vs. Nebius</text>
-  <line x1="62" y1="338.0" x2="670" y2="338.0" stroke="#1e293b" stroke-width="1"/>
-  <text x="52" y="342.0" fill="#94a3b8" font-size="11" text-anchor="end">$0</text>
-  <line x1="62" y1="281.6" x2="670" y2="281.6" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
-  <text x="52" y="285.6" fill="#94a3b8" font-size="11" text-anchor="end">$2</text>
-  <line x1="62" y1="225.2" x2="670" y2="225.2" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
-  <text x="52" y="229.2" fill="#94a3b8" font-size="11" text-anchor="end">$5</text>
-  <line x1="62" y1="168.8" x2="670" y2="168.8" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
-  <text x="52" y="172.8" fill="#94a3b8" font-size="11" text-anchor="end">$7</text>
-  <line x1="62" y1="112.4" x2="670" y2="112.4" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
-  <text x="52" y="116.4" fill="#94a3b8" font-size="11" text-anchor="end">$10</text>
-  <line x1="62" y1="56.0" x2="670" y2="56.0" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
-  <text x="52" y="60.0" fill="#94a3b8" font-size="11" text-anchor="end">$12</text>
-  <line x1="62" y1="56" x2="62" y2="338" stroke="#334155" stroke-width="1.2"/>
-  <line x1="62" y1="338" x2="670" y2="338" stroke="#334155" stroke-width="1.2"/>
-  <line x1="62.0" y1="338" x2="62.0" y2="343" stroke="#475569" stroke-width="1"/>
-  <text x="62.0" y="358" fill="#94a3b8" font-size="11" text-anchor="middle">Jan '25</text>
-  <line x1="183.6" y1="338" x2="183.6" y2="343" stroke="#475569" stroke-width="1"/>
-  <text x="183.6" y="358" fill="#94a3b8" font-size="11" text-anchor="middle">Jun '25</text>
-  <line x1="305.2" y1="338" x2="305.2" y2="343" stroke="#475569" stroke-width="1"/>
-  <text x="305.2" y="358" fill="#94a3b8" font-size="11" text-anchor="middle">Nov '25</text>
-  <line x1="426.8" y1="338" x2="426.8" y2="343" stroke="#475569" stroke-width="1"/>
-  <text x="426.8" y="358" fill="#94a3b8" font-size="11" text-anchor="middle">Apr '26</text>
-  <line x1="548.4" y1="338" x2="548.4" y2="343" stroke="#475569" stroke-width="1"/>
-  <text x="548.4" y="358" fill="#94a3b8" font-size="11" text-anchor="middle">Sep '26</text>
-  <line x1="670.0" y1="338" x2="670.0" y2="343" stroke="#475569" stroke-width="1"/>
-  <text x="670.0" y="358" fill="#94a3b8" font-size="11" text-anchor="middle">Dec 29</text>
-  <text x="688" y="66" fill="#94a3b8" font-size="10" font-weight="600">MARKET INDEX (vs NEBIUS)</text>
-  <polyline fill="none" stroke="#a78bfa" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="451.1,151.2 475.4,136.1 499.8,137.1 524.1,134.3 548.4,134.3 572.7,118.3 597.0,95.7 621.4,92.2 645.7,86.1 670.0,86.8"/>
-  <circle cx="670.0" cy="86.8" r="4.0" fill="#a78bfa" stroke="#f8fafc" stroke-width="1.2"/>
-  <polygon points="670.0,110.2 674.5,114.8 670.0,119.2 665.5,114.8" fill="#0f172a" stroke="#a78bfa" stroke-width="1.8"/>
-  <line x1="688" y1="92" x2="706" y2="92" stroke="#a78bfa" stroke-width="2.6"/>
-  <text x="712" y="96" fill="#f8fafc" font-size="12" font-weight="700">B300</text>
-  <text x="864" y="96" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$10.69</text>
-  <text x="712" y="111" fill="#94a3b8" font-size="10">Nebius: $9.50 <tspan fill="#34d399">(-11.1%)</tspan></text>
-  <polyline fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="183.6,178.7 207.9,189.2 232.2,197.0 256.6,193.7 280.9,201.9 305.2,201.5 329.5,201.5 353.8,199.1 378.2,196.8 402.5,197.9 426.8,184.8 451.1,179.8 475.4,165.3 499.8,169.0 524.1,165.5 548.4,163.2 572.7,161.8 597.0,153.8 621.4,142.7 645.7,140.4 670.0,140.1"/>
-  <circle cx="670.0" cy="140.1" r="4.0" fill="#38bdf8" stroke="#f8fafc" stroke-width="1.2"/>
-  <polygon points="670.0,133.8 674.5,138.2 670.0,142.8 665.5,138.2" fill="#0f172a" stroke="#38bdf8" stroke-width="1.8"/>
-  <line x1="688" y1="134" x2="706" y2="134" stroke="#38bdf8" stroke-width="2.6"/>
-  <text x="712" y="138" fill="#f8fafc" font-size="12" font-weight="700">B200</text>
-  <text x="864" y="138" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$8.42</text>
-  <text x="712" y="153" fill="#94a3b8" font-size="10">Nebius: $8.50 <tspan fill="#f59e0b">(+1.0%)</tspan></text>
-  <polyline fill="none" stroke="#34d399" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="62.0,226.6 110.6,226.6 135.0,230.8 159.3,229.7 183.6,234.8 207.9,239.8 232.2,241.9 256.6,240.9 280.9,241.4 305.2,241.7 329.5,241.7 353.8,240.5 378.2,235.5 402.5,238.8 426.8,237.7 451.1,234.1 475.4,225.4 499.8,225.7 524.1,221.9 548.4,220.0 572.7,222.1 597.0,213.2 621.4,205.7 645.7,205.9 670.0,206.6"/>
-  <circle cx="670.0" cy="206.6" r="4.0" fill="#34d399" stroke="#f8fafc" stroke-width="1.2"/>
-  <polygon points="670.0,206.6 674.5,211.1 670.0,215.6 665.5,211.1" fill="#0f172a" stroke="#34d399" stroke-width="1.8"/>
-  <line x1="688" y1="176" x2="706" y2="176" stroke="#34d399" stroke-width="2.6"/>
-  <text x="712" y="180" fill="#f8fafc" font-size="12" font-weight="700">H200</text>
-  <text x="864" y="180" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$5.59</text>
-  <text x="712" y="195" fill="#94a3b8" font-size="10">Nebius: $5.40 <tspan fill="#34d399">(-3.4%)</tspan></text>
-  <polyline fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="62.0,248.7 86.3,250.1 110.6,251.5 135.0,252.0 159.3,252.9 183.6,256.7 207.9,257.4 232.2,258.8 256.6,260.2 280.9,260.4 305.2,261.4 329.5,260.9 353.8,260.9 378.2,260.9 402.5,260.4 426.8,258.3 451.1,253.6 475.4,247.8 499.8,248.5 524.1,245.6 548.4,244.9 572.7,245.4 597.0,244.9 621.4,238.1 645.7,238.1 670.0,238.1"/>
-  <circle cx="670.0" cy="238.1" r="4.0" fill="#fbbf24" stroke="#f8fafc" stroke-width="1.2"/>
-  <polygon points="670.0,227.8 674.5,232.2 670.0,236.8 665.5,232.2" fill="#0f172a" stroke="#fbbf24" stroke-width="1.8"/>
-  <line x1="688" y1="218" x2="706" y2="218" stroke="#fbbf24" stroke-width="2.6"/>
-  <text x="712" y="222" fill="#f8fafc" font-size="12" font-weight="700">H100</text>
-  <text x="864" y="222" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$4.25</text>
-  <text x="712" y="237" fill="#94a3b8" font-size="10">Nebius: $4.50 <tspan fill="#f59e0b">(+5.9%)</tspan></text>
-  <text x="366.0" y="378" fill="#64748b" font-size="11" text-anchor="middle">Lines: Gloom Public GPU Index (monthly backfill + daily) · Diamonds: Nebius On-Demand today</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 640" width="920" height="640" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <rect width="920" height="640" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
+  <text x="62" y="26" fill="#f8fafc" font-size="16" font-weight="700">Ornn OCPI 90-Day Transacted GPU Clearing Trend ($/GPU-hr)</text>
+  <text x="62" y="43" fill="#94a3b8" font-size="11">Window: 2026-09-30 to 2026-12-28 (90d settled trades) · Diamonds: Nebius OD today</text>
+  <line x1="62" y1="292.0" x2="662" y2="292.0" stroke="#1e293b" stroke-width="1"/>
+  <text x="52" y="296.0" fill="#94a3b8" font-size="11" text-anchor="end">$0</text>
+  <line x1="62" y1="244.8" x2="662" y2="244.8" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="52" y="248.8" fill="#94a3b8" font-size="11" text-anchor="end">$3</text>
+  <line x1="62" y1="197.6" x2="662" y2="197.6" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="52" y="201.6" fill="#94a3b8" font-size="11" text-anchor="end">$6</text>
+  <line x1="62" y1="150.4" x2="662" y2="150.4" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="52" y="154.4" fill="#94a3b8" font-size="11" text-anchor="end">$10</text>
+  <line x1="62" y1="103.2" x2="662" y2="103.2" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="52" y="107.2" fill="#94a3b8" font-size="11" text-anchor="end">$13</text>
+  <line x1="62" y1="56.0" x2="662" y2="56.0" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="52" y="60.0" fill="#94a3b8" font-size="11" text-anchor="end">$16</text>
+  <line x1="62" y1="56" x2="62" y2="292" stroke="#334155" stroke-width="1.2"/>
+  <line x1="62" y1="292" x2="662" y2="292" stroke="#334155" stroke-width="1.2"/>
+  <line x1="62.0" y1="292" x2="62.0" y2="297" stroke="#475569" stroke-width="1"/>
+  <text x="62.0" y="312" fill="#94a3b8" font-size="11" text-anchor="middle">Sep 30</text>
+  <line x1="183.3" y1="292" x2="183.3" y2="297" stroke="#475569" stroke-width="1"/>
+  <text x="183.3" y="312" fill="#94a3b8" font-size="11" text-anchor="middle">Oct 18</text>
+  <line x1="304.7" y1="292" x2="304.7" y2="297" stroke="#475569" stroke-width="1"/>
+  <text x="304.7" y="312" fill="#94a3b8" font-size="11" text-anchor="middle">Nov 05</text>
+  <line x1="419.3" y1="292" x2="419.3" y2="297" stroke="#475569" stroke-width="1"/>
+  <text x="419.3" y="312" fill="#94a3b8" font-size="11" text-anchor="middle">Nov 22</text>
+  <line x1="540.7" y1="292" x2="540.7" y2="297" stroke="#475569" stroke-width="1"/>
+  <text x="540.7" y="312" fill="#94a3b8" font-size="11" text-anchor="middle">Dec 10</text>
+  <line x1="662.0" y1="292" x2="662.0" y2="297" stroke="#475569" stroke-width="1"/>
+  <text x="662.0" y="312" fill="#94a3b8" font-size="11" text-anchor="middle">Dec 28</text>
+  <text x="680" y="68" fill="#94a3b8" font-size="10" font-weight="600">ORNN OCPI (1D / 1W / 1M)</text>
+  <polyline fill="none" stroke="#a78bfa" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="62.0,111.0 68.7,108.4 75.5,106.3 82.2,129.2 89.0,126.7 95.7,114.9 102.4,98.3 109.2,100.1 115.9,100.7 122.7,99.7 129.4,91.5 136.2,88.3 142.9,82.1 149.6,88.0 156.4,106.0 163.1,110.4 169.9,118.8 176.6,124.4 183.3,127.2 190.1,122.8 196.8,122.5 203.6,132.1 210.3,122.5 217.1,125.5 223.8,123.4 230.5,119.6 237.3,119.3 244.0,109.1 250.8,100.2 257.5,100.2 264.2,102.6 271.0,110.4 277.7,112.9 284.5,108.5 291.2,108.7 298.0,107.6 304.7,108.5 311.4,97.9 318.2,98.8 324.9,109.1 331.7,109.5 338.4,122.4 345.1,148.9 351.9,145.5 358.6,136.8 365.4,132.4 372.1,131.4 378.9,126.4 385.6,125.3 392.3,120.0 399.1,120.0 405.8,121.0 412.6,122.2 419.3,123.0 426.0,126.9 432.8,131.7 439.5,132.3 446.3,131.4 453.0,131.7 459.8,132.8 466.5,133.9 473.2,132.6 480.0,134.0 486.7,133.3 493.5,133.7 500.2,133.6 506.9,135.2 513.7,137.9 520.4,136.2 527.2,134.6 533.9,133.9 540.7,130.0 547.4,130.8 554.1,133.3 560.9,134.0 567.6,135.8 574.4,139.3 581.1,141.8 587.8,141.4 594.6,141.4 601.3,140.5 608.1,139.2 614.8,143.2 621.6,136.1 628.3,143.0 635.0,144.6 641.8,146.1 648.5,148.0 655.3,148.9 662.0,148.2"/>
+  <circle cx="662.0" cy="148.2" r="4.0" fill="#a78bfa" stroke="#f8fafc" stroke-width="1.2"/>
+  <polygon points="662.0,147.4 666.5,151.9 662.0,156.4 657.5,151.9" fill="#0f172a" stroke="#a78bfa" stroke-width="1.8"/>
+  <line x1="680" y1="94" x2="698" y2="94" stroke="#a78bfa" stroke-width="2.6"/>
+  <text x="704" y="98" fill="#f8fafc" font-size="12" font-weight="700">B300</text>
+  <text x="904" y="98" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$9.75</text>
+  <text x="704" y="113" fill="#94a3b8" font-size="9.5">1D +0.5% · 1W -3.4% · 1M <tspan fill="#f87171" font-weight="600">-9.6%</tspan></text>
+  <polyline fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="62.0,173.3 68.7,175.3 75.5,175.8 82.2,176.9 89.0,179.6 95.7,180.6 102.4,180.3 109.2,181.1 115.9,181.2 122.7,181.8 129.4,180.9 136.2,183.1 142.9,182.1 149.6,175.5 156.4,175.6 163.1,175.0 169.9,169.6 176.6,166.5 183.3,166.8 190.1,168.0 196.8,156.9 203.6,153.8 210.3,153.5 217.1,150.5 223.8,150.7 230.5,148.0 237.3,148.6 244.0,148.9 250.8,146.7 257.5,146.9 264.2,147.9 271.0,151.3 277.7,152.8 284.5,153.2 291.2,153.2 298.0,152.6 304.7,152.5 311.4,151.4 318.2,146.3 324.9,145.4 331.7,146.0 338.4,146.0 345.1,146.9 351.9,147.7 358.6,148.6 365.4,149.5 372.1,149.5 378.9,148.9 385.6,152.9 392.3,156.2 399.1,156.7 405.8,157.8 412.6,157.9 419.3,158.1 426.0,158.4 432.8,158.2 439.5,148.0 446.3,147.7 453.0,149.8 459.8,151.4 466.5,152.0 473.2,155.6 480.0,160.0 486.7,160.4 493.5,162.6 500.2,163.5 506.9,164.7 513.7,165.2 520.4,164.1 527.2,163.8 533.9,164.9 540.7,165.7 547.4,165.7 554.1,165.6 560.9,166.2 567.6,166.6 574.4,166.3 581.1,167.2 587.8,168.8 594.6,172.1 601.3,174.3 608.1,175.9 614.8,176.4 621.6,176.1 628.3,175.9 635.0,176.8 641.8,177.2 648.5,177.5 655.3,177.8 662.0,178.0"/>
+  <circle cx="662.0" cy="178.0" r="4.0" fill="#38bdf8" stroke="#f8fafc" stroke-width="1.2"/>
+  <polygon points="662.0,162.1 666.5,166.6 662.0,171.1 657.5,166.6" fill="#0f172a" stroke="#38bdf8" stroke-width="1.8"/>
+  <line x1="680" y1="144" x2="698" y2="144" stroke="#38bdf8" stroke-width="2.6"/>
+  <text x="704" y="148" fill="#f8fafc" font-size="12" font-weight="700">B200</text>
+  <text x="904" y="148" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$7.73</text>
+  <text x="704" y="163" fill="#94a3b8" font-size="9.5">1D -0.1% · 1W -1.4% · 1M <tspan fill="#f87171" font-weight="600">-18.9%</tspan></text>
+  <polyline fill="none" stroke="#34d399" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="62.0,207.6 68.7,202.9 75.5,198.9 82.2,206.2 89.0,212.1 95.7,215.7 102.4,217.2 109.2,212.1 115.9,207.5 122.7,208.2 129.4,203.4 136.2,212.9 142.9,215.2 149.6,207.0 156.4,199.4 163.1,196.3 169.9,197.6 176.6,198.8 183.3,198.2 190.1,199.5 196.8,202.6 203.6,205.0 210.3,203.6 217.1,206.4 223.8,198.9 230.5,199.2 237.3,200.4 244.0,195.2 250.8,196.9 257.5,207.8 264.2,211.0 271.0,208.8 277.7,200.4 284.5,187.0 291.2,184.2 298.0,197.7 304.7,196.9 311.4,191.0 318.2,195.1 324.9,191.4 331.7,186.2 338.4,185.2 345.1,177.7 351.9,187.0 358.6,192.7 365.4,194.7 372.1,199.4 378.9,196.0 385.6,194.9 392.3,187.1 399.1,197.6 405.8,201.4 412.6,203.5 419.3,206.6 426.0,201.7 432.8,195.7 439.5,193.3 446.3,191.8 453.0,192.0 459.8,186.8 466.5,186.5 473.2,193.2 480.0,192.3 486.7,193.3 493.5,197.0 500.2,202.5 506.9,203.9 513.7,204.7 520.4,206.3 527.2,201.4 533.9,195.5 540.7,195.4 547.4,203.9 554.1,209.3 560.9,207.5 567.6,208.7 574.4,215.3 581.1,217.7 587.8,219.0 594.6,219.1 601.3,218.2 608.1,215.2 614.8,223.7 621.6,218.1 628.3,218.4 635.0,223.7 641.8,224.6 648.5,224.2 655.3,218.5 662.0,226.2"/>
+  <circle cx="662.0" cy="226.2" r="4.0" fill="#34d399" stroke="#f8fafc" stroke-width="1.2"/>
+  <polygon points="662.0,207.8 666.5,212.3 662.0,216.8 657.5,212.3" fill="#0f172a" stroke="#34d399" stroke-width="1.8"/>
+  <line x1="680" y1="194" x2="698" y2="194" stroke="#34d399" stroke-width="2.6"/>
+  <text x="704" y="198" fill="#f8fafc" font-size="12" font-weight="700">H200</text>
+  <text x="904" y="198" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$4.46</text>
+  <text x="704" y="213" fill="#94a3b8" font-size="9.5">1D -10.4% · 1W -3.7% · 1M <tspan fill="#f87171" font-weight="600">-37.4%</tspan></text>
+  <polyline fill="none" stroke="#fbbf24" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="62.0,252.3 68.7,247.9 75.5,251.9 82.2,252.2 89.0,255.7 95.7,252.8 102.4,250.1 109.2,250.0 115.9,251.0 122.7,250.0 129.4,252.9 136.2,252.6 142.9,247.8 149.6,244.9 156.4,243.8 163.1,248.8 169.9,250.7 176.6,250.7 183.3,250.6 190.1,247.9 196.8,244.4 203.6,246.3 210.3,246.0 217.1,245.5 223.8,248.8 230.5,245.8 237.3,243.3 244.0,242.9 250.8,248.5 257.5,248.9 264.2,247.3 271.0,247.8 277.7,247.5 284.5,242.1 291.2,239.9 298.0,240.1 304.7,245.8 311.4,243.6 318.2,246.3 324.9,242.3 331.7,243.3 338.4,246.3 345.1,244.1 351.9,242.0 358.6,243.5 365.4,244.9 372.1,246.9 378.9,245.4 385.6,248.9 392.3,248.8 399.1,251.0 405.8,249.2 412.6,249.4 419.3,249.1 426.0,247.3 432.8,245.4 439.5,246.3 446.3,244.9 453.0,246.7 459.8,245.8 466.5,244.8 473.2,245.8 480.0,249.7 486.7,248.0 493.5,248.9 500.2,247.3 506.9,250.1 513.7,250.0 520.4,248.3 527.2,248.0 533.9,249.2 540.7,248.8 547.4,250.7 554.1,247.5 560.9,250.0 567.6,252.0 574.4,251.7 581.1,253.1 587.8,254.8 594.6,254.8 601.3,253.4 608.1,253.2 614.8,250.4 621.6,250.8 628.3,253.9 635.0,252.9 641.8,252.9 648.5,252.8 655.3,252.8 662.0,253.4"/>
+  <circle cx="662.0" cy="253.4" r="4.0" fill="#fbbf24" stroke="#f8fafc" stroke-width="1.2"/>
+  <polygon points="662.0,221.1 666.5,225.6 662.0,230.1 657.5,225.6" fill="#0f172a" stroke="#fbbf24" stroke-width="1.8"/>
+  <line x1="680" y1="244" x2="698" y2="244" stroke="#fbbf24" stroke-width="2.6"/>
+  <text x="704" y="248" fill="#f8fafc" font-size="12" font-weight="700">H100</text>
+  <text x="904" y="248" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$2.62</text>
+  <text x="704" y="263" fill="#94a3b8" font-size="9.5">1D -1.5% · 1W -7.1% · 1M <tspan fill="#f87171" font-weight="600">-16.3%</tspan></text>
+  <line x1="20" y1="330" x2="900" y2="330" stroke="#1e293b" stroke-width="1"/>
+  <text x="62" y="356" fill="#f8fafc" font-size="14" font-weight="700">Gloom Multi-Cloud Posted List Index (Long-Horizon Backdrop)</text>
+  <text x="62" y="372" fill="#94a3b8" font-size="11">Window: 2025-01 to 2026-12-29 (26 pts) · Gloom List Index vs. Ornn OCPI &amp; Nebius</text>
+  <line x1="62" y1="586.0" x2="662" y2="586.0" stroke="#1e293b" stroke-width="1"/>
+  <text x="52" y="590.0" fill="#94a3b8" font-size="11" text-anchor="end">$0</text>
+  <line x1="62" y1="535.0" x2="662" y2="535.0" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="52" y="539.0" fill="#94a3b8" font-size="11" text-anchor="end">$3</text>
+  <line x1="62" y1="484.0" x2="662" y2="484.0" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="52" y="488.0" fill="#94a3b8" font-size="11" text-anchor="end">$6</text>
+  <line x1="62" y1="433.0" x2="662" y2="433.0" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="52" y="437.0" fill="#94a3b8" font-size="11" text-anchor="end">$9</text>
+  <line x1="62" y1="382.0" x2="662" y2="382.0" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="52" y="386.0" fill="#94a3b8" font-size="11" text-anchor="end">$12</text>
+  <line x1="62" y1="382" x2="62" y2="586" stroke="#334155" stroke-width="1.2"/>
+  <line x1="62" y1="586" x2="662" y2="586" stroke="#334155" stroke-width="1.2"/>
+  <line x1="62.0" y1="586" x2="62.0" y2="591" stroke="#475569" stroke-width="1"/>
+  <text x="62.0" y="606" fill="#94a3b8" font-size="11" text-anchor="middle">Jan '25</text>
+  <line x1="182.0" y1="586" x2="182.0" y2="591" stroke="#475569" stroke-width="1"/>
+  <text x="182.0" y="606" fill="#94a3b8" font-size="11" text-anchor="middle">Jun '25</text>
+  <line x1="302.0" y1="586" x2="302.0" y2="591" stroke="#475569" stroke-width="1"/>
+  <text x="302.0" y="606" fill="#94a3b8" font-size="11" text-anchor="middle">Nov '25</text>
+  <line x1="422.0" y1="586" x2="422.0" y2="591" stroke="#475569" stroke-width="1"/>
+  <text x="422.0" y="606" fill="#94a3b8" font-size="11" text-anchor="middle">Apr '26</text>
+  <line x1="542.0" y1="586" x2="542.0" y2="591" stroke="#475569" stroke-width="1"/>
+  <text x="542.0" y="606" fill="#94a3b8" font-size="11" text-anchor="middle">Sep '26</text>
+  <line x1="662.0" y1="586" x2="662.0" y2="591" stroke="#475569" stroke-width="1"/>
+  <text x="662.0" y="606" fill="#94a3b8" font-size="11" text-anchor="middle">Dec 29</text>
+  <text x="680" y="394" fill="#94a3b8" font-size="10" font-weight="600">MARKET INDEX · OCPI · NEBIUS</text>
+  <polyline fill="none" stroke="#a78bfa" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="446.0,450.9 470.0,440.0 494.0,440.6 518.0,438.6 542.0,438.6 566.0,427.1 590.0,410.7 614.0,408.2 638.0,403.8 662.0,404.3"/>
+  <circle cx="662.0" cy="404.3" r="3.8" fill="#a78bfa" stroke="#f8fafc" stroke-width="1.2"/>
+  <rect x="658.4" y="416.6" width="7.2" height="7.2" fill="#0f172a" stroke="#a78bfa" stroke-width="1.8"/>
+  <polygon points="662.0,420.3 666.2,424.5 662.0,428.7 657.8,424.5" fill="#0f172a" stroke="#a78bfa" stroke-width="1.8"/>
+  <line x1="680" y1="420" x2="698" y2="420" stroke="#a78bfa" stroke-width="2.4"/>
+  <text x="704" y="424" fill="#f8fafc" font-size="12" font-weight="700">B300</text>
+  <text x="904" y="424" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$10.69</text>
+  <text x="704" y="439" fill="#94a3b8" font-size="9.5">OCPI $9.75 · NBIS $9.50 <tspan fill="#34d399">(-3%)</tspan></text>
+  <polyline fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="182.0,470.7 206.0,478.4 230.0,484.0 254.0,481.6 278.0,487.6 302.0,487.2 326.0,487.2 350.0,485.5 374.0,483.8 398.0,484.7 422.0,475.2 446.0,471.6 470.0,461.1 494.0,463.8 518.0,461.2 542.0,459.5 566.0,458.5 590.0,452.7 614.0,444.7 638.0,443.0 662.0,442.9"/>
+  <circle cx="662.0" cy="442.9" r="3.8" fill="#38bdf8" stroke="#f8fafc" stroke-width="1.2"/>
+  <rect x="658.4" y="451.0" width="7.2" height="7.2" fill="#0f172a" stroke="#38bdf8" stroke-width="1.8"/>
+  <polygon points="662.0,437.3 666.2,441.5 662.0,445.7 657.8,441.5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.8"/>
+  <line x1="680" y1="464" x2="698" y2="464" stroke="#38bdf8" stroke-width="2.4"/>
+  <text x="704" y="468" fill="#f8fafc" font-size="12" font-weight="700">B200</text>
+  <text x="904" y="468" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$8.42</text>
+  <text x="704" y="483" fill="#94a3b8" font-size="9.5">OCPI $7.73 · NBIS $8.50 <tspan fill="#f59e0b">(+10%)</tspan></text>
+  <polyline fill="none" stroke="#34d399" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="62.0,505.4 110.0,505.4 134.0,508.5 158.0,507.6 182.0,511.4 206.0,514.9 230.0,516.5 254.0,515.8 278.0,516.1 302.0,516.3 326.0,516.3 350.0,515.5 374.0,511.9 398.0,514.3 422.0,513.4 446.0,510.9 470.0,504.6 494.0,504.7 518.0,502.0 542.0,500.7 566.0,502.2 590.0,495.7 614.0,490.3 638.0,490.5 662.0,491.0"/>
+  <circle cx="662.0" cy="491.0" r="3.8" fill="#34d399" stroke="#f8fafc" stroke-width="1.2"/>
+  <rect x="658.4" y="506.6" width="7.2" height="7.2" fill="#0f172a" stroke="#34d399" stroke-width="1.8"/>
+  <polygon points="662.0,490.0 666.2,494.2 662.0,498.4 657.8,494.2" fill="#0f172a" stroke="#34d399" stroke-width="1.8"/>
+  <line x1="680" y1="508" x2="698" y2="508" stroke="#34d399" stroke-width="2.4"/>
+  <text x="704" y="512" fill="#f8fafc" font-size="12" font-weight="700">H200</text>
+  <text x="904" y="512" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$5.59</text>
+  <text x="704" y="527" fill="#94a3b8" font-size="9.5">OCPI $4.46 · NBIS $5.40 <tspan fill="#f59e0b">(+21%)</tspan></text>
+  <polyline fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="62.0,521.4 86.0,522.4 110.0,523.4 134.0,523.8 158.0,524.5 182.0,527.2 206.0,527.7 230.0,528.7 254.0,529.7 278.0,529.9 302.0,530.6 326.0,530.2 350.0,530.2 374.0,530.2 398.0,529.9 422.0,528.4 446.0,525.0 470.0,520.7 494.0,521.2 518.0,519.2 542.0,518.7 566.0,519.0 590.0,518.7 614.0,513.8 638.0,513.8 662.0,513.8"/>
+  <circle cx="662.0" cy="513.8" r="3.8" fill="#fbbf24" stroke="#f8fafc" stroke-width="1.2"/>
+  <rect x="658.4" y="537.9" width="7.2" height="7.2" fill="#0f172a" stroke="#fbbf24" stroke-width="1.8"/>
+  <polygon points="662.0,505.3 666.2,509.5 662.0,513.7 657.8,509.5" fill="#0f172a" stroke="#fbbf24" stroke-width="1.8"/>
+  <line x1="680" y1="552" x2="698" y2="552" stroke="#fbbf24" stroke-width="2.4"/>
+  <text x="704" y="556" fill="#f8fafc" font-size="12" font-weight="700">H100</text>
+  <text x="904" y="556" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">$4.25</text>
+  <text x="704" y="571" fill="#94a3b8" font-size="9.5">OCPI $2.62 · NBIS $4.50 <tspan fill="#f59e0b">(+72%)</tspan></text>
+  <text x="362.0" y="628" fill="#64748b" font-size="11" text-anchor="middle">Top: Ornn OCPI daily transacted settles · Bottom: Gloom list index · Squares: OCPI · Diamonds: Nebius OD</text>
 </svg>
