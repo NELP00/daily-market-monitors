@@ -35,7 +35,7 @@ It is intentionally separate from:
 
 ### 3.2 Exclusion & Noise Filters
 - **`TICKER_EXCLUDE_PATTERNS`:** Rejects Formula 1 / *Race Of Champions* (`EROC`), *Reckitt* / *SpaceX Starship* / *Amazon Leo* (`RKT`), and Belgium/domain collisions (`BE`).
-- **`NOISE_PATTERN`:** Rejects option contract tickers, Yahoo quote/history nav pages, 2x leveraged ETF wrappers, and auto-generated SEO fluff.
+- **`NOISE_PATTERN`:** Rejects option contract tickers, Yahoo quote/history nav pages, 2x leveraged ETF wrappers, auto-generated SEO fluff, and shareholder class-action / law-firm investigation PR spam (`Investigation Alert`, `Shareholder Alert`, `Portnoy`, `Rosen Law`, `Pomerantz`, etc.).
 - **Generic Relevance Guard (`is_headline_relevant`):** Google News RSS items **MUST** match the company core phrase, `(TICKER)` / exchange prefix, or standalone ticker + finance context token.
 
 ---
@@ -59,14 +59,16 @@ It is intentionally separate from:
 ## 5. AI Datacenter & Power Catalyst Tagging & Calibrated Sentiment
 
 ### 5.1 Subject vs. Peer Read-Through Catalyst Tagging (`CATALYST_RULES`, `v4.0`)
-`CATALYST_RULES` classifies headlines across 6 institutional buckets, enriched in `v4.0` for AI Datacenter & Power workflows:
+`CATALYST_RULES` classifies headlines across 7 institutional buckets, enriched in `v4.0` for AI Datacenter & Power workflows:
 - **`EARNINGS`:** earnings, guidance, results, revenue, EPS, ARR, backlog, beat, miss, pre-announcement.
-- **`CAPACITY / DC`:** data center, GPU, Nvidia, Blackwell, `GB200`/`GB300`, `B200`/`B300`, `H200`, megawatt/`MW`, gigawatt/`GW`, power, grid, `FERC`, `ERCOT`, `PJM`, interconnection, behind-the-meter, modular power, fuel cell, solid oxide, turbine, substation, transformer, cluster, capacity.
+- **`CAPACITY / DC`:** data center, GPU, Nvidia, Blackwell, `GB200`/`GB300`, `B200`/`B300`, `H200`, megawatt/`MW`, gigawatt/`GW`, power, grid, `FERC`, `ERCOT`, `PJM`, interconnection, behind-the-meter, modular power, fuel cell, solid oxide, turbine, substation, transformer, cluster, capacity, CoWoS, HBM, ASIC, XPU, NVLink, Tomahawk.
 - **`CONTRACTS`:** contract, deal, partnership, `PPA`, power purchase, hyperscaler, Microsoft, Meta, Google, AWS, Oracle, OpenAI, SpaceX, xAI, CoreWeave, order, backlog, signed, off-take, `48E`/`45Y`/ITC tax credit.
 - **`SOTP / ASSETS`:** Avride, ClickHouse, Toloka, TripleTen, stake, spin-off, sum-of-the-parts, subsidiary, divestiture.
 - **`ANALYST`:** upgrade, downgrade, initiates, price target, overweight, underweight, outperform, buy/sell rating, top pick/idea.
 - **`FINANCING`:** offering, convertible, capped call, senior notes, dilution, secondary, `ATM`, shelf, `S-3`/`F-3`, `424B`, credit facility, debt, financing, lock-up.
+- **`REGULATORY / EXPORT`:** export control/ban/curb/restriction, Commerce Department, `BIS`, tariff, sanction, smuggling/diversion, `DOJ`, antitrust, subpoena, Megaspeed, location verification, China ban/curb, rare earth, chip curb, blacklist, entity list.
 - **Peer Read-Through Separation:** Headlines mentioning a configured peer without the subject ticker/company name are tagged `[PEER READ-THROUGH]` and excluded from subject headline sentiment tallies.
+- **Mega-Cap Primary-Entity Prioritization (`prioritize_catalyst_headlines`):** When `len(recent) > 50` (e.g., `NVDA` news floods), rank primary-entity non-roundup headlines (`tier 3`, matching ticker, company core phrase, or `TICKER_ENTITY_KEYWORDS`) ahead of primary-entity roundups (`tier 2`, `ROUNDUP_HEADLINE_RE`) and peer read-throughs (`tier 1`), dropping tangential `tier 0` noise whenever `>= 3` primary hits exist. Lower-volume tickers (`<= 50`) preserve chronological order unchanged.
 
 ### 5.2 Calibrated Headline Sentiment (`compute_headline_sentiment`)
 - Preserves expanded `BEARISH_WORDS` and `BULLISH_WORDS`, excludes peer read-through items from subject tallies, and appends `Tauric Digest: X+ / Y−` polarity when Tauric digest bullets exist.

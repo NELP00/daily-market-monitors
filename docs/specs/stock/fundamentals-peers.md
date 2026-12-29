@@ -35,7 +35,7 @@ Finviz balance-sheet & cash-flow ratios routinely omit RPO backlog, customer pre
 1. **Valid Forms Only:** Accept only `10-Q`, `10-K`, `20-F`, `10-Q/A`, `10-K/A`, `20-F/A` USD facts (`us-gaap` primary, `ifrs-full` fallback).
 2. **Same-Period Balance Sheet Anchor (Zero Zombie Tag Mixing):**
    - Establish `bs_end` from the latest instant fact of Cash (`CashAndCashEquivalentsAtCarryingValue`, etc.), falling back to `Assets` / `StockholdersEquity`.
-   - **EVERY** other balance-sheet instant metric (`ShortTermInvestments`, `LongTermDebt*`, `ConvertibleDebt*`, `RevenueRemainingPerformanceObligation`, `ContractWithCustomerLiability*`, `OperatingLeaseLiability*`, `AccountsReceivableNetCurrent`, `InventoryNet`) **MUST** match `end == bs_end` strictly. Historical zombie tags from prior years (e.g., 2019 `ShortTermInvestments` or 2021 `ConvertibleDebtNoncurrent`) **MUST NEVER** be mixed into the current balance sheet.
+   - **EVERY** other balance-sheet instant metric (`ShortTermInvestments`, `DebtSecuritiesCurrent`, `LongTermDebt*`, `ConvertibleDebt*`, `RevenueRemainingPerformanceObligation`, `ContractWithCustomerLiability*`, `OperatingLeaseLiability*`, `AccountsReceivableNetCurrent`, `InventoryNet`, `Inventory{RawMaterials,WorkInProcess,FinishedGoods}*`) **MUST** match `end == bs_end` strictly. Historical zombie tags from prior years (e.g., 2019 `ShortTermInvestments` or 2021 `ConvertibleDebtNoncurrent`) **MUST NEVER** be mixed into the current balance sheet.
 3. **Flow Statement Ordering & Anti-Fabrication Rules:**
    - Flow facts require `60 <= (end - start).days <= 380`, preferring `(end_date, duration_days, filed_date, -tag_priority)` so full YTD/FY windows (`9M`/`FY`) take precedence over single-quarter windows and active tags (`ProfitLoss`) supersede retired tags (`NetIncomeLoss`).
    - **Never Fabricate `FCF = OCF`:** Compute `fcf = ocf - abs(capex)` **ONLY** when **both** `ocf` and a tagged `capex` fact exist. When `capex is None` (e.g., `EROC` 9M 2026 where CapEx is not separately tagged in `us-gaap`), leave `fcf = None` and extract `investing_cf` (`NetCashProvidedByUsedInInvestingActivities`) so the report transparently renders `Inv. CF -$30M` instead of fabricating `FCF = OCF`.
@@ -43,7 +43,7 @@ Finviz balance-sheet & cash-flow ratios routinely omit RPO backlog, customer pre
    - **Cash Conversion & CapEx Intensity:** `cash_conversion_pct = (ocf / ni) * 100` (when `ni > 0`; rendered with `⚠️` when `< 60%` and `ni >= $10M`); `capex_intensity_pct = (capex / rev) * 100`; annualized revenue `revenue_ann = rev * (365 / eff_days)`.
 4. **Foreign Private Issuer (`20-F`) Annual Lag Guard (`fpi_annual_lag`):**
    - If `age_days = (ref_date - bs_end).days > 180` OR `form.startswith("20-F")` (e.g., Dutch FPI `NBIS` filing annual `20-F` XBRL only): set `fpi_annual_lag = True`, mark `sec_xbrl` `DEGRADED`, display `_20-F FY YYYY-MM-DD_ ⚠️ _(FPI annual lag)_`, **suppress** `EV/Ann.Sales` override and `<6Q` runway scorecard penalties, and emit the FPI `20-F` Coverage Boundary bullet.
-5. **Rendering (`Audited XBRL & Cash Quality` Row):** Displays period, Cash, Debt/Net Cash (or `Corp LT Debt` for `sector_type == "financials"`), `RPO Backlog`, `Cust. Prepay`, `Lease Oblig` (`>= $25M`), `OCF` (with `OCF/NI %`), `CapEx` (`% rev`), and `FCF` (with `% mgn` & `Runway`) or `Inv. CF` fallback.
+5. **Rendering (`Audited XBRL & Cash Quality` Row):** Displays period, Cash, Debt/Net Cash (or `Corp LT Debt` for `sector_type == "financials"`), `RPO Backlog`, `Cust. Prepay`, `Lease Oblig` (`>= $25M`), `Inventory` with `FG% · Raw+WIP%` & `Inv YoY/QoQ` (for `ai_semis`; `⚠️` only on finished-goods channel glut `inv_yoy > rev_yoy + 20` and `fg_pct >= 35%`), `OCF` (with `OCF/NI %`), `CapEx` (`% rev`), and `FCF` (with `% mgn` & `Runway`) or `Inv. CF` fallback.
 
 ---
 
@@ -93,6 +93,7 @@ Per `free-market-data-sources`, stocks and ETFs **MUST** be fetched in strictly 
    - **Subject `EV/Ann.Sales (XBRL)`:** When Finviz `Sales` is missing for the subject (`EROC`) AND non-lagged SEC XBRL provides `revenue_ann > 0` with `EV > 0`, compute `subj_evs = ev / revenue_ann` (`5.1x*`, clearly labeled `EV/Ann.Sales (XBRL)` in Valuation & Relative Valuation vs Peers).
    - **Subject `Fwd P/E (Tauric EPS)`:** When Finviz `Forward P/E` is missing for the subject AND Tauric `/analyst` provides `forward_eps > 0` with `spot_px > 0`, compute `subj_fpe = spot_px / forward_eps` (`7.89x`, clearly labeled `_(Tauric EPS)_`).
 4. **Peer Median Row & Benchmark Excess Alpha:** Exact medians across peers for `1W`, `1M`, `YTD`, `EV/Sales`, `Fwd P/E`, `P/B`, `Sales Q/Q`, `GM`, `Debt/Eq`, and `Short Flt`, plus signed excess return vs. every loaded profile benchmark ETF (`GRID`, `SMH`, `QQQ`, `XLU`, `SPY`, `XLF`).
+5. **Pairwise `NVDA` vs. `AVGO` Spread:** When the subject is `NVDA` or `AVGO` and its counterpart is present in `peer_comps`, append `Merchant GPU vs. Custom ASIC` (or `Custom ASIC vs. Merchant GPU`) showing `1W`, `1M`, and `YTD` subject-minus-counterpart return spreads.
 
 ---
 

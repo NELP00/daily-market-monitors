@@ -38,7 +38,7 @@ Given `csv_path`, `ref_date: dt.date`, `max_age_days: int = 7`, `fallback_cols`,
    - **WoW Macro Momentum Deltas (`wow_deltas`, `v4.0`):** For declared `wow_cols`, find the prior row closest to `7` calendar days earlier inside the `[4, 14]`-day lookback window (`4 <= (latest_date - prior_date).days <= 14`) and compute `latest_val - prior_val` (stored in `_meta["wow_deltas"][col]`):
      - `ai-credit-history.csv`: `crwv_5y_bp`, `orcl_5y_bp` (rendered inline as `(-20.8 bp WoW)`, `(+1.0 bp WoW)`).
      - `fedwatch-history.csv`: `us10y`, `real_10y` (rendered inline in bps as `(+6 bp WoW)`, `+3bp`).
-     - `gpu-rent-history.csv`: `settle_b300`, `settle_b200`, `settle_h200`.
+     - `gpu-rent-history.csv`: `settle_b300`, `settle_b200`, `settle_h200`, `ornn_b300`, `ornn_h100`, `otpi_closed`, `otpi_open`.
      - `positioning-history.csv`: `vix`, `pm_score`.
 5. **Future-Dated Rows:** Rows dated `> ref_date + 1 day` are clamped to `age_days = 0`.
 
@@ -57,8 +57,8 @@ Given `csv_path`, `ref_date: dt.date`, `max_age_days: int = 7`, `fallback_cols`,
 
 ### 3.2 `fedwatch-history.csv`, `ai-credit-history.csv`, `gpu-rent-history.csv`
 - `fedwatch-history.csv`: `us10y`, `real_10y`, `be_10y`, `regime` + WoW bp deltas.
-- `ai-credit-history.csv`: `crwv_5y_bp`, `orcl_5y_bp`, `ford_5y_bp` + WoW bp deltas; sparse fallback (`<= 7d`) for `crwv_bond_5y_bp` and `hyperscaler_bond_5y_bp` with inline `[YYYY-MM-DD]`. `ORCL 5Y CDS` tier labels (`[ACUTE >=400 bp]` / `[ELEVATED (250–400 bp)]`) render for `dc_offtaker` names (`BE`, `EROC`).
-- `gpu-rent-history.csv`: `nebius_{b300,b200,h200,h100}`, `settle_{b300,b200,h200,h100}`, `coreweave_{b300,b200,h200,h100}`. Rendered as `GPU Pricing Power` for `NBIS` and as **`AI Compute Demand Pulse (GPU Spot Rent)`** for `ai_power_grid` names (`BE`, `EROC`) to link end-demand GPU cluster economics to behind-the-meter power demand.
+- `ai-credit-history.csv`: `crwv_5y_bp`, `orcl_5y_bp`, `ford_5y_bp` + WoW bp deltas; sparse fallback (`<= 7d`) for `crwv_bond_5y_bp` and `hyperscaler_bond_5y_bp` with inline `[YYYY-MM-DD]`. `ORCL 5Y CDS` tier labels (`[ACUTE >=400 bp]` / `[ELEVATED (250–400 bp)]`) render for `dc_offtaker` names (`BE`, `EROC`). For `ai_hyperscaler` names (`NVDA`, `AVGO`), `CRWV 5Y CDS` renders as `Neocloud Counterparty CRWV 5Y CDS ... _(info only)_` with zero single-name scorecard penalty/veto.
+- `gpu-rent-history.csv`: `nebius_{b300,b200,h200,h100}`, `settle_{b300,b200,h200,h100}`, `coreweave_{b300,b200,h200,h100}`, `ornn_{b300,b200,h200,h100}`, `otpi_{closed,open}`. Rendered as `GPU Pricing Power` for `NBIS` and as **`AI Compute Demand Pulse (GPU Spot Rent)`** for `ai_power_grid` (`BE`, `EROC`) and `ai_semis` (`NVDA`, `AVGO`, preferring Ornn OCPI with Gloom fallback). For `ai_semis` and `ai_neocloud`, appends the `B300/H100` generational multiple (matched Ornn, fallback Gloom); when `otpi_closed` and `otpi_open` are both populated, emits **`AI Inference Token Economics (Ornn OTPI)`** showing the `Closed/Open` frontier moat multiple.
 
 ### 3.3 Power Fuel Input Economics (`fetch_natgas_fuel_context`, `v4.0`)
 Activated whenever `"energy"` is in `profile["macro_links"]` (`BE`, `EROC`):

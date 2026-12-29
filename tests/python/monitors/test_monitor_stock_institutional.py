@@ -2466,6 +2466,233 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         self.assertTrue(any("SYSTEMIC AI CREDIT CONTAGION" in fl for fl in sc_contagion["risk_flags"]))
         self.assertIn("QUARTER", sc_contagion["sizing_directive"])
 
+    def test_nvda_c1_xbrl_debt_securities_current_and_8k_boilerplate(self) -> None:
+        # DebtSecuritiesCurrent adds short-term marketable debt to cash & flips net_debt -> Net Cash
+        payload = {
+            "facts": {
+                "us-gaap": {
+                    "CashAndCashEquivalentsAtCarryingValue": {
+                        "units": {"USD": [{"end": "2026-10-25", "val": 29.09e9, "filed": "2026-11-20", "form": "10-Q"}]}
+                    },
+                    "DebtSecuritiesCurrent": {
+                        "units": {"USD": [{"end": "2026-10-25", "val": 24.42e9, "filed": "2026-11-20", "form": "10-Q"}]}
+                    },
+                    "LongTermDebt": {
+                        "units": {"USD": [{"end": "2026-10-25", "val": 32.37e9, "filed": "2026-11-20", "form": "10-Q"}]}
+                    },
+                }
+            }
+        }
+        xbrl = ms.parse_sec_xbrl_fundamentals(payload, ref_date=dt.date(2026, 12, 29))
+        self.assertIsNotNone(xbrl)
+        assert xbrl is not None
+        self.assertAlmostEqual(xbrl["cash"], 53.51e9, delta=1e6)
+        self.assertAlmostEqual(xbrl["net_debt"], -21.14e9, delta=1e6)
+
+        html_doc = (
+            "<html><body>"
+            "<p>If an emerging growth company, indicate by check mark if the registrant has elected not to use the extended transition period for complying with any new or revised financial accounting standards.</p>"
+            "<p>Indicate by check mark whether the registrant is a large accelerated filer or non-accelerated filer.</p>"
+            "<p>On December 22, 2026, the Board of Directors appointed Jane Doe as Chief Accounting Officer effective January 1, 2027.</p>"
+            "</body></html>"
+        ).encode("utf-8")
+        snip = ms.summarize_html_filing(html_doc, form="8-K", items=["5.02"]) or ""
+        self.assertNotIn("emerging growth company", snip.lower())
+        self.assertNotIn("indicate by check mark", snip.lower())
+        self.assertIn("appointed Jane Doe as Chief Accounting Officer", snip)
+
+    def test_nvda_c2_regulatory_export_noise_filter_and_megacap_prioritization(self) -> None:
+        reg_pat = dict(ms.CATALYST_RULES)["REGULATORY / EXPORT"]
+        self.assertIsNotNone(reg_pat.search("Commerce Department tightens export controls on AI chips"))
+        self.assertIsNotNone(reg_pat.search("DOJ probes Megaspeed chip diversion and smuggling"))
+        self.assertIsNotNone(reg_pat.search("BIS adds new firms to entity list under China curb"))
+
+        self.assertIsNotNone(ms.NOISE_PATTERN.search("INVESTIGATION ALERT: NVIDIA Corporation - Portnoy - GlobeNewswire"))
+        self.assertIsNotNone(ms.NOISE_PATTERN.search("Shareholder Alert: Rosen Law Firm reminds investors of class action deadline"))
+        self.assertIsNone(ms.NOISE_PATTERN.search("NVIDIA ramps Blackwell Ultra GB300 shipments to hyperscalers"))
+
+        now = dt.datetime(2026, 12, 29, 10, 0, tzinfo=dt.timezone.utc)
+        # <= 50 items: order preserved verbatim
+        small = [
+            {"title": "Digi Power X expands AI cluster", "tags": ["CAPACITY / DC"], "published": now},
+            {"title": "NVIDIA launches Blackwell Ultra", "tags": ["CAPACITY / DC"], "published": now - dt.timedelta(minutes=5)},
+        ]
+        cats_sm, _ = ms.prioritize_catalyst_headlines(small, "NVDA", "NVIDIA Corporation")
+        self.assertEqual([x["title"] for x in cats_sm], [x["title"] for x in small])
+
+        # > 50 items: primary NVDA items float to top; tier-0 noise dropped when >=3 primary hits exist
+        flood: list[dict[str, object]] = [
+            {"title": "Digi Power X secures 40MW AI capacity", "tags": ["CAPACITY / DC"], "published": now},
+            {"title": "Invesco Global Fund quarterly commentary on revenue", "tags": ["EARNINGS"], "published": now - dt.timedelta(minutes=1)},
+            {"title": "Magnificent Seven: NVIDIA earnings outlook", "tags": ["EARNINGS"], "published": now - dt.timedelta(minutes=2)},
+            {"title": "NVIDIA Blackwell shipment beat estimates", "tags": ["EARNINGS", "CAPACITY / DC"], "published": now - dt.timedelta(minutes=3)},
+            {"title": "Megaspeed faces DOJ export control probe", "tags": ["REGULATORY / EXPORT"], "published": now - dt.timedelta(minutes=4)},
+            {"title": "NVDA target raised by analyst after guidance", "tags": ["ANALYST", "EARNINGS"], "published": now - dt.timedelta(minutes=5)},
+        ]
+        for i in range(50):
+            flood.append({"title": f"Generic market wrap #{i}", "tags": [], "published": now - dt.timedelta(minutes=10 + i)})
+        cats_lg, _ = ms.prioritize_catalyst_headlines(flood, "NVDA", "NVIDIA Corporation")
+        titles_lg = [x["title"] for x in cats_lg]
+        self.assertNotIn("Digi Power X secures 40MW AI capacity", titles_lg)
+        self.assertNotIn("Invesco Global Fund quarterly commentary on revenue", titles_lg)
+        self.assertEqual(titles_lg[-1], "Magnificent Seven: NVIDIA earnings outlook")
+        self.assertIn("Megaspeed faces DOJ export control probe", titles_lg[:3])
+
+    def test_nvda_c3_dollar_volume_guard_on_thin_tape(self) -> None:
+        today = dt.date(2026, 12, 29)
+        # Mega-cap: ~$18.8B/d -> light_session_megacap, thin_tape=False, NO THIN TAPE warning
+        pos_mega = {"Price": "141.85", "Avg Volume": "232.67M", "Rel Volume": "0.57", "SMA50": "5.0%", "SMA200": "10.0%"}
+        em_mega = ms.compute_execution_metrics(141.85, pos_mega, {})
+        self.assertEqual(em_mega["tape_regime"], "light_session_megacap")
+        self.assertFalse(em_mega["thin_tape"])
+        self.assertGreater(em_mega["est_dollar_vol"], 1e9)
+        sc_mega = ms.evaluate_stock_scorecard("NVDA", pos_mega, {}, [], {}, today, exec_m=em_mega)
+        self.assertTrue(any("LIGHT SESSION VOLUME" in f for f in sc_mega["execution_flags"]))
+        self.assertFalse(any("THIN TAPE" in f for f in sc_mega["execution_flags"]))
+
+        # Mid-cap: ~$399M/d -> light_tape, thin_tape=False
+        pos_mid = {"Price": "40.00", "Avg Volume": "17.5M", "Rel Volume": "0.57", "SMA50": "5.0%", "SMA200": "10.0%"}
+        em_mid = ms.compute_execution_metrics(40.0, pos_mid, {})
+        self.assertEqual(em_mid["tape_regime"], "light_tape")
+        self.assertFalse(em_mid["thin_tape"])
+        sc_mid = ms.evaluate_stock_scorecard("ACME", pos_mid, {}, [], {}, today, exec_m=em_mid)
+        self.assertTrue(any("LIGHT TAPE" in f for f in sc_mid["execution_flags"]))
+
+        # Small-cap: ~$5M/d -> thin_tape=True
+        pos_sm = {"Price": "10.00", "Avg Volume": "1.0M", "Rel Volume": "0.50", "SMA50": "5.0%", "SMA200": "10.0%"}
+        em_sm = ms.compute_execution_metrics(10.0, pos_sm, {})
+        self.assertEqual(em_sm["tape_regime"], "thin_tape")
+        self.assertTrue(em_sm["thin_tape"])
+        sc_sm = ms.evaluate_stock_scorecard("ACME", pos_sm, {}, [], {}, today, exec_m=em_sm)
+        self.assertTrue(any("THIN TAPE" in f for f in sc_sm["execution_flags"]))
+
+        # Absent Avg Volume -> preserves legacy THIN TAPE behavior
+        pos_noav = {"Price": "100.00", "Rel Volume": "0.52", "SMA50": "5.0%", "SMA200": "10.0%"}
+        em_noav = ms.compute_execution_metrics(100.0, pos_noav, {})
+        self.assertTrue(em_noav["thin_tape"])
+        sc_noav = ms.evaluate_stock_scorecard("ACME", pos_noav, {}, [], {}, today, exec_m=em_noav)
+        self.assertTrue(any("THIN TAPE" in f for f in sc_noav["execution_flags"]))
+
+    def test_nvda_c4_c5_c6_inventory_ornn_credit_spread_and_smh_overlap(self) -> None:
+        now_utc = dt.datetime(2026, 12, 29, 10, 0, tzinfo=dt.timezone.utc)
+        # C4: XBRL inventory extraction (Raw, WIP, FG%, QoQ, YoY)
+        inv_payload = {
+            "facts": {
+                "us-gaap": {
+                    "CashAndCashEquivalentsAtCarryingValue": {
+                        "units": {"USD": [{"end": "2026-10-25", "val": 29.09e9, "filed": "2026-11-20", "form": "10-Q"}]}
+                    },
+                    "InventoryNet": {
+                        "units": {
+                            "USD": [
+                                {"end": "2025-10-26", "val": 24.07e9, "filed": "2025-11-20", "form": "10-Q"},
+                                {"end": "2026-07-26", "val": 35.46e9, "filed": "2026-08-20", "form": "10-Q"},
+                                {"end": "2026-10-25", "val": 39.72e9, "filed": "2026-11-20", "form": "10-Q"},
+                            ]
+                        }
+                    },
+                    "InventoryRawMaterialsNetOfReserves": {
+                        "units": {"USD": [{"end": "2026-10-25", "val": 15.80e9, "filed": "2026-11-20", "form": "10-Q"}]}
+                    },
+                    "InventoryWorkInProcessNetOfReserves": {
+                        "units": {"USD": [{"end": "2026-10-25", "val": 17.77e9, "filed": "2026-11-20", "form": "10-Q"}]}
+                    },
+                    "InventoryFinishedGoodsNetOfReserves": {
+                        "units": {"USD": [{"end": "2026-10-25", "val": 6.16e9, "filed": "2026-11-20", "form": "10-Q"}]}
+                    },
+                }
+            }
+        }
+        xbrl = ms.parse_sec_xbrl_fundamentals(inv_payload, ref_date=dt.date(2026, 12, 29))
+        assert xbrl is not None
+        self.assertAlmostEqual(xbrl["inv_fg_pct"], 15.5, places=1)
+        self.assertAlmostEqual(xbrl["inv_qoq_pct"], 12.0, places=1)
+        self.assertAlmostEqual(xbrl["inv_yoy_pct"], 65.0, places=1)
+        xbrl["rev_yoy_pct"] = 35.0  # inv_yoy > rev_yoy + 20, but FG% 15.5% < 35% -> NO glut warning
+
+        cfg_nvda = ms.config_from_env(ticker="NVDA", company_name="NVIDIA Corporation", sec_cik="0001045810")
+        peers = [
+            {"ticker": "AVGO", "pos": {"Price": "230.00", "Perf Week": "2.0%", "Perf Month": "10.0%", "Perf YTD": "50.0%"}},
+            {"ticker": "AMD", "pos": {"Price": "120.00", "Perf Week": "1.0%", "Perf Month": "-2.0%", "Perf YTD": "-5.0%"}},
+        ]
+        ctx_ornn = {
+            "gpu": {
+                "date": "2026-12-29",
+                "settle_b300": "8.06",
+                "settle_h100": "3.20",
+                "ornn_b300": "9.75",
+                "ornn_h100": "2.62",
+                "otpi_closed": "0.6169",
+                "otpi_open": "0.0429",
+                "_meta": {"date": "2026-12-29", "stale": False, "col_dates": {}, "wow_deltas": {}},
+            },
+            "credit": {
+                "date": "2026-12-29",
+                "crwv_5y_bp": "1155.4",
+                "hyperscaler_bond_5y_bp": "55.0",
+                "_meta": {"date": "2026-12-29", "stale": False, "col_dates": {}, "wow_deltas": {}},
+            },
+        }
+        fb = {"primary_etf": "SMH", "primary": {"beta": 1.13, "r2_pct": 72.0, "hedge_per_100": 113}}
+        md_nvda = ms.build_markdown(
+            None,
+            {"Price": "141.85", "Avg Volume": "232.67M", "Rel Volume": "0.57", "Perf Week": "-1.0%", "Perf Month": "-5.0%", "Perf YTD": "10.0%", "SMA50": "5.0%", "SMA200": "10.0%"},
+            {"iv_30d": "45.0%"},
+            {},
+            [],
+            [],
+            now_utc,
+            peers,
+            ctx_ornn,
+            config=cfg_nvda,
+            sec_xbrl=xbrl,
+            factor_beta=fb,
+        )
+        # C3 report line
+        self.assertIn("_(light session vol, ~$18.8B/d)_", md_nvda)
+        # C4 Raw+WIP build -> no warning
+        self.assertIn("Inventory **$39.72B** (FG 15.5% · Raw+WIP 84.5%)", md_nvda)
+        self.assertIn("Inv YoY **+65.0%** (QoQ +12.0%)", md_nvda)
+        self.assertNotIn("Inv YoY **+65.0%** ⚠️", md_nvda)
+        # C4 Finished-goods glut -> warning engaged
+        xbrl_glut = dict(xbrl, inv_fg_pct=42.0)
+        md_glut = ms.build_markdown(None, {"Price": "141.85"}, {}, {}, [], [], now_utc, [], {}, config=cfg_nvda, sec_xbrl=xbrl_glut)
+        self.assertIn("Inv YoY **+65.0%** ⚠️", md_glut)
+        # C5 Ornn OCPI, B300/H100 multiple, OTPI frontier moat
+        self.assertIn("**B300** Ornn **$9.75/hr** (Gloom $8.06)", md_nvda)
+        self.assertIn("B300/H100 **3.72x**", md_nvda)
+        self.assertIn("AI Inference Token Economics (Ornn OTPI, 2026-12-29):", md_nvda)
+        self.assertIn("**14.4x** frontier moat", md_nvda)
+        # C6 CRWV info-only + NVDA vs AVGO spread + SMH self-weight note
+        self.assertIn("Neocloud Counterparty CRWV 5Y CDS **1,155.4 bp** [ELEVATED (1,000–1,300 bp)] _(info only)_", md_nvda)
+        self.assertNotIn("NEOCLOUD CREDIT", md_nvda)
+        self.assertIn("Merchant GPU vs. Custom ASIC (`NVDA` vs. `AVGO`):", md_nvda)
+        self.assertIn("1W **-3.0%** · 1M **-15.0%** · YTD **-40.0%**", md_nvda)
+        self.assertIn("~20% self-weight", md_nvda)
+
+        # C5 fallback to Gloom when Ornn columns are empty
+        ctx_gloom = {
+            "gpu": {
+                "date": "2026-12-28",
+                "settle_b300": "8.08",
+                "settle_h100": "3.21",
+                "_meta": {"date": "2026-12-28", "stale": False, "col_dates": {}, "wow_deltas": {}},
+            }
+        }
+        md_fb = ms.build_markdown(None, {"Price": "141.85"}, {}, {}, [], [], now_utc, [], ctx_gloom, config=cfg_nvda)
+        self.assertIn("**B300** Settle **$8.08/hr**", md_fb)
+        self.assertIn("B300/H100 **2.52x**", md_fb)
+        self.assertNotIn("Ornn OTPI", md_fb)
+
+        # C6 trade expression without ticker omits self-weight annotation
+        ex_no_tk = ms.recommend_stock_trade_expression(
+            {"sizing_directive": "STANDARD WEIGHT (0.75x–1.0x)", "setup_trend": "UPTREND (>50D & >200D)"},
+            {"iv_30d": 45.0, "vrp": 2.0},
+            {},
+            factor_beta=fb,
+        )
+        self.assertNotIn("self-weight", ex_no_tk)
+
 
 if __name__ == "__main__":
     unittest.main()

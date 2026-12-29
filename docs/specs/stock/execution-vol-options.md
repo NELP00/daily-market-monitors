@@ -54,8 +54,11 @@ It is intentionally separate from:
 - **VRP (`iv_30d - rv_1m`):** `<= -5.0` → `"Options cheap vs RV"`; `>= +10.0` → `"Options rich vs RV"`; else `"Fairly priced vs RV"`.
 - **`1σ` 1W Move:** `eff_vol = max(iv_30d, rv_1m)` across positive values; `wk_pct = eff_vol / sqrt(52)`, `wk_usd = spot_px * (wk_pct / 100)` with `wk_move_basis = "RV"` when `rv_1m > iv_30d` (or `iv_30d` missing), else `"IV"`, plus binary event caveat when `upcoming_binary` is `True`. `out["iv_stale"] = (iv_src == "OptionCharts (stale)")`.
 
-### 3.4 Thin-Tape Liquidity Guard
-- Parse `rel_vol = _parse_float(pos.get("Rel Volume"))`. If `rel_vol < 0.65`, set `thin_tape = True`, display `⚠️ (thin tape <0.65x)`, and propagate to `Desk Alerts`.
+### 3.4 Thin-Tape Liquidity Guard (with Dollar-Volume Check)
+- Parse `rel_vol = _parse_float(pos.get("Rel Volume"))` (OHLCV `rel_vol` fallback) and `avg_vol = _parse_human_number(pos.get("Avg Volume"))` (OHLCV `avg_vol_20d` fallback). When `rel_vol < 0.65`, compute `est_dollar_vol = px * avg_vol * rel_vol` when available:
+  - `>= $1B/d` → `tape_regime = "light_session_megacap"`, `thin_tape = False` (`LIGHT SESSION VOLUME`, informational only).
+  - `$250M–$1B/d` → `tape_regime = "light_tape"`, `thin_tape = False` (`LIGHT TAPE`, informational only).
+  - `< $250M/d` **or** unknown `Avg Volume` → `tape_regime = "thin_tape"`, `thin_tape = True`, display `⚠️ (thin tape <0.65x)`, and propagate `THIN TAPE` to `Desk Alerts` (0 pt penalty).
 
 ### 3.5 Trailing 60D OLS Factor Beta, `R²`, Idiosyncratic Alpha & Pair-Hedge Ratio (`_ols_beta_regression`, `compute_factor_beta_alpha`)
 For every ticker with `>= 21` overlapping daily close bars against `SPY` and its profile's `factor_benchmark` (`NBIS` → `SMH`, `BE`/`EROC` → `GRID`, `RKT` → `XLF`, default → `QQQ`):
@@ -116,7 +119,7 @@ All earnings countdowns **MUST** be evaluated against `us_market_date(now_utc)` 
 
 ## 6. Deterministic PM Trade / Options Expression Selector (`recommend_stock_trade_expression`, `v4.3`)
 
-Rendered in header line `> **Trade Expression:** ...` using strict priority order (appending `Pair hedge: ~$X <ETF> per $100 notional (β=..., R²=...[, capped 1.5x])` whenever `factor_beta["primary"]["hedge_per_100"]` is non-null):
+Rendered in header line `> **Trade Expression:** ...` using strict priority order (appending `Pair hedge: ~$X <ETF> per $100 notional (β=..., R²=...[, capped 1.5x][, ~XX% self-weight])` via `ETF_SELF_WEIGHT_NOTES` for `NVDA`/`AVGO` vs `SMH` whenever `factor_beta["primary"]["hedge_per_100"]` is non-null):
 
 | Priority | Condition | Deterministic Expression |
 | :-: | :--- | :--- |
