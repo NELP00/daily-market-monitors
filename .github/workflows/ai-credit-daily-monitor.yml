@@ -17,17 +17,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - name: Setup monitor environment
+        uses: ./.github/actions/setup-monitor-env
 
       - name: Generate AI Credit Stress briefing & trend chart
         env:
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
         run: |
           CHART_URL="https://raw.githubusercontent.com/${{ github.repository }}/main/data/ai-credit-trend.svg"
-          python3 scripts/monitor_ai_credit.py \
+          uv run --no-sync python scripts/monitors/monitor_ai_credit.py \
             --output ai-credit-digest.md \
             --history data/ai-credit-history.csv \
             --chart data/ai-credit-trend.svg \
@@ -35,45 +33,17 @@ jobs:
           cat ai-credit-digest.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post briefing to rolling GitHub Issue & publish report
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ISSUE_TITLE="AI Credit Stress Daily Monitor"
-          ISSUE_NUM=$(gh issue list \
-            --state open \
-            --search "\"$ISSUE_TITLE\" in:title" \
-            --json number,title \
-            --jq ".[] | select(.title == \"$ISSUE_TITLE\") | .number" \
-            | head -n 1)
-
-          if [ -z "$ISSUE_NUM" ]; then
-            ISSUE_URL=$(gh issue create \
-              --title "$ISSUE_TITLE" \
-              --body "Automated daily briefing thread for **AI Credit Stress** (Oracle \`ORCL\`, CoreWeave \`CRWV\`, and Hyperscaler 5-Year CDS spreads + FINRA TRACE corporate bond G-spreads vs. U.S. Treasury + trend chart + credit headlines). Runs daily at 06:30 AM HKT.")
-            ISSUE_NUM="${ISSUE_URL##*/}"
-          fi
-
-          gh issue comment "$ISSUE_NUM" --body-file ai-credit-digest.md
-          python3 scripts/publish_report.py \
-            --id ai-credit \
-            --input ai-credit-digest.md \
-            --issue-number "$ISSUE_NUM" \
-            --repo "${{ github.repository }}"
+        uses: ./.github/actions/publish-monitor-issue
+        with:
+          monitor-id: ai-credit
+          issue-title: AI Credit Stress Daily Monitor
+          issue-body: "Automated daily briefing thread for **AI Credit Stress** (Oracle `ORCL`, CoreWeave `CRWV`, and Hyperscaler 5-Year CDS spreads + FINRA TRACE corporate bond G-spreads vs. U.S. Treasury + trend chart + credit headlines). Runs daily at 06:30 AM HKT."
+          digest-file: ai-credit-digest.md
+          repo: ${{ github.repository }}
+          gh-token: ${{ github.token }}
 
       - name: Commit updated history CSV, SVG trend chart & latest report
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/ai-credit-history.csv data/ai-credit-trend.svg data/reports/
-          if ! git diff --cached --quiet; then
-            git commit -m "Update AI credit stress CDS history, chart & report [skip ci]"
-            # GitHub delays cron starts, so staggered monitors can still race on push:
-            # retry the rebase+push instead of failing the run (lost data commit).
-            for attempt in 1 2 3 4 5; do
-              if git pull --rebase origin main && git push; then exit 0; fi
-              git rebase --abort 2>/dev/null || true
-              sleep $((attempt * 7))
-            done
-            echo "::error::git push failed after 5 attempts"
-            exit 1
-          fi
+        uses: ./.github/actions/commit-monitor-data
+        with:
+          files: data/ai-credit-history.csv data/ai-credit-trend.svg data/reports/
+          commit-message: "Update AI credit stress CDS history, chart & report [skip ci]"

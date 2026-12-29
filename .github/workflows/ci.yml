@@ -24,27 +24,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v5
         with:
+          enable-cache: true
           python-version: '3.12'
 
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: Python syntax & unit tests
-        run: |
-          python3 -m py_compile scripts/*.py
-          python3 -m unittest discover -s tests -p "test_*.py" -v
+      - name: Sync locked Python environment
+        run: uv sync --frozen
 
-      - name: Cross-layer gates (Coverage Boundary, CSV allowlist, SVG chain, crons, deps, secrets, skills)
-        run: python3 scripts/verify_gates.py
+      - name: Python syntax, lint, type checks & tests
+        run: |
+          uv run python -m py_compile scripts/monitors/*.py scripts/common/*.py scripts/ops/*.py
+          uv run ruff check scripts tests
+          uv run mypy scripts/common scripts/ops
+          uv run pytest -v
+
+      - name: Cross-layer gates (Coverage Boundary, CSV allowlist, SVG chain, crons, dep policy, secrets, skills)
+        run: python3 scripts/ops/verify_gates.py
 
       - name: Dashboard syntax & Markdown -> summary contract
         run: |
           node --check web/server.js
           node --check web/app.js
-          node tests/check_summary_contract.js
+          node tests/web/check_summary_contract.js
 
   dotnet:
     runs-on: ubuntu-latest

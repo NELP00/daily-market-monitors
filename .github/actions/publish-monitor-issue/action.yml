@@ -1,0 +1,61 @@
+name: Publish Monitor Issue & Report
+description: Find or create the rolling GitHub Issue for a monitor, comment the digest, and run scripts/ops/publish_report.py.
+
+inputs:
+  monitor-id:
+    description: Monitor report ID (e.g. ai-credit, fedwatch, gpu-rent)
+    required: true
+  issue-title:
+    description: Exact title of the rolling GitHub Issue
+    required: true
+  issue-body:
+    description: Body used when creating the rolling GitHub Issue for the first time
+    required: true
+  digest-file:
+    description: Path to generated Markdown digest file
+    required: true
+  repo:
+    description: GitHub repository in owner/repo format
+    required: true
+  gh-token:
+    description: GitHub token with issues:write permission
+    required: true
+  python-cmd:
+    description: Command used to invoke Python (e.g. uv run --no-sync python or python3)
+    required: false
+    default: uv run --no-sync python
+
+runs:
+  using: composite
+  steps:
+    - name: Post briefing to rolling GitHub Issue & publish report
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.gh-token }}
+        ISSUE_TITLE: ${{ inputs.issue-title }}
+        ISSUE_BODY: ${{ inputs.issue-body }}
+        DIGEST_FILE: ${{ inputs.digest-file }}
+        MONITOR_ID: ${{ inputs.monitor-id }}
+        REPO: ${{ inputs.repo }}
+        PYTHON_CMD: ${{ inputs.python-cmd }}
+      run: |
+        ISSUE_NUM=$(gh issue list \
+          --state open \
+          --search "\"$ISSUE_TITLE\" in:title" \
+          --json number,title \
+          --jq ".[] | select(.title == \"$ISSUE_TITLE\") | .number" \
+          | head -n 1)
+
+        if [ -z "$ISSUE_NUM" ]; then
+          ISSUE_URL=$(gh issue create \
+            --title "$ISSUE_TITLE" \
+            --body "$ISSUE_BODY")
+          ISSUE_NUM="${ISSUE_URL##*/}"
+        fi
+
+        gh issue comment "$ISSUE_NUM" --body-file "$DIGEST_FILE"
+        $PYTHON_CMD scripts/ops/publish_report.py \
+          --id "$MONITOR_ID" \
+          --input "$DIGEST_FILE" \
+          --issue-number "$ISSUE_NUM" \
+          --repo "$REPO"

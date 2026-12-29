@@ -17,17 +17,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - name: Setup monitor environment
+        uses: ./.github/actions/setup-monitor-env
 
       - name: Generate Systematic Flows & Positioning briefing & trend chart
         env:
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
         run: |
           CHART_URL="https://raw.githubusercontent.com/${{ github.repository }}/main/data/positioning-trend.svg"
-          python3 scripts/monitor_positioning.py \
+          uv run --no-sync python scripts/monitors/monitor_positioning.py \
             --output positioning-digest.md \
             --history data/positioning-history.csv \
             --chart data/positioning-trend.svg \
@@ -35,45 +33,17 @@ jobs:
           cat positioning-digest.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post briefing to rolling GitHub Issue & publish report
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ISSUE_TITLE="Systematic Flows & Positioning Daily Monitor"
-          ISSUE_NUM=$(gh issue list \
-            --state open \
-            --search "\"$ISSUE_TITLE\" in:title" \
-            --json number,title \
-            --jq ".[] | select(.title == \"$ISSUE_TITLE\") | .number" \
-            | head -n 1)
-
-          if [ -z "$ISSUE_NUM" ]; then
-            ISSUE_URL=$(gh issue create \
-              --title "$ISSUE_TITLE" \
-              --body "Automated daily briefing thread for **Systematic Flows & Institutional Positioning** (CBOE VIX1D–VIX6M term structure, COR1M/DSPX dispersion pinch, official CBOE Options Put/Call & OI split, Vol-Control & CTA 20/50/200-DMA flip triggers, factor/style rotation, 6-contract CFTC COT incl. VIX/JPY, and PM Gross/Net scorecard). Runs daily at 06:35 AM HKT.")
-            ISSUE_NUM="${ISSUE_URL##*/}"
-          fi
-
-          gh issue comment "$ISSUE_NUM" --body-file positioning-digest.md
-          python3 scripts/publish_report.py \
-            --id positioning \
-            --input positioning-digest.md \
-            --issue-number "$ISSUE_NUM" \
-            --repo "${{ github.repository }}"
+        uses: ./.github/actions/publish-monitor-issue
+        with:
+          monitor-id: positioning
+          issue-title: Systematic Flows & Positioning Daily Monitor
+          issue-body: "Automated daily briefing thread for **Systematic Flows & Institutional Positioning** (CBOE VIX1D–VIX6M term structure, COR1M/DSPX dispersion pinch, official CBOE Options Put/Call & OI split, Vol-Control & CTA 20/50/200-DMA flip triggers, factor/style rotation, 6-contract CFTC COT incl. VIX/JPY, and PM Gross/Net scorecard). Runs daily at 06:35 AM HKT."
+          digest-file: positioning-digest.md
+          repo: ${{ github.repository }}
+          gh-token: ${{ github.token }}
 
       - name: Commit updated history CSV, SVG trend chart & latest report
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/positioning-history.csv data/positioning-trend.svg data/reports/
-          if ! git diff --cached --quiet; then
-            git commit -m "Update systematic flows & positioning history, chart & report [skip ci]"
-            # GitHub delays cron starts, so staggered monitors can still race on push:
-            # retry the rebase+push instead of failing the run (lost data commit).
-            for attempt in 1 2 3 4 5; do
-              if git pull --rebase origin main && git push; then exit 0; fi
-              git rebase --abort 2>/dev/null || true
-              sleep $((attempt * 7))
-            done
-            echo "::error::git push failed after 5 attempts"
-            exit 1
-          fi
+        uses: ./.github/actions/commit-monitor-data
+        with:
+          files: data/positioning-history.csv data/positioning-trend.svg data/reports/
+          commit-message: "Update systematic flows & positioning history, chart & report [skip ci]"

@@ -1,0 +1,62 @@
+## Cloud GPU Rental Pricing Briefing — {{ now_hkt_str }}
+
+{% if chart_url %}
+### Public Market Trend & Nebius Benchmark ({{ market_rows_count }} pts · {{ history_rows_count }}d provider log)
+![Cloud GPU Rental Price Trend]({{ chart_url }})
+
+{% endif %}
+{% if gloom_rows %}
+### Public GPU Market Index & Daily Clearing Settle (Gloom 13–20+ Clouds)
+| GPU | Base (Dec '25 / Launch) | List Index | YoY / Launch | Daily Settle (1D) | List→Settle | Nebius vs. Index |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+{% for row in gloom_rows %}
+| **{{ row.gpu }}** | {{ row.base_lbl }} | **${{ "%.2f"|format(row.latest) }}** | {{ row.chg_str }} | {{ row.settle_str }} | {{ row.spread_str }} | {{ row.vs_mkt }} |
+{% endfor %}
+
+{% endif %}
+### Live Provider Rates ($/GPU-hr)
+| GPU | Nebius On-Demand | CoreWeave OD (Spot) | Lambda OD | RunPod Secure | Vast.ai Spot Median (Min) | Vast.ai Avail |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+{% for row in provider_rows %}
+| **{{ row.gpu }}** | {{ row.nb_od }} | {{ row.cw_str }} | {{ row.lam_str }} | {{ row.rp_sec }} | {{ row.va_px }} | {{ row.va_cnt }} |
+{% endfor %}
+
+{% if res_lines %}
+### Reserved Clusters & NVL72 Rack Pricing
+{% for line in res_lines %}
+{{ line }}
+{% endfor %}
+
+{% endif %}
+{% if overview_rows %}
+### Broader GPU Market (AMD & Inference Tiers — Gloom Index)
+| GPU | Segment | Dec 2025 | Current Index | YoY Change |
+| :--- | :--- | ---: | ---: | ---: |
+{% for row in overview_rows %}
+| **{{ row.gpu }}** | {{ row.tier }} | {{ row.dec25_str }} | **${{ "%.2f"|format(row.now) }}** | {{ row.yoy_str }} |
+{% endfor %}
+
+{% endif %}
+{% if signals %}
+### Pricing Power & Utilization Spread Signals
+{% for line in signals %}
+{{ line }}
+{% endfor %}
+
+{% endif %}
+### Recent GPU Compute & Neocloud News
+{% if news_items %}
+{% for item in news_items %}
+- [{{ item.title }}]({{ item.link }}) — _{{ item.source }}_ ({{ item.ts }})
+{% endfor %}
+{% else %}
+_No recent headlines found._
+{% endif %}
+
+### Coverage Boundary — What Free Public Data Cannot Observe
+{% for line in coverage_boundary %}
+{{ line }}
+{% endfor %}
+
+---
+_Automated daily monitor via GitHub Actions (`scripts/monitors/monitor_gpu_rent.py`). Sources: Gloom Data GPU Index & Daily Settle, Nebius AI Cloud, CoreWeave, Lambda, RunPod, Vast.ai._

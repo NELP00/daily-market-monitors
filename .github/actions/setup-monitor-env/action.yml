@@ -1,0 +1,15 @@
+name: Setup Monitor Environment
+description: Configure Python 3.12 and locked uv runtime dependencies for daily market monitor workflows.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up uv & Python 3.12
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+        python-version: '3.12'
+
+    - name: Sync locked runtime dependencies
+      shell: bash
+      run: uv sync --frozen --no-dev

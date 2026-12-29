@@ -1,0 +1,43 @@
+name: Commit Monitor Data
+description: Stage monitor artifacts, commit with [skip ci], and push with rebase retry loop.
+
+inputs:
+  files:
+    description: Space-separated list of file/directory paths to stage (non-existent paths skipped)
+    required: true
+  commit-message:
+    description: Git commit message ([skip ci] is appended automatically if omitted)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Commit updated monitor artifacts
+      shell: bash
+      env:
+        FILES: ${{ inputs.files }}
+        COMMIT_MSG: ${{ inputs.commit-message }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        for target in $FILES; do
+          if [ -e "$target" ]; then
+            git add "$target"
+          fi
+        done
+        if ! git diff --cached --quiet; then
+          case "$COMMIT_MSG" in
+            *"[skip ci]"*) FINAL_MSG="$COMMIT_MSG" ;;
+            *) FINAL_MSG="$COMMIT_MSG [skip ci]" ;;
+          esac
+          git commit -m "$FINAL_MSG"
+          # GitHub delays cron starts, so staggered monitors can still race on push:
+          # retry the rebase+push instead of failing the run (lost data commit).
+          for attempt in 1 2 3 4 5; do
+            if git pull --rebase origin main && git push; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((attempt * 7))
+          done
+          echo "::error::git push failed after 5 attempts"
+          exit 1
+        fi

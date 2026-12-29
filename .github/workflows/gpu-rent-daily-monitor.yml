@@ -17,17 +17,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - name: Setup monitor environment
+        uses: ./.github/actions/setup-monitor-env
 
       - name: Generate GPU rental pricing briefing & trend chart
         env:
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
         run: |
           CHART_URL="https://raw.githubusercontent.com/${{ github.repository }}/main/data/gpu-rent-trend.svg"
-          python3 scripts/monitor_gpu_rent.py \
+          uv run --no-sync python scripts/monitors/monitor_gpu_rent.py \
             --output gpu-rent-digest.md \
             --history data/gpu-rent-history.csv \
             --market-index data/gpu-market-index.csv \
@@ -36,45 +34,17 @@ jobs:
           cat gpu-rent-digest.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post briefing to rolling GitHub Issue & publish report
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ISSUE_TITLE="GPU Rental Pricing Daily Monitor"
-          ISSUE_NUM=$(gh issue list \
-            --state open \
-            --search "\"$ISSUE_TITLE\" in:title" \
-            --json number,title \
-            --jq ".[] | select(.title == \"$ISSUE_TITLE\") | .number" \
-            | head -n 1)
-
-          if [ -z "$ISSUE_NUM" ]; then
-            ISSUE_URL=$(gh issue create \
-              --title "$ISSUE_TITLE" \
-              --body "Automated daily briefing thread for **Cloud GPU Rental Pricing** (B300, B200, H200, H100, A100, L40S across Nebius AI Cloud, CoreWeave, Lambda, RunPod, and Vast.ai spot) with daily trend chart. Runs daily at 06:20 AM HKT.")
-            ISSUE_NUM="${ISSUE_URL##*/}"
-          fi
-
-          gh issue comment "$ISSUE_NUM" --body-file gpu-rent-digest.md
-          python3 scripts/publish_report.py \
-            --id gpu-rent \
-            --input gpu-rent-digest.md \
-            --issue-number "$ISSUE_NUM" \
-            --repo "${{ github.repository }}"
+        uses: ./.github/actions/publish-monitor-issue
+        with:
+          monitor-id: gpu-rent
+          issue-title: GPU Rental Pricing Daily Monitor
+          issue-body: "Automated daily briefing thread for **Cloud GPU Rental Pricing** (B300, B200, H200, H100, A100, L40S across Nebius AI Cloud, CoreWeave, Lambda, RunPod, and Vast.ai spot) with daily trend chart. Runs daily at 06:20 AM HKT."
+          digest-file: gpu-rent-digest.md
+          repo: ${{ github.repository }}
+          gh-token: ${{ github.token }}
 
       - name: Commit updated history CSV, SVG trend chart & latest report
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/gpu-rent-history.csv data/gpu-market-index.csv data/gpu-rent-trend.svg data/reports/
-          if ! git diff --cached --quiet; then
-            git commit -m "Update GPU rental history, market index, chart & report [skip ci]"
-            # GitHub delays cron starts, so staggered monitors can still race on push:
-            # retry the rebase+push instead of failing the run (lost data commit).
-            for attempt in 1 2 3 4 5; do
-              if git pull --rebase origin main && git push; then exit 0; fi
-              git rebase --abort 2>/dev/null || true
-              sleep $((attempt * 7))
-            done
-            echo "::error::git push failed after 5 attempts"
-            exit 1
-          fi
+        uses: ./.github/actions/commit-monitor-data
+        with:
+          files: data/gpu-rent-history.csv data/gpu-market-index.csv data/gpu-rent-trend.svg data/reports/
+          commit-message: "Update GPU rental history, market index, chart & report [skip ci]"

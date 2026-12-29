@@ -5,7 +5,7 @@ description: Read-only buy-side PM audit rubric for reviewing any daily market m
 
 # Institutional Market Report Auditor (Buy-Side Quality Gate)
 
-Use this skill as a **read-only reviewer** (or QA subagent) whenever a new daily monitor is built or an existing monitor is upgraded. Audit both the **generated Markdown report (`data/reports/<id>.md`)** and the **source script (`scripts/monitor_*.py`)**.
+Use this skill as a **read-only reviewer** (or QA subagent) whenever a new daily monitor is built or an existing monitor is upgraded. Audit both the **generated Markdown report (`data/reports/<id>.md`)** and the **source script (`scripts/monitors/monitor_*.py`)**.
 
 ## Five Mandatory Buy-Side Audit Gates
 
@@ -38,7 +38,7 @@ Every generated report (`data/reports/<id>.md`) MUST contain an explicit, domain
 - What the free public feeds **cannot** observe (e.g., prime-brokerage gross/net leverage, bilateral private GPU-SPV covenants, signed 0DTE dealer GEX, live stock-borrow `CTB`/utilization, FactSet forward consensus revisions, private cluster take-or-pay discounts, live UMBS OAS/`MOVE`).
 - Structural lag or distortion in the free proxies actually used (e.g., 3–5d CFTC COT lag, unsigned options volume, bi-monthly Short Interest lag, TRACE block-size caps).
 
-Mechanical precheck (run first, then judge quality yourself): `python3 scripts/verify_gates.py` (`coverage-boundary` gate). It proves presence only — the script heading plus a unit test — not that the content is domain-specific, which stays your call. A published report that predates the gate shows as `WARN` (stale); audit the **script's rendered output** (its unit test fixture) in that case and say so in the verdict rather than failing a report that simply has not re-run yet.
+Mechanical precheck (run first, then judge quality yourself): `python3 scripts/ops/verify_gates.py` (`coverage-boundary` gate). It proves presence only — the script heading plus a unit test — not that the content is domain-specific, which stays your call. A published report that predates the gate shows as `WARN` (stale); audit the **script's rendered output** (its unit test fixture) in that case and say so in the verdict rather than failing a report that simply has not re-run yet.
 
 ## Scoring & Verdict Rules
 

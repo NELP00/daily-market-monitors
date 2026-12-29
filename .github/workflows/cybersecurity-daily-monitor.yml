@@ -17,14 +17,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - name: Setup monitor environment
+        uses: ./.github/actions/setup-monitor-env
 
       - name: Generate Cybersecurity Theme daily briefing
         run: |
-          python3 scripts/monitor_cybersecurity.py \
+          uv run --no-sync python scripts/monitors/monitor_cybersecurity.py \
             --output cybersecurity-digest.md \
             --history data/cybersecurity-history.csv \
             --comps-history data/cybersecurity-comps-history.csv \
@@ -34,43 +32,17 @@ jobs:
           cat cybersecurity-digest.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post briefing to rolling GitHub Issue & publish report
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ISSUE_TITLE="Cybersecurity Theme Daily Monitor"
-          ISSUE_NUM=$(gh issue list \
-            --state open \
-            --search "\"$ISSUE_TITLE\" in:title" \
-            --json number,title \
-            --jq ".[] | select(.title == \"$ISSUE_TITLE\") | .number" \
-            | head -n 1)
+        uses: ./.github/actions/publish-monitor-issue
+        with:
+          monitor-id: cybersecurity
+          issue-title: Cybersecurity Theme Daily Monitor
+          issue-body: "Automated daily briefing thread for the **Cybersecurity Theme** (ETFs vs. IGV/QQQ, 14-stock sub-sector growth-adjusted valuation & positioning comps, batch-adjusted CISA KEV velocity, ransomware.live extortion velocity, SEC 8-K Items 1.05/8.01 disclosures, vendor attack-surface risk, and PM sizing scorecard). Subscribe to this issue to receive daily updates at 6:40 AM HKT."
+          digest-file: cybersecurity-digest.md
+          repo: ${{ github.repository }}
+          gh-token: ${{ github.token }}
 
-          if [ -z "$ISSUE_NUM" ]; then
-            ISSUE_URL=$(gh issue create \
-              --title "$ISSUE_TITLE" \
-              --body "Automated daily briefing thread for the **Cybersecurity Theme** (ETFs vs. IGV/QQQ, 14-stock sub-sector growth-adjusted valuation & positioning comps, batch-adjusted CISA KEV velocity, ransomware.live extortion velocity, SEC 8-K Items 1.05/8.01 disclosures, vendor attack-surface risk, and PM sizing scorecard). Subscribe to this issue to receive daily updates at 6:40 AM HKT.")
-            ISSUE_NUM="${ISSUE_URL##*/}"
-          fi
-
-          gh issue comment "$ISSUE_NUM" --body-file cybersecurity-digest.md
-          python3 scripts/publish_report.py \
-            --id cybersecurity \
-            --input cybersecurity-digest.md \
-            --issue-number "$ISSUE_NUM" \
-            --repo "${{ github.repository }}"
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/cybersecurity-history.csv data/cybersecurity-comps-history.csv data/cybersecurity-ransomware-monthly.csv data/cybersecurity-trend.svg data/reports/
-          if ! git diff --cached --quiet; then
-            git commit -m "Update latest Cybersecurity Theme report & chart [skip ci]"
-            # GitHub delays cron starts, so staggered monitors can still race on push:
-            # retry the rebase+push instead of failing the run (lost data commit).
-            for attempt in 1 2 3 4 5; do
-              if git pull --rebase origin main && git push; then exit 0; fi
-              git rebase --abort 2>/dev/null || true
-              sleep $((attempt * 7))
-            done
-            echo "::error::git push failed after 5 attempts"
-            exit 1
-          fi
+      - name: Commit updated history CSVs, SVG trend chart & latest report
+        uses: ./.github/actions/commit-monitor-data
+        with:
+          files: data/cybersecurity-history.csv data/cybersecurity-comps-history.csv data/cybersecurity-ransomware-monthly.csv data/cybersecurity-trend.svg data/reports/
+          commit-message: "Update latest Cybersecurity Theme report & chart [skip ci]"

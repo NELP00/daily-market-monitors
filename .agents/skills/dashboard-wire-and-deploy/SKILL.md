@@ -33,11 +33,11 @@ Use this skill whenever adding a new monitor to the hosted dashboard (`https://d
 
 ```bash
 node --check web/server.js && node --check web/app.js
-node tests/check_summary_contract.js        # runs the REAL extractSummaryMetrics against data/reports/*.md
-python3 scripts/verify_gates.py             # svg-chain, brief-hubs, workflows, zero-dependency, secrets
+node tests/web/check_summary_contract.js    # runs the REAL extractSummaryMetrics against data/reports/*.md
+python3 scripts/ops/verify_gates.py         # svg-chain, brief-hubs, workflows, dependency-policy, secrets
 ```
 
-- Add the new monitor's headline keys to `REQUIRED` in `tests/check_summary_contract.js` (a monitor missing there is only checked with generic stock keys).
+- Add the new monitor's headline keys to `REQUIRED` in `tests/web/check_summary_contract.js` (a monitor missing there is only checked with generic stock keys).
 - The `/api/...svg` route name is whatever `app.js formatInline` emits for that chart — it is **not always** `<id>-trend.svg` (GPU uses `/api/gpu-trend.svg` for `gpu-rent-trend.svg`). The `svg-chain` gate follows the real mapping, so trust it over a hand-derived name.
 
 ## 4. Cloud Run Starter-Tier Deploy (`synthetic-ocean-r3zd3`, `asia-east1`)

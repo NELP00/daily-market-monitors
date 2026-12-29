@@ -13,6 +13,11 @@ TestResults/
 # Python
 __pycache__/
 *.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
 
 # Track public GPU rental, AI credit & positioning history CSVs
 !data/gpu-rent-history.csv

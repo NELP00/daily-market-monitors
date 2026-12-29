@@ -1,0 +1,42 @@
+[project]
+name = "daily-market-monitors"
+version = "0.1.0"
+description = "Automated daily institutional market monitors with curated locked Python dependencies."
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.27,<1.0",
+    "tenacity>=9.0,<10.0",
+    "pydantic>=2.9,<3.0",
+    "beautifulsoup4>=4.12,<5.0",
+    "jinja2>=3.1,<4.0",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.15",
+    "pytest>=8.3",
+    "mypy>=1.14",
+    "respx>=0.22",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/monitors/monitor_*.py" = ["E402"]
+"scripts/ops/run_stocks_watchlist.py" = ["E402"]
+"scripts/ops/publish_report.py" = ["E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]
+python_files = ["test_*.py"]
+pythonpath = ["."]
+
+[tool.mypy]
+python_version = "3.12"
+warn_unused_ignores = true
+check_untyped_defs = true

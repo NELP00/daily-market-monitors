@@ -39,4 +39,4 @@ Always verify every playbook, prompt, and doc uses the current canonical coordin
 
 ## 4. Verification
 
-`python3 scripts/verify_gates.py` (`brief-hubs` gate) fails when `hubDefs` references a monitor id that has no published report. It does not check `README.md` / `playbooks/` prose, so after any hub or monitor change also grep them for the old id/URL: `grep -rn "<old-id-or-hub>" README.md playbooks/`.
+`python3 scripts/ops/verify_gates.py` (`brief-hubs` gate) fails when `hubDefs` references a monitor id that has no published report. It does not check `README.md` / `playbooks/` prose, so after any hub or monitor change also grep them for the old id/URL: `grep -rn "<old-id-or-hub>" README.md playbooks/`.

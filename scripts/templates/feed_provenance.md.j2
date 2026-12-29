@@ -1,0 +1,6 @@
+{{ heading }}
+| Feed | Status | As Of | Detail / Reason | Retryable |
+| :--- | :--- | :--- | :--- | :--- |
+{% for row in rows %}
+| {{ row.source }} | {{ row.badge }} | {{ row.as_of }} | {{ row.detail }} | {{ row.retryable }} |
+{% endfor %}
