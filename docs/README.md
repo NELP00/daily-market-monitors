@@ -8,7 +8,7 @@ Normative architecture docs and domain-level institutional specifications for **
 | :--- | :--- |
 | [`clean-architecture-and-code-standards.md`](./architecture/clean-architecture-and-code-standards.md) | 4-ring Clean Architecture dependency rule (L0–L3), module ownership matrix, Clean Code standards, ADRs (`ADR-01..03`), `INV-CA-1..6` & peer-review checklist |
 | [`workflow-loops-and-architecture-spec.md`](./architecture/workflow-loops-and-architecture-spec.md) | Daily cron/composite-action loop, layered `scripts/common/` `httpx`+`tenacity`+Pydantic+`bs4`+Jinja2 pipeline, CI quality-gate loop (10 gates), `dependency-policy` allowlist, FMEA & traceability |
-| [`open-source-companion-stack-proposal.md`](./architecture/open-source-companion-stack-proposal.md) | Peer-review RFC *(non-normative)*: Tier 1–3 open-source companion tools (`edgartools`, `ib_async`, `skfolio`, `QuantStats`, `TradingAgents`, `FinRobot`, `qlib`, `LEAN`), rejected HFT/crypto repos, isolation diagram & sign-off checklist |
+| [`open-source-companion-stack-proposal.md`](./architecture/open-source-companion-stack-proposal.md) | Peer-review RFC *(non-normative)*: Tier 1–3 open-source companion tools (`edgartools`, `ib_async`, `skfolio`, `OpenBB V5`, `QuantStats`, `TradingAgents`, `FinRobot`, `qlib`, `LEAN`), rejected HFT/crypto repos, isolation diagram & sign-off checklist |
 
 ## Portfolio-Level PM & Trader Decision Governance
 

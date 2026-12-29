@@ -1,6 +1,6 @@
 # Open-Source Companion Trading & Research Stack — Peer-Review RFC
 
-**Document Version:** `1.0`  
+**Document Version:** `1.1`  
 **Effective Date:** `2026-12-29`  
 **Status:** Proposal / RFC for Peer Review *(Non-Normative — No Runtime Dependency Changes Approved Yet)*  
 **Companion Docs:** [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md), [`workflow-loops-and-architecture-spec.md`](./workflow-loops-and-architecture-spec.md), [`pm-decision-framework.md`](../specs/pm-decision-framework.md)  
@@ -33,7 +33,7 @@ These projects close concrete blind spots documented in our monitors' `Coverage 
 | [**`ib-api-reloaded/ib_async`**](https://github.com/ib-api-reloaded/ib_async) | Live IBKR TWS / Gateway API | Actively maintained successor to `ib_insync` (targets Python 3.11+, updated Dec 2026 for IBKR's latest TWS/Gateway protocol). Replaces manual CSV exports for live positions, margin/excess liquidity, live option Greeks, **short-borrow availability & fee rates (`SLB`)**, and staged limit order workflows. | Verify upstream | Local read-only workstation script | **Security critical:** start strictly read-only (disable order-routing API permissions on TWS/Gateway). Requires local IB Gateway/TWS session; never expose API ports publicly. |
 | [**`skfolio/skfolio`**](https://github.com/skfolio/skfolio) | Portfolio Construction & Factor Risk | `scikit-learn`-compatible framework for factor risk models, CVaR/CDaR drawdown budgeting, Hierarchical Risk Parity, Black-Litterman views, and walk-forward cross-validation. Bridges single-stock scorecards + ETF pair hedges into portfolio-level Gross/Net sizing. | `3-Clause BSD` | Local weekly/monthly risk script | Optimization inputs (expected returns, covariance) are sensitive to regime shifts — use primarily for **risk decomposition & constraints**, not blind return-maximizing weights. |
 | [**`dcajasn/Riskfolio-Lib`**](https://github.com/dcajasn/Riskfolio-Lib) | Factor Risk Budgets & Tail Risk | Inequality constraints on **factor risk contributions** plus tail-risk measures (CVaR, EVaR, Ulcer Index, worst-case mean-variance). Useful for capping hidden AI/real-rate factor concentration across `NBIS`, `BE`, `EROC`, and `RKT`. | Verify upstream | Local risk modeling (alternative/complement to `skfolio`) | Overlapping scope with `skfolio` — pick **one** primary optimizer (`skfolio` recommended for cleaner `sklearn` API and `BSD` terms) to avoid duplicated maintenance. |
-| [**`OpenBB-finance/OpenBB`**](https://github.com/OpenBB-finance/OpenBB) | Unified Financial Data + MCP (`62k+` ★) | FastAPI-backed data platform unifying macro, equities, options, fixed income, and filings behind one Python API + **native MCP server** + Workspace/Excel add-in. Reduces ad-hoc scraper sprawl during discretionary deep dives. | **`AGPLv3`** ⚠️ | Local-only research workbench | **License flag:** `AGPLv3` copyleft applies if modified and served over a network. Fine for internal/local research consumption; verify with counsel before embedding in any hosted service. Underlying free providers still inherit rate limits/blocking. |
+| [**`openbq-org/OpenBB`**](https://github.com/openbq-org/OpenBB) | Unified Financial Data + MCP (`77.1k+` ★) | Official OpenBB Open Data Platform (`ODP`) stewarded by the OpenBQ non-profit (`OpenBB-finance/OpenBB` redirects here). `V5` (`uv.lock` + `hatchling`, native FastMCP `openbb-mcp-server`) ships **17 public/institutional provider dirs** (`bls`, `cboe`, `cftc`, `deribit`, `ecb`, `eia`, `famafrench`, `federal_reserve`, `finra`, `fred`, `government_us`, `imf`, `jodi`, `nasdaq`, `oecd`, `sec`, `tmx`) plus `openbb-technical`, `openbb-quantitative`, and `openbb-econometrics`. Net-new high-ROI pod datasets: **`eia` + `jodi`** (power/natgas/grid for `BE`/`EROC`), **`famafrench`** (factor attribution), and **`fred`/`bls`/`federal_reserve`/`oecd`/`imf`/`ecb`** (macro deep dives for `FedWatch`/`RKT`). | **`Apache-2.0`** *(V5, PR `#7677`)* | Local MCP server / research workbench | Relicensed from `AGPL-3.0-only` to `Apache-2.0` in `v5.0.0` (Sept 2026) — pin `>= 5.0.0`. **Do NOT** embed in `scripts/monitors/` CI: heavy `fastapi`/`pandas`/`scipy`/`statsmodels`/`scikit-learn` stack violates `dependency-policy`, and V5 pruned 16 commercial wrappers while still lacking `Tauric`, `Finviz`, `OptionCharts`, `GPU rent`, `Kalshi`, `CISA KEV`, and live IBKR `SLB` borrow fees. Optional future UI via `backends-for-openbb` / OpenBB Workspace. |
 | [**`ranaroussi/quantstats`**](https://github.com/ranaroussi/quantstats) | PM Tearsheets & Attribution | Fast HTML tearsheets from IBKR NAV/return series vs. `SPY`/`QQQ`/`SMH` benchmarks (rolling beta, Sortino, tail ratio, underwater drawdown plots, monthly heatmaps) for periodic pod self-audits. | Verify upstream | Local monthly reporting script | Ensure return series adjusts for cash deposits/withdrawals (time-weighted return) before interpreting Sharpe/drawdown stats. |
 
 ---
@@ -91,6 +91,7 @@ flowchart LR
         P1["Phase 1: ib_async (Read-Only)\nLive positions, margin, SLB borrow fees"]
         P2["Phase 2: edgartools\n10-K/10-Q/20-F footnotes, 13F, DEF 14A"]
         P3["Phase 3: skfolio + QuantStats\nFactor risk budgets, CVaR, NAV tearsheet"]
+        MCP["Optional Sidecar: OpenBB V5 MCP\neia, jodi, famafrench, fred/bls (Apache-2.0)"]
     end
 
     DATA -. "read-only reports & CSVs" .-> LOCAL
@@ -104,6 +105,8 @@ flowchart LR
 | **Phase 1** | Local `ib_async` read-only snapshot script | Pulls live positions, cash/excess liquidity, net delta, and **live `SLB` short-borrow fees & availability** for active watchlist tickers into a local JSON/Markdown summary. | Dedicated read-only TWS/Gateway API profile; no order placement enabled; output excluded from git (`*.csv` / local-only dir). |
 | **Phase 2** | Local `edgartools` deep-dive template | Repeatable notebook/script extracting comparative `10-K`/`10-Q`/`20-F` statement tables, backlog/debt footnotes, and QoQ `13F` institutional holder shifts for any candidate core theme. | Compliant `SEC_USER_AGENT`, local caching to respect EDGAR rate limits, zero credentials required. |
 | **Phase 3** | Local `skfolio` + `QuantStats` review pack | Monthly portfolio attribution pack: realized TWR vs. `SPY`/`QQQ`/`SMH`/`GRID`, factor risk contribution vs. budgets in [`pm-decision-framework.md`](../specs/pm-decision-framework.md), and CVaR shock report (`-5%` / `-10%` equity, `+5` VIX). | Uses local IBKR Flex/CSV exports only; **never** commits account statements or NAV history to GitHub. |
+
+> **Optional Sidecar — `openbq-org/OpenBB` `V5` (`openbb-mcp-server`):** Can be deployed alongside Phases 1–3 in its own local `uv` environment (`openbb >= 5.0.0`, `Apache-2.0`) to give local AI research sessions unified MCP access to `eia`, `jodi`, `famafrench`, `fred`, `bls`, and `openbb-quantitative` analytics without displacing `ib_async` (Phase 1) or `edgartools` (Phase 2).
 
 ---
 
@@ -121,7 +124,7 @@ Reviewers should resolve the open questions below before approving Phase 1 proto
   5. Confirm options stress-test scope: European proxy (`py_vollib`) vs. American + dividend/borrow (`QuantLib-Python`).
 - **Engineering / Security:**
   6. Confirm companion tools live in a **separate local repository** (or strictly untracked local `venv`) so `NELP00/daily-market-monitors` keeps its 5-package CI allowlist and zero-dep `web/`.
-  7. Verify licenses on all shortlisted repos before adoption (especially `OpenBB`'s **`AGPLv3`** copyleft boundary).
+  7. Verify licenses on all remaining shortlisted repos marked *Verify upstream* before adoption. For OpenBB, note that `openbq-org/OpenBB` V5 (`>= 5.0.0`) is **`Apache-2.0`** (relicensed from `AGPL-3.0-only` in PR `#7677`) — pin `openbb >= 5.0.0` to avoid pre-V5 `AGPLv3` releases.
   8. Sign off on the IBKR TWS/Gateway **read-only API configuration** and confirm no account statements, tokens, or `SLB` snapshots can enter version control.
 
 ### Reviewer Sign-Off
