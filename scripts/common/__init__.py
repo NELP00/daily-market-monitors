@@ -1,11 +1,16 @@
-"""Shared HTTP, parsing, provenance, models, templates, CSV history, Tauric, and SVG helpers."""
+"""Shared pure domain helpers and HTTP, parsing, provenance, CSV, Tauric, and SVG adapters."""
 
 from __future__ import annotations
 
-from scripts.common.csv_history import load_csv_by_date, parse_float, upsert_csv_rows
+from scripts.common.analytics import (
+    compute_ohlcv_core,
+    compute_percentile,
+    parse_tauric_credit_ladder,
+    parse_tauric_move_bars,
+)
+from scripts.common.csv_history import load_csv_by_date, parse_float, upsert_csv_rows, write_csv_rows
+from scripts.common.errors import classify_fetch_error
 from scripts.common.feed_state import (
-    classify_fetch_error,
-    clean_text,
     format_feed_provenance_rows,
     format_feed_status_badge,
     make_feed_state,
@@ -35,19 +40,24 @@ from scripts.common.models import (
     TauricErrorEnvelope,
     WatchlistItem,
 )
+from scripts.common.parsing import clean_text, fmt_num, safe_median
 from scripts.common.svg import render_svg_document, svg_escape
 from scripts.common.tauric import (
     TAURIC_BASE_URL,
     TAURIC_MAX_BYTES,
+    fetch_tauric_move_series,
     parse_tauric_http_error,
     tauric_http_get,
 )
 from scripts.common.templates import render_template
+from scripts.common.time_utils import HKT, US_EASTERN_TZ_NAME, format_hkt_timestamp, iso_date_age_days, us_market_date
 
 __all__ = [
     "DEFAULT_USER_AGENT",
+    "HKT",
     "TAURIC_BASE_URL",
     "TAURIC_MAX_BYTES",
+    "US_EASTERN_TZ_NAME",
     "FeedState",
     "GloomCdsSnapshot",
     "ReportIndexEntry",
@@ -57,26 +67,37 @@ __all__ = [
     "classify_fetch_error",
     "clean_text",
     "close_http_client",
+    "compute_ohlcv_core",
+    "compute_percentile",
     "extract_finviz_snapshot_cells",
     "extract_html_tables",
     "extract_jsonld_scripts",
     "extract_visible_text",
+    "fetch_tauric_move_series",
+    "fmt_num",
     "format_feed_provenance_rows",
     "format_feed_status_badge",
+    "format_hkt_timestamp",
     "get_http_client",
     "http_get_bytes",
     "http_get_text",
     "http_request",
+    "iso_date_age_days",
     "load_csv_by_date",
     "make_feed_state",
     "parse_finviz_screener_html",
     "parse_float",
+    "parse_tauric_credit_ladder",
     "parse_tauric_http_error",
+    "parse_tauric_move_bars",
     "render_feed_provenance_markdown",
     "render_svg_document",
     "render_template",
+    "safe_median",
     "send_webhook",
     "svg_escape",
     "tauric_http_get",
     "upsert_csv_rows",
+    "us_market_date",
+    "write_csv_rows",
 ]

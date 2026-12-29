@@ -1,8 +1,8 @@
-# Positioning Monitor (`v4`) — System Architecture, Schemas, Provenance, FMEA & Worked Trace
+# Positioning Monitor (`v4.1`) — System Architecture, Schemas, Provenance, FMEA & Worked Trace
 
-**Document Version:** `4.0`  
-**Effective Date:** `2026-12-28`  
-**Status:** Normative system-level specification for [`scripts/monitors/monitor_positioning.py`](../../../scripts/monitors/monitor_positioning.py) (`main`, `build_markdown`, `update_history_csv`, `render_vix_term_svg`, `_build_positioning_feed_states`, `_classify_fetch_error`, `make_feed_state`, `tauric_http_get`)  
+**Document Version:** `4.1`  
+**Effective Date:** `2026-12-29`  
+**Status:** Normative system-level specification for [`scripts/monitors/monitor_positioning.py`](../../../scripts/monitors/monitor_positioning.py) (`main`, `build_markdown`, `_render_pos_*`, `_build_positioning_history_row`, `update_history_csv`, `render_vix_term_svg`, `_build_positioning_feed_states`, `_classify_fetch_error`, `tauric_http_get`)  
 **Verified By:** [`tests/python/monitors/test_monitor_positioning.py`](../../../tests/python/monitors/test_monitor_positioning.py), [`tests/web/check_summary_contract.js`](../../../tests/web/check_summary_contract.js), [`scripts/ops/verify_gates.py`](../../../scripts/ops/verify_gates.py)
 
 ---
@@ -18,13 +18,13 @@ For independent quantitative & Model Risk Management (MRM) peer review, every ca
 | **Tier C — Discretionary PM Heuristics** | Desk-calibrated risk rules & sizing thresholds (not fitted via ML/regression) | 9-signal Scorecard point weights & `[-17, +12]` band cutoffs (`-10, -3, +2, +5`), `COR1M <= 14%` pinch / `>= 32%` stress bands, `±1.5%` DMA cliff window, `SKEW >= 145/150`, `VVIX >= 110/125`, `10Y Real >= 2.50%`, `ORCL/CRWV/CCC` credit vetoes (`250 / 800 / 1000 bp`), `14d` COT / `7d` cross-CSV staleness TTLs. |
 
 > **Validation Status Disclosure (Mandatory for Peer Review):**  
-> As of `v4.0`, the monitor is **deterministically verified** by 17 positioning unit-test suites (47 repo-wide Python tests), cross-layer regex contract tests, and live dual-mode (`TAURIC_API_KEY` set vs. unset) dry-runs. **No multi-year historical out-of-sample backtest, Sharpe/drawdown attribution, or ROC/false-positive optimization of Tier C thresholds has been performed.** Reviewers should treat Tier C thresholds as transparent, auditable PM risk guardrails rather than statistically optimized alphas.
+> As of `v4.1`, the monitor is **deterministically verified** by positioning unit tests, repo-wide Python/shared-layer tests (`uv run pytest -v`), cross-layer regex contract tests, and live dual-mode (`TAURIC_API_KEY` set vs. unset) dry-runs. **No multi-year historical out-of-sample backtest, Sharpe/drawdown attribution, or ROC/false-positive optimization of Tier C thresholds has been performed.** Reviewers should treat Tier C thresholds as transparent, auditable PM risk guardrails rather than statistically optimized alphas.
 
 ### 1.1 Complete Positioning Specification Pack Index
 
 | Spec File | Normative Ownership | Primary Code Entry Points |
 | :--- | :--- | :--- |
-| **`docs/specs/positioning/architecture-provenance.md`** *(this doc)* | End-to-end architecture, web regex contract, 50-col CSV schema, 11-feed provenance state machine, SVG rules, FMEA, golden worked trace | `main`, `build_markdown`, `update_history_csv`, `render_vix_term_svg`, `_build_positioning_feed_states`, `_classify_fetch_error` |
+| **`docs/specs/positioning/architecture-provenance.md`** *(this doc)* | End-to-end architecture, web regex contract, 50-col CSV schema, 11-feed provenance state machine, SVG rules, FMEA, golden worked trace | `main`, `build_markdown`, `_render_pos_*`, `_build_positioning_history_row`, `update_history_csv`, `render_vix_term_svg`, `_build_positioning_feed_states`, `_classify_fetch_error` |
 | [`docs/specs/positioning/vol-options.md`](./vol-options.md) | 19-series CBOE vol curve, strict date alignment, asymmetric live-VIX guard, `VRP`, dispersion pinch, 6-tier hedge selector, CBOE options P/C, Tauric OI walls & unsigned OI-GEX | `compute_percentile`, `_fmt_pct_rank`, `analyze_vol_term_structure`, `analyze_dispersion_correlation`, `recommend_hedge_structure`, `parse_cboe_daily_options_payload`, `summarize_cboe_options`, `parse_tauric_options_positioning` |
 | [`docs/specs/positioning/vol-control.md`](./vol-control.md) | Close-to-close RMS RV, overnight gap share, exact 21D roll-off & trapped-shock gate, smooth fallback, Risk-Parity `SPY–TLT` corr & stress | `compute_ohlcv_analytics`, `compute_vol_control_allocation`, `compute_vol_control_details`, `compute_vol_control_flow`, `compute_risk_parity_metrics` |
 | [`docs/specs/positioning/cta-shock.md`](./cta-shock.md) | `20/50/200-DMA` CTA trend, directional sell & fresh-breach cliffs, 4-horizon TSMOM, `etf_pos_from_ohlcv` fallback, 5-scenario combined CTA + Vol-Control shock matrix | `compute_cta_metrics`, `compute_weighted_cta_score`, `compute_cta_shock_matrix`, `etf_pos_from_ohlcv` |
@@ -37,8 +37,8 @@ For independent quantitative & Model Risk Management (MRM) peer review, every ca
 
 ## 2. End-to-End Architecture & Runtime Constraints
 
-- **Runtime:** Python 3.12 **standard library only** (`sys.stdlib_module_names`; enforced by `scripts/ops/verify_gates.py`). Zero external `pip` dependencies.
-- **Schedule:** GitHub Actions (`.github/workflows/positioning-daily-monitor.yml`) runs Mon–Fri at `22:35 UTC` (`06:35 HKT` next calendar day), staggered after `fedwatch` (`22:15 UTC`) and `ai-credit` (`22:25 UTC`) so cross-monitor CSVs are fresh. Automated commits carry `[skip ci]` with a `git pull --rebase` push-retry loop.
+- **Runtime:** Python 3.12 with locked [`uv`](../../../pyproject.toml) runtime allowlist (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`; enforced by `scripts/ops/verify_gates.py`). Delegates Layer 0/1 helpers (`HKT`, `us_market_date`, `iso_date_age_days(..., clamp_non_negative=False)`, `compute_percentile`, `compute_ohlcv_core(rv_decimals=2)`, `parse_tauric_move_bars`, `parse_tauric_credit_ladder`, `fetch_tauric_move_series`, `upsert_csv_rows`, `render_svg_document`, `render_feed_provenance_markdown`, `classify_fetch_error`) to [`scripts/common/`](../../../scripts/common/__init__.py). `build_markdown()` delegates formatting to `_render_pos_exec_and_scorecard`, `_render_pos_cta_and_shock`, `_render_pos_vol_and_options`, `_render_pos_factors_and_cot`, `_render_pos_calendar_and_tail`, and `_build_positioning_history_row`.
+- **Schedule:** GitHub Actions (`.github/workflows/positioning-daily-monitor.yml`) runs Mon–Fri at `22:35 UTC` (`06:35 HKT` next calendar day), staggered after `fedwatch` (`22:25 UTC`) and `ai-credit` (`22:30 UTC`) so cross-monitor CSVs are fresh. Automated commits carry `[skip ci]` with a `git pull --rebase` push-retry loop via `.github/actions/commit-monitor-data`.
 - **Zero-Key Graceful Degradation:** Every optional Tauric feed checks `if not api_key:` before issuing any network request, recording `status="unavailable"`, `reason="not_configured (TAURIC_API_KEY unset)"`, `retryable=False`. Pure `$0` mode retains all 19 CBOE series (including free `VIX1Y`, `VXTLT`, `COR6M`, `COR1Y`, `VIXEQ`, `GVZ`, `OVX`), CBOE Daily Options, 17 Finviz ETFs, 6 CFTC COT contracts, and local cross-monitor CSVs.
 
 ```mermaid
@@ -51,7 +51,7 @@ flowchart LR
         CSV["Local Cross-Monitor CSVs\n(fedwatch & ai-credit, <=7d)"]
     end
 
-    subgraph Opt["Optional Tauric API (TAURIC_API_KEY, <=2MB/req)"]
+    subgraph Opt["Optional Tauric API (TAURIC_API_KEY, <=1.5MB/req)"]
         OHLCV["7 Core ETFs 260D OHLCV\n(split_dividend_adjusted)"]
         TOPT["SPY/QQQ Options Breakdown\n& Near-Expiry Greeks"]
         TMAC["MOVE 60D · Credit OAS Ladder\n· Live VIX / VIX1Y"]
@@ -142,13 +142,14 @@ Every feed produces `{source, status, as_of, reason, retryable, detail}` where `
 | 10 | `tauric_credit_oas` | `>= 1` rating OAS tier parsed | *(N/A)* | Key unset (`retryable=False`) or fetch/parse error |
 | 11 | `tauric_vts` | `vix_live` or `vix_1y` parsed | *(N/A)* | Key unset (`retryable=False`) or fetch/parse error |
 
-### 4.2 HTTP / Network Error Classification (`_classify_fetch_error`) & Payload Guard
+### 4.2 HTTP / Network Error Classification (`_classify_fetch_error` → `scripts/common/errors.py`) & Payload Guard
 
-- `tauric_http_get` enforces a hard response byte cap of `TAURIC_MAX_BYTES = 2_000_000` (2 MB) via `resp.read(TAURIC_MAX_BYTES + 1)` — exceeding raises `ValueError` (`malformed_payload`, `retryable=True`).
-- `HTTPError`: `429` → `rate_limited`, `retryable=True`; `>= 500` → `upstream_5xx`, `retryable=True`; `401/403` → `auth_error`, `retryable=False`; other `4xx` → `http_error`, `retryable=False`.
-- `TimeoutError` / `socket.timeout` → `timeout`, `retryable=True`.
-- `URLError` → `network_error`, `retryable=True`.
-- `json.JSONDecodeError` / `ValueError` → `malformed_payload`, `retryable=True`.
+- `tauric_http_get` delegates to `scripts.common.tauric.tauric_http_get` with streaming `httpx` byte-bound enforcement (`TAURIC_MAX_BYTES = 1_500_000`, 1.5 MB via `_read_bounded`) — exceeding raises `ValueError` (`malformed_payload`, `retryable=True`).
+- `classify_fetch_error(exc, style="standard")` classifies both live `httpx.*` and legacy `urllib.error.*` exceptions:
+  - `HTTPStatusError` / `HTTPError`: `429` → `rate_limited`, `retryable=True`; `>= 500` → `upstream_5xx`, `retryable=True`; `401/403` → `auth_error`, `retryable=False`; other `4xx` → `http_error`, `retryable=False`.
+  - `httpx.TimeoutException` / `TimeoutError` / `socket.timeout` → `timeout`, `retryable=True`.
+  - `httpx.RequestError` / `URLError` → `network_error`, `retryable=True`.
+  - `json.JSONDecodeError` / `ET.ParseError` / `ValueError` → `malformed_payload`, `retryable=True`.
 
 ---
 

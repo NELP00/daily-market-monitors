@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily stock positioning, options flow, sentiment, SEC EDGAR filings, and news monitor.
 
-Uses Python standard library only (no external pip dependencies required).
+Uses locked Python 3.12 runtime dependencies via `scripts/common/` (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`).
 Configurable via env vars (MONITOR_TICKER, COMPANY_NAME, SEC_CIK, NEWS_LOOKBACK_HOURS).
 Optional env vars:
   FINNHUB_API_KEY   - Free Finnhub API key for reliable SEC filings, analyst/insider sentiment & company news
@@ -28,22 +28,26 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from scripts.common.analytics import compute_ohlcv_core
+from scripts.common.csv_history import write_csv_rows
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
-from scripts.common.feed_state import clean_text as _common_clean_text
-from scripts.common.feed_state import make_feed_state as _common_make_feed_state
-from scripts.common.feed_state import render_feed_provenance_markdown
+from scripts.common.feed_state import make_feed_state, render_feed_provenance_markdown
 from scripts.common.html_parsers import extract_finviz_snapshot_cells as _common_extract_finviz_snapshot_cells
 from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
 from scripts.common.http import send_webhook as _common_send_webhook
+from scripts.common.parsing import clean_text as _common_clean_text
+from scripts.common.parsing import parse_float as _common_parse_float
+from scripts.common.parsing import safe_median
+from scripts.common.tauric import TAURIC_MAX_BYTES
 from scripts.common.tauric import parse_tauric_http_error as _common_parse_tauric_http_error
 from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
+from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -65,24 +69,12 @@ def normalize_sec_cik(raw_cik: str | None) -> str:
     return cleaned.zfill(10)
 
 
-def us_market_date(now_utc: dt.datetime) -> dt.date:
-    """Convert a UTC timestamp to the US Eastern (America/New_York) calendar date."""
-    if now_utc.tzinfo is None:
-        now_utc = now_utc.replace(tzinfo=dt.timezone.utc)
-    try:
-        return now_utc.astimezone(ZoneInfo("America/New_York")).date()
-    except Exception:
-        return now_utc.astimezone(dt.timezone(dt.timedelta(hours=-5))).date()
-
-
 TICKER = os.getenv("MONITOR_TICKER", "NBIS").strip().upper() or "NBIS"
 COMPANY_NAME = os.getenv("COMPANY_NAME", "Nebius Group").strip()
 SEC_CIK = normalize_sec_cik(os.getenv("SEC_CIK", "0001513845"))
 LOOKBACK_HOURS = int(os.getenv("NEWS_LOOKBACK_HOURS", "36"))
 FINNHUB_API_KEY = os.getenv("FINNHUB_API_KEY", "").strip()
 TAURIC_API_KEY = os.getenv("TAURIC_API_KEY", "").strip()
-TAURIC_BASE_URL = "https://api.tauric.ai"
-TAURIC_MAX_BYTES = 1_500_000
 CROSS_CONTEXT_MAX_AGE_DAYS = 7
 
 DEFAULT_TICKER_PROFILE: dict[str, Any] = {
@@ -306,26 +298,6 @@ STOCK_HISTORY_COLUMNS: list[str] = [
     "xbrl_rpo_m",
     "xbrl_fcf_m",
 ]
-
-
-def make_feed_state(
-    source: str,
-    status: str,
-    *,
-    as_of: str = "",
-    reason: str = "",
-    retryable: bool = False,
-    detail: str = "",
-) -> dict[str, Any]:
-    """Structured provenance record inspired by FieldStates ({status, reason, retryable})."""
-    return _common_make_feed_state(
-        source,
-        status,
-        as_of=as_of,
-        reason=reason,
-        retryable=retryable,
-        detail=detail,
-    )
 
 
 def _classify_fetch_error(exc: Exception) -> tuple[str, bool]:
@@ -581,14 +553,7 @@ def _xml_find_direct_text(parent: ET.Element, path_tags: list[str]) -> str:
 
 
 def _parse_float(val: Any) -> float | None:
-    if val is None or isinstance(val, bool):
-        return None
-    if isinstance(val, (int, float)):
-        return float(val)
-    try:
-        return float(str(val).replace(",", "").replace("$", "").replace("%", "").strip())
-    except Exception:
-        return None
+    return _common_parse_float(val, strip_tokens=(",", "$", "%"))
 
 
 def parse_form4_xml(xml_bytes: bytes) -> dict[str, Any]:
@@ -2097,55 +2062,24 @@ def compute_ohlcv_analytics(bars: list[dict[str, Any]]) -> dict[str, Any]:
 
     Normative spec: docs/specs/stock/execution-vol-options.md §2.
     """
-    cleaned: list[tuple[str, float, float | None, float | None, float | None, int]] = []
-    seen: set[str] = set()
-    valid_raw = [b for b in bars if isinstance(b, dict) and str(b.get("date") or "").strip()]
-    valid_raw.sort(key=lambda b: str(b.get("date") or "")[:10])
-    for b in valid_raw:
-        d = str(b.get("date") or "")[:10]
-        c = _parse_float(b.get("close"))
-        if not d or d in seen or c is None or c <= 0:
-            continue
-        seen.add(d)
-        o = _parse_float(b.get("open"))
-        h = _parse_float(b.get("high"))
-        lo = _parse_float(b.get("low"))
-        vol = int(_parse_float(b.get("volume")) or 0)
-        cleaned.append((d, c, o, h, lo, vol))
-
-    if len(cleaned) < 2:
+    core = compute_ohlcv_core(bars, rv_decimals=1)
+    if not core:
         return {}
 
-    closes = [x[1] for x in cleaned]
-    log_rets: list[float] = []
-    gap_lrs: list[float] = []
+    cleaned = core["cleaned"]
+    closes = core["closes"]
+    rv_5d = core["rv_5d"]
+    rv_10d = core["rv_10d"]
+    rv_21d = core["rv_21d"]
+    rv_63d = core["rv_63d"]
+    gap_vol_ratio = core["gap_vol_ratio"]
+
     true_ranges: list[float] = []
-
     for i in range(1, len(cleaned)):
-        _, c1, o1, h1, lo1, _ = cleaned[i]
+        _, _c1, _o1, h1, lo1, _ = cleaned[i]
         c0 = cleaned[i - 1][1]
-        log_rets.append(math.log(c1 / c0))
-        if o1 is not None and o1 > 0:
-            gap_lrs.append(math.log(o1 / c0))
         if h1 is not None and lo1 is not None and h1 >= lo1:
-            tr = max(h1 - lo1, abs(h1 - c0), abs(lo1 - c0))
-            true_ranges.append(tr)
-
-    def _rms_ann(window_lrs: list[float]) -> float | None:
-        if not window_lrs:
-            return None
-        return round(math.sqrt(sum(r * r for r in window_lrs) / len(window_lrs)) * math.sqrt(252.0) * 100.0, 1)
-
-    rv_5d = _rms_ann(log_rets[-5:]) if len(log_rets) >= 5 else None
-    rv_10d = _rms_ann(log_rets[-10:]) if len(log_rets) >= 10 else None
-    rv_21d = _rms_ann(log_rets[-21:]) if len(log_rets) >= 21 else None
-    rv_63d = _rms_ann(log_rets[-63:]) if len(log_rets) >= 63 else None
-
-    gap_vol_ratio: float | None = None
-    if len(gap_lrs) >= 21 and rv_21d and rv_21d > 0:
-        gap_rv = _rms_ann(gap_lrs[-21:])
-        if gap_rv is not None:
-            gap_vol_ratio = round(gap_rv / rv_21d, 2)
+            true_ranges.append(max(h1 - lo1, abs(h1 - c0), abs(lo1 - c0)))
 
     dma20 = round(sum(closes[-20:]) / 20.0, 4) if len(closes) >= 20 else None
     dma50 = round(sum(closes[-50:]) / 50.0, 4) if len(closes) >= 50 else None
@@ -3174,12 +3108,7 @@ def fetch_peer_comps(
 
 
 def _median(vals: list[float]) -> float | None:
-    if not vals:
-        return None
-    s = sorted(vals)
-    n = len(s)
-    mid = n // 2
-    return s[mid] if (n % 2 == 1) else (s[mid - 1] + s[mid]) / 2.0
+    return safe_median(vals)
 
 
 def _peer_ev_sales_val(pos: dict[str, str], *, allow_ps_fallback: bool = False) -> float | None:
@@ -3350,14 +3279,7 @@ def reconcile_analyst_consensus(
 
 def _csv_row_age_days(date_str: str, ref_date: dt.date | None) -> int | None:
     """Return calendar-day age of an ISO date string relative to ref_date (clamped >= 0 for HKT/UTC offset)."""
-    if not date_str or ref_date is None:
-        return None
-    try:
-        row_d = dt.date.fromisoformat(date_str.strip()[:10])
-    except ValueError:
-        return None
-    delta = (ref_date - row_d).days
-    return max(0, delta)
+    return iso_date_age_days(date_str, ref_date, clamp_non_negative=True)
 
 
 def _load_csv_snapshot(
@@ -4849,14 +4771,6 @@ def fetch_tauric_research(
         return None
 
 
-def _format_feed_status_badge(status: str) -> str:
-    if status == "ok":
-        return "`OK`"
-    if status == "degraded":
-        return "`DEGRADED`"
-    return "`UNAVAILABLE`"
-
-
 def update_stocks_history_csv(csv_path: Path, row: dict[str, Any]) -> None:
     """Idempotently upsert a (date, ticker) snapshot row into data/stocks-history.csv (sorted by date, ticker)."""
     row_date = str(row.get("date") or "").strip()[:10]
@@ -4889,12 +4803,8 @@ def update_stocks_history_csv(csv_path: Path, row: dict[str, Any]) -> None:
     normalized["ticker"] = row_ticker
     existing[(row_date, row_ticker)] = normalized
 
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
-    with csv_path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=STOCK_HISTORY_COLUMNS)
-        writer.writeheader()
-        for key in sorted(existing.keys()):
-            writer.writerow(existing[key])
+    ordered = [existing[key] for key in sorted(existing.keys())]
+    write_csv_rows(csv_path, STOCK_HISTORY_COLUMNS, ordered)
 
 
 def load_prior_stock_snapshot(
@@ -5366,92 +5276,29 @@ def _compute_stock_analytics_bundle(
     }
 
 
-def build_markdown(
+def _render_stock_snapshot_table(
+    *,
     quote: dict[str, Any] | None,
     positioning: dict[str, str],
     options_flow: dict[str, str],
     sentiment: dict[str, Any],
-    filings: list[dict[str, Any]],
-    news_items: list[dict[str, Any]],
-    now_utc: dt.datetime,
-    peer_comps: list[dict[str, Any]] | None = None,
-    cross_context: dict[str, Any] | None = None,
-    *,
-    config: StockConfig | None = None,
-    benchmark_etfs: dict[str, dict[str, str]] | None = None,
-    tauric_digest: dict[str, Any] | None = None,
-    tauric_thesis: dict[str, Any] | None = None,
-    tauric_analyst: dict[str, Any] | None = None,
-    tauric_calendar: dict[str, Any] | None = None,
-    tauric_research: dict[str, Any] | None = None,
-    tauric_ohlcv: dict[str, Any] | None = None,
-    tauric_options: dict[str, Any] | None = None,
-    sec_xbrl: dict[str, Any] | None = None,
-    factor_beta: dict[str, Any] | None = None,
-    energy_fuel: dict[str, Any] | None = None,
-    prior_snapshot: dict[str, dict[str, str]] | None = None,
-    feed_states: dict[str, dict[str, Any]] | None = None,
-    _analytics: dict[str, Any] | None = None,
-) -> str:
-    bundle = _analytics or _compute_stock_analytics_bundle(
-        quote,
-        positioning,
-        options_flow,
-        sentiment,
-        filings,
-        now_utc,
-        peer_comps=peer_comps,
-        cross_context=cross_context,
-        config=config,
-        benchmark_etfs=benchmark_etfs,
-        tauric_analyst=tauric_analyst,
-        tauric_calendar=tauric_calendar,
-        tauric_ohlcv=tauric_ohlcv,
-        tauric_options=tauric_options,
-        sec_xbrl=sec_xbrl,
-        factor_beta=factor_beta,
-        prior_snapshot=prior_snapshot,
-    )
-    cfg = bundle["cfg"]
-    ticker = cfg.ticker
-    sec_cik = cfg.sec_cik
-    lookback_hours = cfg.lookback_hours
-    profile = bundle["profile"]
-    mkt_date = bundle["mkt_date"]
-    spot_px = bundle["spot_px"]
-    opt_flow = bundle["opt_flow"]
-    earnings_info = bundle["earnings_info"]
-    exec_m = bundle["exec_m"]
-    fund_health = bundle["fund_health"]
-    rel_val = bundle["rel_val"]
-    consensus = bundle["consensus"]
-    scorecard = bundle["scorecard"]
-    trade_expr = bundle["trade_expression"]
-
-    hkt = dt.timezone(dt.timedelta(hours=8))
-    now_hkt = now_utc.astimezone(hkt)
-    cutoff = now_utc - dt.timedelta(hours=lookback_hours)
-
-    recent = [n for n in news_items if n["published"] and n["published"] >= cutoff]
-    showing_fallback = False
-    if not recent and news_items:
-        recent = news_items[:6]
-        showing_fallback = True
-
-    headline_sent = compute_headline_sentiment(recent)
-
-    lines: list[str] = [
-        f"## {ticker} Daily Briefing — {now_hkt.strftime('%Y-%m-%d %H:%M HKT')}",
-        "",
-        f"**Setup Trend: `{scorecard['setup_trend']}`**",
-        f"**PM Sizing Directive: `{scorecard['sizing_directive']}`** (Score **{scorecard['sizing_score']:+d}**, range -12..+5)",
-        f"> **Desk Alerts:** {' · '.join(scorecard['desk_alerts'])}",
-        f"> **Trade Expression:** {trade_expr}",
-        "",
-    ]
-
+    sec_xbrl: dict[str, Any] | None,
+    rel_val: dict[str, Any],
+    fund_health: dict[str, Any],
+    exec_m: dict[str, Any],
+    earnings_info: dict[str, Any],
+    opt_flow: dict[str, str],
+    consensus: dict[str, Any],
+    tauric_options: dict[str, Any] | None,
+    factor_beta: dict[str, Any] | None,
+    tauric_analyst: dict[str, Any] | None,
+    tauric_digest: dict[str, Any] | None,
+    spot_px: float | None,
+    mkt_date: dt.date,
+    headline_sent: dict[str, Any],
+) -> list[str]:
     # 1. Price, Valuation, Growth, Positioning, Options Flow & Sentiment
-    lines.append("### Price, Valuation, Positioning & Sentiment")
+    lines: list[str] = ["### Price, Valuation, Positioning & Sentiment"]
     table_rows: list[tuple[str, str]] = []
 
     if quote:
@@ -5806,13 +5653,9 @@ def build_markdown(
     analyst = sentiment.get("analyst")
     if tauric_analyst:
         a_parts: list[str] = []
-        sb = tauric_analyst["strong_buy"]
-        b = tauric_analyst["buy"]
-        h = tauric_analyst["hold"]
-        s = tauric_analyst["sell"]
-        ss = tauric_analyst["strong_sell"]
-        buys = sb + b
-        sells = s + ss
+        sb, b, h = tauric_analyst["strong_buy"], tauric_analyst["buy"], tauric_analyst["hold"]
+        s, ss = tauric_analyst["sell"], tauric_analyst["strong_sell"]
+        buys, sells = sb + b, s + ss
         rec = tauric_analyst.get("recommendation") or ""
         num_a = tauric_analyst.get("num_analysts")
         if (buys + h + sells) > 0:
@@ -5829,21 +5672,12 @@ def build_markdown(
 
         t_mean = tauric_analyst.get("target_mean")
         if t_mean is not None:
-            t_up = (
-                f" (**{((t_mean / spot_px) - 1.0) * 100.0:+.1f}%**)"
-                if (spot_px and spot_px > 0)
-                else ""
-            )
+            t_up = f" (**{((t_mean / spot_px) - 1.0) * 100.0:+.1f}%**)" if (spot_px and spot_px > 0) else ""
             disp_bits: list[str] = []
             if tauric_analyst.get("target_median") is not None:
                 disp_bits.append(f"Med ${tauric_analyst['target_median']:.2f}")
-            if (
-                tauric_analyst.get("target_low") is not None
-                and tauric_analyst.get("target_high") is not None
-            ):
-                disp_bits.append(
-                    f"Range ${tauric_analyst['target_low']:.2f}–${tauric_analyst['target_high']:.2f}"
-                )
+            if tauric_analyst.get("target_low") is not None and tauric_analyst.get("target_high") is not None:
+                disp_bits.append(f"Range ${tauric_analyst['target_low']:.2f}–${tauric_analyst['target_high']:.2f}")
             disp_s = f" ({' · '.join(disp_bits)})" if disp_bits else ""
             div_s = (
                 f" _(Finviz tgt ${consensus['finviz_target']:.2f}, Δ{consensus['divergence_pct']:+.1f}%)_"
@@ -5856,9 +5690,7 @@ def build_markdown(
 
         if tgt_drift_s:
             a_parts.append(tgt_drift_s)
-
-        f_eps = tauric_analyst.get("forward_eps")
-        t_eps = tauric_analyst.get("trailing_eps")
+        f_eps, t_eps = tauric_analyst.get("forward_eps"), tauric_analyst.get("trailing_eps")
         if f_eps is not None:
             eps_s = f"Fwd EPS **{_fmt_signed_usd(f_eps)}**"
             if t_eps is not None:
@@ -5866,7 +5698,6 @@ def build_markdown(
             a_parts.append(eps_s)
         elif t_eps is not None:
             a_parts.append(f"TTM EPS **{_fmt_signed_usd(t_eps)}**")
-
         if a_parts:
             table_rows.append(("Analyst Consensus", " · ".join(a_parts) + " _(Tauric)_"))
     elif analyst:
@@ -5911,8 +5742,22 @@ def build_markdown(
     for k, v in table_rows:
         lines.append(f"| **{k}** | {v} |")
     lines.append("")
+    return lines
 
+
+def _render_stock_relval_and_macro(
+    *,
+    ticker: str,
+    positioning: dict[str, str],
+    spot_px: float | None,
+    peer_comps: list[dict[str, Any]] | None,
+    cross_context: dict[str, Any] | None,
+    rel_val: dict[str, Any],
+    profile: dict[str, Any],
+    energy_fuel: dict[str, Any] | None,
+) -> list[str]:
     # 1B. Institutional Peer Relative Value & Cross-Monitor Macro Read-Across
+    lines: list[str] = []
     ctx = cross_context or {}
 
     def _snap_has_data(snap: Any) -> bool:
@@ -5925,315 +5770,334 @@ def build_markdown(
         _snap_has_data(ctx.get(k)) or _snap_is_stale(ctx.get(k))
         for k in ("gpu", "credit", "fedwatch", "positioning")
     ) or bool(energy_fuel)
-    if peer_comps or has_macro or rel_val.get("benchmark_alpha"):
-        lines.append("### Institutional Relative Value & Macro Read-Across")
-        if peer_comps:
-            lines.append("| Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | P/B | Sales Q/Q | GM | Debt/Eq | Short Flt |")
-            lines.append("| :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    if not (peer_comps or has_macro or rel_val.get("benchmark_alpha")):
+        return lines
 
-            def _peer_row(sym: str, pos: dict[str, str], bold: bool = False, evs_override: str = "", fpe_override: str = "") -> str:
-                px = f"${pos['Price']}" if pos.get("Price") else "—"
-                perf = " / ".join(pos.get(k, "—") for k in ("Perf Week", "Perf Month", "Perf YTD"))
-                mc = f"${pos['Market Cap']}" if pos.get("Market Cap") else "—"
-                if evs_override:
-                    evs = evs_override
-                elif pos.get("EV/Sales"):
-                    evs_raw = pos["EV/Sales"].strip()
-                    evs = evs_raw if evs_raw.endswith("x") else f"{evs_raw}x"
-                else:
-                    evs = compute_ev_sales(pos) or (f"{pos['P/S']}x (P/S)" if pos.get("P/S") else "—")
-                if fpe_override:
-                    fpe = fpe_override
-                else:
-                    fpe = f"{pos['Forward P/E']}x" if pos.get("Forward P/E") else "—"
-                pb = f"{pos['P/B']}x" if pos.get("P/B") else "—"
-                sqq = pos.get("Sales Q/Q", "—")
-                gm = pos.get("Gross Margin", "—")
-                de = pos.get("Debt/Eq", "—")
-                sf = pos.get("Short Float", "—")
-                tag = f"**{sym}**" if bold else sym
-                return f"| {tag} | {px} | {perf} | {mc} | {evs} | {fpe} | {pb} | {sqq} | {gm} | {de} | {sf} |"
+    lines.append("### Institutional Relative Value & Macro Read-Across")
+    if peer_comps:
+        lines.append("| Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | P/B | Sales Q/Q | GM | Debt/Eq | Short Flt |")
+        lines.append("| :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 
-            subj_pos = dict(positioning)
-            if spot_px is not None:
-                subj_pos["Price"] = f"{spot_px:.2f}"
-            subj_evs_ovr = (
-                f"{rel_val['subj_evs']:.1f}x*"
-                if (not compute_ev_sales(subj_pos) and not subj_pos.get("EV/Sales") and rel_val.get("subj_evs") is not None)
-                else ""
-            )
-            subj_fpe_ovr = (
-                f"{rel_val['subj_fpe']:.2f}x"
-                if (not subj_pos.get("Forward P/E") and rel_val.get("subj_fpe") is not None)
-                else ""
-            )
-            lines.append(_peer_row(ticker, subj_pos, bold=True, evs_override=subj_evs_ovr, fpe_override=subj_fpe_ovr))
-            for peer in peer_comps:
-                lines.append(_peer_row(peer["ticker"], peer["pos"], bold=False))
+        def _peer_row(sym: str, pos: dict[str, str], bold: bool = False, evs_override: str = "", fpe_override: str = "") -> str:
+            px = f"${pos['Price']}" if pos.get("Price") else "—"
+            perf = " / ".join(pos.get(k, "—") for k in ("Perf Week", "Perf Month", "Perf YTD"))
+            mc = f"${pos['Market Cap']}" if pos.get("Market Cap") else "—"
+            if evs_override:
+                evs = evs_override
+            elif pos.get("EV/Sales"):
+                evs_raw = pos["EV/Sales"].strip()
+                evs = evs_raw if evs_raw.endswith("x") else f"{evs_raw}x"
+            else:
+                evs = compute_ev_sales(pos) or (f"{pos['P/S']}x (P/S)" if pos.get("P/S") else "—")
+            fpe = fpe_override if fpe_override else (f"{pos['Forward P/E']}x" if pos.get("Forward P/E") else "—")
+            pb = f"{pos['P/B']}x" if pos.get("P/B") else "—"
+            tag = f"**{sym}**" if bold else sym
+            return f"| {tag} | {px} | {perf} | {mc} | {evs} | {fpe} | {pb} | {pos.get('Sales Q/Q', '—')} | {pos.get('Gross Margin', '—')} | {pos.get('Debt/Eq', '—')} | {pos.get('Short Float', '—')} |"
 
-            if rel_val.get("peer_count", 0) >= 2:
-                med = rel_val.get("medians") or {}
-
-                def _fm_pct(v: float | None, signed: bool = True) -> str:
-                    if v is None:
-                        return "—"
-                    return f"{v:+.1f}%" if signed else f"{v:.1f}%"
-
-                def _fm_x(v: float | None) -> str:
-                    return f"{v:.1f}x" if v is not None else "—"
-
-                m_perf = " / ".join(_fm_pct(med.get(k)) for k in ("perf_1w", "perf_1m", "perf_ytd"))
-                m_de = f"{med['debt_eq']:.2f}" if med.get("debt_eq") is not None else "—"
-                lines.append(
-                    f"| **Peer Median** | — | {m_perf} | — | {_fm_x(med.get('ev_sales'))} | {_fm_x(med.get('fwd_pe'))} | {_fm_x(med.get('pb'))} | {_fm_pct(med.get('sales_qoq'))} | {_fm_pct(med.get('gm'), signed=False)} | {m_de} | {_fm_pct(med.get('short_float'), signed=False)} |"
-                )
-            lines.append("")
-
-            rv_bits: list[str] = []
-            if rel_val.get("evs_prem_pct") is not None:
-                basis_lbl = rel_val.get("subj_evs_basis") or "EV/Sales"
-                rv_bits.append(f"{basis_lbl} **{rel_val['evs_prem_pct']:+.1f}%** vs peer median")
-            if rel_val.get("fpe_prem_pct") is not None:
-                rv_bits.append(f"Fwd P/E **{rel_val['fpe_prem_pct']:+.1f}%** vs peer median")
-            if rel_val.get("pb_prem_pct") is not None:
-                rv_bits.append(f"P/B **{rel_val['pb_prem_pct']:+.1f}%** vs peer median")
-            if rv_bits:
-                lines.append("- **Relative Valuation vs Peers:** " + " · ".join(rv_bits))
-
-        if rel_val.get("benchmark_alpha"):
-            alpha_bits: list[str] = []
-            for row_a in rel_val["benchmark_alpha"]:
-                b_parts: list[str] = []
-                if row_a.get("excess_1w") is not None:
-                    b_parts.append(f"1W **{row_a['excess_1w']:+.1f}%**")
-                if row_a.get("excess_1m") is not None:
-                    b_parts.append(f"1M **{row_a['excess_1m']:+.1f}%**")
-                if row_a.get("excess_ytd") is not None:
-                    b_parts.append(f"YTD **{row_a['excess_ytd']:+.1f}%**")
-                if b_parts:
-                    alpha_bits.append(f"vs `{row_a['etf']}` ({' / '.join(b_parts)})")
-            if alpha_bits:
-                lines.append("- **Relative Alpha vs Benchmarks:** " + " · ".join(alpha_bits))
-
-        gpu = ctx.get("gpu") or {}
-        credit = ctx.get("credit") or {}
-        fedwatch = ctx.get("fedwatch") or {}
-        pos_m = ctx.get("positioning") or {}
-
-        if _snap_is_stale(gpu):
-            gm_meta = gpu.get("_meta") or {}
-            lines.append(
-                f"- **GPU Pricing Power:** _Stale (>{CROSS_CONTEXT_MAX_AGE_DAYS}d, last {gm_meta.get('date', '?')}) — excluded from active vetoes_"
-            )
-        elif _snap_has_data(gpu):
-            gpu_bits: list[str] = []
-            is_neocloud = profile.get("theme") == "ai_neocloud"
-            for label, n_col, s_col, c_col in (
-                ("B300", "nebius_b300", "settle_b300", "coreweave_b300"),
-                ("B200", "nebius_b200", "settle_b200", "coreweave_b200"),
-                ("H200", "nebius_h200", "settle_h200", "coreweave_h200"),
-                ("H100", "nebius_h100", "settle_h100", "coreweave_h100"),
-            ):
-                n_px = _parse_float(gpu.get(n_col, ""))
-                s_px = _parse_float(gpu.get(s_col, ""))
-                c_px = _parse_float(gpu.get(c_col, ""))
-                if is_neocloud and n_px is not None:
-                    bit = f"**{label}** Nebius **${n_px:.2f}**"
-                    if s_px:
-                        prem = ((n_px - s_px) / s_px) * 100.0
-                        bit += f" vs Settle ${s_px:.2f} ({prem:+.0f}%)"
-                    if c_px:
-                        bit += f" / CRWV ${c_px:.2f}"
-                    gpu_bits.append(bit)
-                elif not is_neocloud and s_px is not None:
-                    bit = f"**{label}** Settle **${s_px:.2f}/hr**"
-                    if c_px:
-                        bit += f" (CRWV ${c_px:.2f})"
-                    gpu_bits.append(bit)
-            if gpu_bits:
-                gpu_lbl = "GPU Pricing Power" if is_neocloud else "AI Compute Demand Pulse (GPU Spot Rent)"
-                lines.append(f"- **{gpu_lbl} ({gpu.get('date', 'latest')}):** " + " · ".join(gpu_bits))
-
-        if energy_fuel:
-            ef_bits: list[str] = []
-            if energy_fuel.get("ng_price") is not None:
-                ng_s = f"Henry Hub NG **${energy_fuel['ng_price']:.2f}/MMBtu**"
-                d_bits: list[str] = []
-                if energy_fuel.get("ng_chg_1d_pct") is not None:
-                    d_bits.append(f"{energy_fuel['ng_chg_1d_pct']:+.1f}% 1D")
-                if energy_fuel.get("ng_chg_1m_pct") is not None:
-                    d_bits.append(f"{energy_fuel['ng_chg_1m_pct']:+.1f}% 1M")
-                if d_bits:
-                    ng_s += f" ({' / '.join(d_bits)})"
-                ef_bits.append(ng_s)
-            if energy_fuel.get("ung_price"):
-                ung_s = f"`UNG` ${energy_fuel['ung_price']}"
-                if energy_fuel.get("ung_1m"):
-                    ung_s += f" (1W {energy_fuel.get('ung_1w', '—')} / 1M **{energy_fuel['ung_1m']}**)"
-                ef_bits.append(ung_s)
-            if ef_bits:
-                # Fuel-cost read-across for natural-gas behind-the-meter power (SOFC / gas turbines)
-                m1 = energy_fuel.get("ng_chg_1m_pct")
-                if m1 is None:
-                    m1 = _parse_float(energy_fuel.get("ung_1m", ""))
-                read = (
-                    "lower feedstock cost tailwind for behind-the-meter fuel-cell & gas-turbine $/kWh"
-                    if (m1 is not None and m1 <= -5.0)
-                    else ("rising gas input cost watch for onsite generation margins" if (m1 is not None and m1 >= 10.0) else "stable natural-gas feedstock backdrop")
-                )
-                lines.append(f"- **Power Fuel Input ({energy_fuel.get('as_of') or 'session'}):** {' · '.join(ef_bits)} — _{read}_")
-
-        credit_exp = profile.get("credit_exposure", "none")
-        lbl_c = (
-            "Neocloud Financing / Credit Overhang"
-            if credit_exp == "neocloud_crwv"
-            else "AI Data-Center Offtaker Credit"
+        subj_pos = dict(positioning)
+        if spot_px is not None:
+            subj_pos["Price"] = f"{spot_px:.2f}"
+        subj_evs_ovr = (
+            f"{rel_val['subj_evs']:.1f}x*"
+            if (not compute_ev_sales(subj_pos) and not subj_pos.get("EV/Sales") and rel_val.get("subj_evs") is not None)
+            else ""
         )
-        if _snap_is_stale(credit):
-            cr_meta = credit.get("_meta") or {}
+        subj_fpe_ovr = (
+            f"{rel_val['subj_fpe']:.2f}x"
+            if (not subj_pos.get("Forward P/E") and rel_val.get("subj_fpe") is not None)
+            else ""
+        )
+        lines.append(_peer_row(ticker, subj_pos, bold=True, evs_override=subj_evs_ovr, fpe_override=subj_fpe_ovr))
+        for peer in peer_comps:
+            lines.append(_peer_row(peer["ticker"], peer["pos"], bold=False))
+
+        if rel_val.get("peer_count", 0) >= 2:
+            med = rel_val.get("medians") or {}
+
+            def _fm_pct(v: float | None, signed: bool = True) -> str:
+                if v is None:
+                    return "—"
+                return f"{v:+.1f}%" if signed else f"{v:.1f}%"
+
+            def _fm_x(v: float | None) -> str:
+                return f"{v:.1f}x" if v is not None else "—"
+
+            m_perf = " / ".join(_fm_pct(med.get(k)) for k in ("perf_1w", "perf_1m", "perf_ytd"))
+            m_de = f"{med['debt_eq']:.2f}" if med.get("debt_eq") is not None else "—"
             lines.append(
-                f"- **{lbl_c}:** _Stale (>{CROSS_CONTEXT_MAX_AGE_DAYS}d, last {cr_meta.get('date', '?')}) — excluded from active vetoes_"
-            )
-        elif _snap_has_data(credit):
-            cr_bits: list[str] = []
-            cr_date = credit.get("date", "latest")
-            cr_meta = credit.get("_meta") or {}
-            col_dates = cr_meta.get("col_dates") or {}
-            cr_wow = cr_meta.get("wow_deltas") or {}
-
-            def _col_date_tag(col: str) -> str:
-                cd = col_dates.get(col)
-                return f" [{cd}]" if (cd and cr_date and cd != cr_date) else ""
-
-            def _wow_bp_tag(col: str) -> str:
-                dv = cr_wow.get(col)
-                return f" ({dv:+.1f} bp WoW)" if (dv is not None and abs(dv) >= 0.2) else ""
-
-            crwv_cds = _parse_float(credit.get("crwv_5y_bp", ""))
-            crwv_bond = _parse_float(credit.get("crwv_bond_5y_bp", ""))
-            orcl_cds = _parse_float(credit.get("orcl_5y_bp", ""))
-            hyp_bond = _parse_float(credit.get("hyperscaler_bond_5y_bp", ""))
-            if crwv_cds is not None and credit_exp == "neocloud_crwv":
-                regime = "NORMALIZING (<1,000 bp)" if crwv_cds < 1000 else ("ACUTE STRESS (>1,300 bp)" if crwv_cds > 1300 else "ELEVATED (1,000–1,300 bp)")
-                bit = f"CRWV 5Y CDS **{crwv_cds:,.1f} bp** [{regime}]{_wow_bp_tag('crwv_5y_bp')}"
-                if crwv_bond is not None:
-                    bit += f" / 5Y Bond G-Spread {crwv_bond:,.1f} bp{_col_date_tag('crwv_bond_5y_bp')}"
-                cr_bits.append(bit)
-            if orcl_cds is not None:
-                o_reg = ""
-                if credit_exp == "dc_offtaker":
-                    o_reg = " [ACUTE STRESS (>=400 bp)]" if orcl_cds >= 400 else (" [ELEVATED (250–400 bp)]" if orcl_cds >= 250 else " [CONTAINED (<250 bp)]")
-                cr_bits.append(f"ORCL 5Y CDS **{orcl_cds:,.1f} bp**{o_reg}{_wow_bp_tag('orcl_5y_bp')}")
-            if hyp_bond is not None:
-                cr_bits.append(f"Hyperscaler 5Y Bond Avg **{hyp_bond:,.1f} bp**{_col_date_tag('hyperscaler_bond_5y_bp')}")
-            ccc_oas = _parse_float(pos_m.get("ccc_oas_bp", "")) if not _snap_is_stale(pos_m) else None
-            if ccc_oas is not None and credit_exp in ("neocloud_crwv", "dc_offtaker"):
-                ccc_tag = " [DISTRESSED]" if ccc_oas >= 1100 else ""
-                cr_bits.append(f"US HY CCC OAS **{ccc_oas:,.0f} bp**{ccc_tag}")
-            if cr_bits:
-                lines.append(f"- **{lbl_c} ({cr_date}):** " + " · ".join(cr_bits))
-
-        if _snap_is_stale(fedwatch):
-            fw_meta = fedwatch.get("_meta") or {}
-            lines.append(
-                f"- **Rates & Discount-Rate Backdrop:** _Stale (>{CROSS_CONTEXT_MAX_AGE_DAYS}d, last {fw_meta.get('date', '?')}) — excluded from active vetoes_"
-            )
-        elif _snap_has_data(fedwatch):
-            us10y = _parse_float(fedwatch.get("us10y", ""))
-            real10 = _parse_float(fedwatch.get("real_10y", ""))
-            be10 = _parse_float(fedwatch.get("be_10y", ""))
-            fw_wow = (fedwatch.get("_meta") or {}).get("wow_deltas") or {}
-            if us10y is not None:
-                u_wow = f" ({fw_wow['us10y'] * 100:+.0f} bp WoW)" if fw_wow.get("us10y") is not None else ""
-                fw_txt = f"10Y UST **{us10y:.2f}%**{u_wow}"
-                if real10 is not None:
-                    r_wow = f" {fw_wow['real_10y'] * 100:+.0f}bp" if fw_wow.get("real_10y") is not None else ""
-                    fw_txt += f" (Real **{real10:.2f}%**{r_wow}"
-                    if be10 is not None:
-                        fw_txt += f" / BE {be10:.2f}%"
-                    fw_txt += ")"
-                if profile.get("rate_sensitivity") == "nominal_10y_mortgage":
-                    fw_txt += f" · Est. 30Y Mortgage **~{us10y + 1.75:.2f}%–{us10y + 2.15:.2f}%** ({'refi freeze — needs 10Y < 4.25%' if us10y >= 4.50 else 'refi window active'})"
-                elif fedwatch.get("regime"):
-                    fw_txt += f" · Regime `{fedwatch['regime']}`"
-                lines.append(f"- **Rates & Discount-Rate Backdrop ({fedwatch.get('date', 'latest')}):** {fw_txt}")
-
-        if _snap_is_stale(pos_m):
-            pm_meta = pos_m.get("_meta") or {}
-            lines.append(
-                f"- **Systematic Positioning Gate:** _Stale (>{CROSS_CONTEXT_MAX_AGE_DAYS}d, last {pm_meta.get('date', '?')}) — excluded from active vetoes_"
-            )
-        elif _snap_has_data(pos_m) and pos_m.get("regime"):
-            vix_s = f" · VIX **{pos_m['vix']}**" if pos_m.get("vix") else ""
-            skew_s = f" · SKEW **{pos_m['skew']}**" if pos_m.get("skew") else ""
-            eff_cta = pos_m.get("cta_score_effective") or pos_m.get("cta_weighted_score") or pos_m.get("cta_score")
-            cta_s = f" · CTA **{eff_cta}/100**" if eff_cta else ""
-            pm_s = f" · PM **{pos_m['pm_score']}**" if pos_m.get("pm_score") else ""
-            call_s = f" (`{pos_m['pm_call']}`)" if pos_m.get("pm_call") else ""
-            move_s = f" · MOVE **{pos_m['move']}**" if pos_m.get("move") else ""
-            lines.append(
-                f"- **Systematic Positioning Gate ({pos_m.get('date', 'latest')}):** Regime **`{pos_m['regime']}`**{vix_s}{skew_s}{cta_s}{pm_s}{call_s}{move_s}"
+                f"| **Peer Median** | — | {m_perf} | — | {_fm_x(med.get('ev_sales'))} | {_fm_x(med.get('fwd_pe'))} | {_fm_x(med.get('pb'))} | {_fm_pct(med.get('sales_qoq'))} | {_fm_pct(med.get('gm'), signed=False)} | {m_de} | {_fm_pct(med.get('short_float'), signed=False)} |"
             )
         lines.append("")
 
-    # 1c. Tauric AI Daily Digest & Live Institutional Thesis (optional via TAURIC_API_KEY)
-    if tauric_digest or tauric_thesis or tauric_research:
-        lines.append("### Tauric AI Daily Digest & Thesis")
-        if tauric_research:
-            r_date = tauric_research.get("prepared_for") or tauric_research.get("generated_at", "")[:10] or "latest"
-            r_stale = bool(tauric_research.get("stale")) or _is_iso_date_stale(r_date, mkt_date, 30)[0]
-            r_stale_tag = " _(stale >30d)_" if r_stale else ""
-            stance = tauric_research["stance"].upper()
-            stance_icon = (
-                "🟢"
-                if stance in ("BULLISH", "BUY", "OVERWEIGHT", "LONG")
-                else ("🔴" if stance in ("BEARISH", "SELL", "UNDERWEIGHT", "SHORT") else "⚪")
+        rv_bits: list[str] = []
+        if rel_val.get("evs_prem_pct") is not None:
+            basis_lbl = rel_val.get("subj_evs_basis") or "EV/Sales"
+            rv_bits.append(f"{basis_lbl} **{rel_val['evs_prem_pct']:+.1f}%** vs peer median")
+        if rel_val.get("fpe_prem_pct") is not None:
+            rv_bits.append(f"Fwd P/E **{rel_val['fpe_prem_pct']:+.1f}%** vs peer median")
+        if rel_val.get("pb_prem_pct") is not None:
+            rv_bits.append(f"P/B **{rel_val['pb_prem_pct']:+.1f}%** vs peer median")
+        if rv_bits:
+            lines.append("- **Relative Valuation vs Peers:** " + " · ".join(rv_bits))
+
+    if rel_val.get("benchmark_alpha"):
+        alpha_bits: list[str] = []
+        for row_a in rel_val["benchmark_alpha"]:
+            b_parts: list[str] = []
+            if row_a.get("excess_1w") is not None:
+                b_parts.append(f"1W **{row_a['excess_1w']:+.1f}%**")
+            if row_a.get("excess_1m") is not None:
+                b_parts.append(f"1M **{row_a['excess_1m']:+.1f}%**")
+            if row_a.get("excess_ytd") is not None:
+                b_parts.append(f"YTD **{row_a['excess_ytd']:+.1f}%**")
+            if b_parts:
+                alpha_bits.append(f"vs `{row_a['etf']}` ({' / '.join(b_parts)})")
+        if alpha_bits:
+            lines.append("- **Relative Alpha vs Benchmarks:** " + " · ".join(alpha_bits))
+
+    gpu = ctx.get("gpu") or {}
+    credit = ctx.get("credit") or {}
+    fedwatch = ctx.get("fedwatch") or {}
+    pos_m = ctx.get("positioning") or {}
+
+    if _snap_is_stale(gpu):
+        gm_meta = gpu.get("_meta") or {}
+        lines.append(
+            f"- **GPU Pricing Power:** _Stale (>{CROSS_CONTEXT_MAX_AGE_DAYS}d, last {gm_meta.get('date', '?')}) — excluded from active vetoes_"
+        )
+    elif _snap_has_data(gpu):
+        gpu_bits: list[str] = []
+        is_neocloud = profile.get("theme") == "ai_neocloud"
+        for label, n_col, s_col, c_col in (
+            ("B300", "nebius_b300", "settle_b300", "coreweave_b300"),
+            ("B200", "nebius_b200", "settle_b200", "coreweave_b200"),
+            ("H200", "nebius_h200", "settle_h200", "coreweave_h200"),
+            ("H100", "nebius_h100", "settle_h100", "coreweave_h100"),
+        ):
+            n_px = _parse_float(gpu.get(n_col, ""))
+            s_px = _parse_float(gpu.get(s_col, ""))
+            c_px = _parse_float(gpu.get(c_col, ""))
+            if is_neocloud and n_px is not None:
+                bit = f"**{label}** Nebius **${n_px:.2f}**"
+                if s_px:
+                    prem = ((n_px - s_px) / s_px) * 100.0
+                    bit += f" vs Settle ${s_px:.2f} ({prem:+.0f}%)"
+                if c_px:
+                    bit += f" / CRWV ${c_px:.2f}"
+                gpu_bits.append(bit)
+            elif not is_neocloud and s_px is not None:
+                bit = f"**{label}** Settle **${s_px:.2f}/hr**"
+                if c_px:
+                    bit += f" (CRWV ${c_px:.2f})"
+                gpu_bits.append(bit)
+        if gpu_bits:
+            gpu_lbl = "GPU Pricing Power" if is_neocloud else "AI Compute Demand Pulse (GPU Spot Rent)"
+            lines.append(f"- **{gpu_lbl} ({gpu.get('date', 'latest')}):** " + " · ".join(gpu_bits))
+
+    if energy_fuel:
+        ef_bits: list[str] = []
+        if energy_fuel.get("ng_price") is not None:
+            ng_s = f"Henry Hub NG **${energy_fuel['ng_price']:.2f}/MMBtu**"
+            d_bits: list[str] = []
+            if energy_fuel.get("ng_chg_1d_pct") is not None:
+                d_bits.append(f"{energy_fuel['ng_chg_1d_pct']:+.1f}% 1D")
+            if energy_fuel.get("ng_chg_1m_pct") is not None:
+                d_bits.append(f"{energy_fuel['ng_chg_1m_pct']:+.1f}% 1M")
+            if d_bits:
+                ng_s += f" ({' / '.join(d_bits)})"
+            ef_bits.append(ng_s)
+        if energy_fuel.get("ung_price"):
+            ung_s = f"`UNG` ${energy_fuel['ung_price']}"
+            if energy_fuel.get("ung_1m"):
+                ung_s += f" (1W {energy_fuel.get('ung_1w', '—')} / 1M **{energy_fuel['ung_1m']}**)"
+            ef_bits.append(ung_s)
+        if ef_bits:
+            m1 = energy_fuel.get("ng_chg_1m_pct")
+            if m1 is None:
+                m1 = _parse_float(energy_fuel.get("ung_1m", ""))
+            read = (
+                "lower feedstock cost tailwind for behind-the-meter fuel-cell & gas-turbine $/kWh"
+                if (m1 is not None and m1 <= -5.0)
+                else ("rising gas input cost watch for onsite generation margins" if (m1 is not None and m1 >= 10.0) else "stable natural-gas feedstock backdrop")
             )
-            lines.append(f"> **Tauric Research Stance:** {stance_icon} `{stance}` _(prepared {r_date})_{r_stale_tag}")
+            lines.append(f"- **Power Fuel Input ({energy_fuel.get('as_of') or 'session'}):** {' · '.join(ef_bits)} — _{read}_")
+
+    credit_exp = profile.get("credit_exposure", "none")
+    lbl_c = "Neocloud Financing / Credit Overhang" if credit_exp == "neocloud_crwv" else "AI Data-Center Offtaker Credit"
+    if _snap_is_stale(credit):
+        cr_meta = credit.get("_meta") or {}
+        lines.append(
+            f"- **{lbl_c}:** _Stale (>{CROSS_CONTEXT_MAX_AGE_DAYS}d, last {cr_meta.get('date', '?')}) — excluded from active vetoes_"
+        )
+    elif _snap_has_data(credit):
+        cr_bits: list[str] = []
+        cr_date = credit.get("date", "latest")
+        cr_meta = credit.get("_meta") or {}
+        col_dates = cr_meta.get("col_dates") or {}
+        cr_wow = cr_meta.get("wow_deltas") or {}
+
+        def _col_date_tag(col: str) -> str:
+            cd = col_dates.get(col)
+            return f" [{cd}]" if (cd and cr_date and cd != cr_date) else ""
+
+        def _wow_bp_tag(col: str) -> str:
+            dv = cr_wow.get(col)
+            return f" ({dv:+.1f} bp WoW)" if (dv is not None and abs(dv) >= 0.2) else ""
+
+        crwv_cds = _parse_float(credit.get("crwv_5y_bp", ""))
+        crwv_bond = _parse_float(credit.get("crwv_bond_5y_bp", ""))
+        orcl_cds = _parse_float(credit.get("orcl_5y_bp", ""))
+        hyp_bond = _parse_float(credit.get("hyperscaler_bond_5y_bp", ""))
+        if crwv_cds is not None and credit_exp == "neocloud_crwv":
+            regime = "NORMALIZING (<1,000 bp)" if crwv_cds < 1000 else ("ACUTE STRESS (>1,300 bp)" if crwv_cds > 1300 else "ELEVATED (1,000–1,300 bp)")
+            bit = f"CRWV 5Y CDS **{crwv_cds:,.1f} bp** [{regime}]{_wow_bp_tag('crwv_5y_bp')}"
+            if crwv_bond is not None:
+                bit += f" / 5Y Bond G-Spread {crwv_bond:,.1f} bp{_col_date_tag('crwv_bond_5y_bp')}"
+            cr_bits.append(bit)
+        if orcl_cds is not None:
+            o_reg = ""
+            if credit_exp == "dc_offtaker":
+                o_reg = " [ACUTE STRESS (>=400 bp)]" if orcl_cds >= 400 else (" [ELEVATED (250–400 bp)]" if orcl_cds >= 250 else " [CONTAINED (<250 bp)]")
+            cr_bits.append(f"ORCL 5Y CDS **{orcl_cds:,.1f} bp**{o_reg}{_wow_bp_tag('orcl_5y_bp')}")
+        if hyp_bond is not None:
+            cr_bits.append(f"Hyperscaler 5Y Bond Avg **{hyp_bond:,.1f} bp**{_col_date_tag('hyperscaler_bond_5y_bp')}")
+        ccc_oas = _parse_float(pos_m.get("ccc_oas_bp", "")) if not _snap_is_stale(pos_m) else None
+        if ccc_oas is not None and credit_exp in ("neocloud_crwv", "dc_offtaker"):
+            ccc_tag = " [DISTRESSED]" if ccc_oas >= 1100 else ""
+            cr_bits.append(f"US HY CCC OAS **{ccc_oas:,.0f} bp**{ccc_tag}")
+        if cr_bits:
+            lines.append(f"- **{lbl_c} ({cr_date}):** " + " · ".join(cr_bits))
+
+    if _snap_is_stale(fedwatch):
+        fw_meta = fedwatch.get("_meta") or {}
+        lines.append(
+            f"- **Rates & Discount-Rate Backdrop:** _Stale (>{CROSS_CONTEXT_MAX_AGE_DAYS}d, last {fw_meta.get('date', '?')}) — excluded from active vetoes_"
+        )
+    elif _snap_has_data(fedwatch):
+        us10y = _parse_float(fedwatch.get("us10y", ""))
+        real10 = _parse_float(fedwatch.get("real_10y", ""))
+        be10 = _parse_float(fedwatch.get("be_10y", ""))
+        fw_wow = (fedwatch.get("_meta") or {}).get("wow_deltas") or {}
+        if us10y is not None:
+            u_wow = f" ({fw_wow['us10y'] * 100:+.0f} bp WoW)" if fw_wow.get("us10y") is not None else ""
+            fw_txt = f"10Y UST **{us10y:.2f}%**{u_wow}"
+            if real10 is not None:
+                r_wow = f" {fw_wow['real_10y'] * 100:+.0f}bp" if fw_wow.get("real_10y") is not None else ""
+                fw_txt += f" (Real **{real10:.2f}%**{r_wow}"
+                if be10 is not None:
+                    fw_txt += f" / BE {be10:.2f}%"
+                fw_txt += ")"
+            if profile.get("rate_sensitivity") == "nominal_10y_mortgage":
+                fw_txt += f" · Est. 30Y Mortgage **~{us10y + 1.75:.2f}%–{us10y + 2.15:.2f}%** ({'refi freeze — needs 10Y < 4.25%' if us10y >= 4.50 else 'refi window active'})"
+            elif fedwatch.get("regime"):
+                fw_txt += f" · Regime `{fedwatch['regime']}`"
+            lines.append(f"- **Rates & Discount-Rate Backdrop ({fedwatch.get('date', 'latest')}):** {fw_txt}")
+
+    if _snap_is_stale(pos_m):
+        pm_meta = pos_m.get("_meta") or {}
+        lines.append(
+            f"- **Systematic Positioning Gate:** _Stale (>{CROSS_CONTEXT_MAX_AGE_DAYS}d, last {pm_meta.get('date', '?')}) — excluded from active vetoes_"
+        )
+    elif _snap_has_data(pos_m) and pos_m.get("regime"):
+        vix_s = f" · VIX **{pos_m['vix']}**" if pos_m.get("vix") else ""
+        skew_s = f" · SKEW **{pos_m['skew']}**" if pos_m.get("skew") else ""
+        eff_cta = pos_m.get("cta_score_effective") or pos_m.get("cta_weighted_score") or pos_m.get("cta_score")
+        cta_s = f" · CTA **{eff_cta}/100**" if eff_cta else ""
+        pm_s = f" · PM **{pos_m['pm_score']}**" if pos_m.get("pm_score") else ""
+        call_s = f" (`{pos_m['pm_call']}`)" if pos_m.get("pm_call") else ""
+        move_s = f" · MOVE **{pos_m['move']}**" if pos_m.get("move") else ""
+        lines.append(
+            f"- **Systematic Positioning Gate ({pos_m.get('date', 'latest')}):** Regime **`{pos_m['regime']}`**{vix_s}{skew_s}{cta_s}{pm_s}{call_s}{move_s}"
+        )
+    lines.append("")
+    return lines
+
+
+def _render_stock_tauric_section(
+    *,
+    tauric_digest: dict[str, Any] | None,
+    tauric_thesis: dict[str, Any] | None,
+    tauric_research: dict[str, Any] | None,
+    mkt_date: dt.date,
+) -> list[str]:
+    if not (tauric_digest or tauric_thesis or tauric_research):
+        return []
+    lines: list[str] = ["### Tauric AI Daily Digest & Thesis"]
+    if tauric_research:
+        r_date = tauric_research.get("prepared_for") or tauric_research.get("generated_at", "")[:10] or "latest"
+        r_stale = bool(tauric_research.get("stale")) or _is_iso_date_stale(r_date, mkt_date, 30)[0]
+        r_stale_tag = " _(stale >30d)_" if r_stale else ""
+        stance = tauric_research["stance"].upper()
+        stance_icon = (
+            "🟢"
+            if stance in ("BULLISH", "BUY", "OVERWEIGHT", "LONG")
+            else ("🔴" if stance in ("BEARISH", "SELL", "UNDERWEIGHT", "SHORT") else "⚪")
+        )
+        lines.append(f"> **Tauric Research Stance:** {stance_icon} `{stance}` _(prepared {r_date})_{r_stale_tag}")
+        lines.append("")
+
+    if tauric_digest:
+        d_date = tauric_digest.get("digest_date") or tauric_digest.get("generated_at", "")[:10] or "latest"
+        d_stale = bool(tauric_digest.get("stale")) or _is_iso_date_stale(d_date, mkt_date, 14)[0]
+        d_stale_tag = " _(stale >14d)_" if d_stale else ""
+        if tauric_digest.get("headline"):
+            lines.append(f"> **Daily Digest ({d_date}):**{d_stale_tag} {tauric_digest['headline']}")
+        for b in (tauric_digest.get("bullets") or [])[:5]:
+            pol = b.get("polarity", "neutral")
+            icon = "🟢" if pol == "positive" else ("🔴" if pol == "negative" else "⚪")
+            ev = b.get("event_type", "")
+            ev_tag = f"`[{ev.replace('_', ' ')}]` " if ev and ev not in ("other", "none") else ""
+            lines.append(f"- {icon} {ev_tag}{b['text']}")
+        watch_items = tauric_digest.get("watch_items") or []
+        if watch_items:
             lines.append("")
+            lines.append("**Key Watch Items:**")
+            for w in watch_items[:3]:
+                lines.append(f"- {w}")
+        lines.append("")
 
-        if tauric_digest:
-            d_date = tauric_digest.get("digest_date") or tauric_digest.get("generated_at", "")[:10] or "latest"
-            d_stale = bool(tauric_digest.get("stale")) or _is_iso_date_stale(d_date, mkt_date, 14)[0]
-            d_stale_tag = " _(stale >14d)_" if d_stale else ""
-            if tauric_digest.get("headline"):
-                lines.append(f"> **Daily Digest ({d_date}):**{d_stale_tag} {tauric_digest['headline']}")
-            for b in (tauric_digest.get("bullets") or [])[:5]:
-                pol = b.get("polarity", "neutral")
-                icon = "🟢" if pol == "positive" else ("🔴" if pol == "negative" else "⚪")
-                ev = b.get("event_type", "")
-                ev_tag = f"`[{ev.replace('_', ' ')}]` " if ev and ev not in ("other", "none") else ""
-                lines.append(f"- {icon} {ev_tag}{b['text']}")
-            watch_items = tauric_digest.get("watch_items") or []
-            if watch_items:
-                lines.append("")
-                lines.append("**Key Watch Items:**")
-                for w in watch_items[:3]:
-                    lines.append(f"- {w}")
+    if tauric_thesis:
+        t_date = tauric_thesis.get("generated_at", "")[:10] or "latest"
+        t_stale = bool(tauric_thesis.get("stale")) or _is_iso_date_stale(t_date, mkt_date, 30)[0]
+        t_stale_tag = " _(stale >30d)_" if t_stale else ""
+        if tauric_thesis.get("narrative"):
+            lines.append(f"**Live Thesis Narrative ({t_date}):**{t_stale_tag} {tauric_thesis['narrative']}")
             lines.append("")
-
-        if tauric_thesis:
-            t_date = tauric_thesis.get("generated_at", "")[:10] or "latest"
-            t_stale = bool(tauric_thesis.get("stale")) or _is_iso_date_stale(t_date, mkt_date, 30)[0]
-            t_stale_tag = " _(stale >30d)_" if t_stale else ""
-            if tauric_thesis.get("narrative"):
-                lines.append(f"**Live Thesis Narrative ({t_date}):**{t_stale_tag} {tauric_thesis['narrative']}")
+        for heading, key, lim in (
+            ("Key Drivers", "drivers", 3),
+            ("Key Risks", "risks", 3),
+            ("Upcoming Catalysts", "catalysts", 3),
+            ("Open Questions", "open_questions", 3),
+        ):
+            items = tauric_thesis.get(key) or []
+            if items:
+                lines.append(f"**{heading}:**")
+                for txt in items[:lim]:
+                    lines.append(f"- {txt}")
                 lines.append("")
-            for heading, key, lim in (
-                ("Key Drivers", "drivers", 3),
-                ("Key Risks", "risks", 3),
-                ("Upcoming Catalysts", "catalysts", 3),
-                ("Open Questions", "open_questions", 3),
-            ):
-                items = tauric_thesis.get(key) or []
-                if items:
-                    lines.append(f"**{heading}:**")
-                    for txt in items[:lim]:
-                        lines.append(f"- {txt}")
-                    lines.append("")
+    return lines
 
+
+def _render_stock_filings_news_and_tail(
+    *,
+    ticker: str,
+    sec_cik: str,
+    lookback_hours: int,
+    cfg: StockConfig,
+    filings: list[dict[str, Any]],
+    recent: list[dict[str, Any]],
+    showing_fallback: bool,
+    mkt_date: dt.date,
+    resolved_states: dict[str, dict[str, Any]],
+    profile: dict[str, Any],
+    tauric_ohlcv: dict[str, Any] | None,
+    tauric_options: dict[str, Any] | None,
+    tauric_analyst: dict[str, Any] | None,
+    tauric_calendar: dict[str, Any] | None,
+    sec_xbrl: dict[str, Any] | None,
+) -> list[str]:
     # 2. SEC EDGAR Filings
-    lines.append(f"### SEC EDGAR Filings (CIK {sec_cik})" if sec_cik else "### SEC EDGAR Filings")
+    lines: list[str] = [f"### SEC EDGAR Filings (CIK {sec_cik})" if sec_cik else "### SEC EDGAR Filings"]
     if filings:
         week_ago = (mkt_date - dt.timedelta(days=7)).isoformat()
         for f in filings:
@@ -6245,7 +6109,6 @@ def build_markdown(
         else:
             hint = "" if cfg.finnhub_api_key else " Add a free `FINNHUB_API_KEY` repo secret to fetch SEC filings reliably from GitHub Actions."
             lines.append(f"_SEC EDGAR filings temporarily unavailable.{hint}_")
-
     lines.append("")
 
     # 3. News & Catalysts
@@ -6264,7 +6127,7 @@ def build_markdown(
             for item in catalyst_hits[:10]:
                 peer_tag = "`[PEER READ-THROUGH]` " if item.get("is_peer_readthrough") else ""
                 tag_str = " ".join(f"`[{t}]`" for t in item["tags"])
-                ts = item["published"].astimezone(hkt).strftime("%b %d %H:%M HKT") if item["published"] else ""
+                ts = item["published"].astimezone(HKT).strftime("%b %d %H:%M HKT") if item["published"] else ""
                 lines.append(f"- {peer_tag}{tag_str} [{item['title']}]({item['link']}) — _{item['source']}_ ({ts})")
 
         other_items = [n for n in recent if not n["tags"]]
@@ -6273,31 +6136,9 @@ def build_markdown(
             lines.append("**Other Recent Headlines:**")
             for item in other_items[:8]:
                 peer_tag = "`[PEER READ-THROUGH]` " if item.get("is_peer_readthrough") else ""
-                ts = item["published"].astimezone(hkt).strftime("%b %d %H:%M HKT") if item["published"] else ""
+                ts = item["published"].astimezone(HKT).strftime("%b %d %H:%M HKT") if item["published"] else ""
                 lines.append(f"- {peer_tag}[{item['title']}]({item['link']}) — _{item['source']}_ ({ts})")
 
-    resolved_states = _build_stock_feed_states(
-        quote,
-        positioning,
-        options_flow,
-        filings,
-        news_items,
-        tauric_digest,
-        tauric_thesis,
-        explicit=feed_states,
-        tauric_analyst=tauric_analyst,
-        tauric_calendar=tauric_calendar,
-        tauric_research=tauric_research,
-        tauric_ohlcv=tauric_ohlcv,
-        tauric_options=tauric_options,
-        sec_xbrl=sec_xbrl,
-        factor_beta=factor_beta,
-        energy_fuel=energy_fuel,
-        sentiment=sentiment,
-        peer_comps=peer_comps,
-        cross_context=cross_context,
-        config=cfg,
-    )
     lines.append("")
     lines.extend(
         render_feed_provenance_markdown(
@@ -6308,7 +6149,6 @@ def build_markdown(
         .rstrip("\n")
         .splitlines()
     )
-
     lines.append("")
     lines.extend(
         build_coverage_boundary(
@@ -6323,6 +6163,118 @@ def build_markdown(
     lines.append("")
     lines.append("---")
     lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitors/monitor_stock.py`)._")
+    return lines
+
+
+def build_markdown(
+    quote: dict[str, Any] | None,
+    positioning: dict[str, str],
+    options_flow: dict[str, str],
+    sentiment: dict[str, Any],
+    filings: list[dict[str, Any]],
+    news_items: list[dict[str, Any]],
+    now_utc: dt.datetime,
+    peer_comps: list[dict[str, Any]] | None = None,
+    cross_context: dict[str, Any] | None = None,
+    *,
+    config: StockConfig | None = None,
+    benchmark_etfs: dict[str, dict[str, str]] | None = None,
+    tauric_digest: dict[str, Any] | None = None,
+    tauric_thesis: dict[str, Any] | None = None,
+    tauric_analyst: dict[str, Any] | None = None,
+    tauric_calendar: dict[str, Any] | None = None,
+    tauric_research: dict[str, Any] | None = None,
+    tauric_ohlcv: dict[str, Any] | None = None,
+    tauric_options: dict[str, Any] | None = None,
+    sec_xbrl: dict[str, Any] | None = None,
+    factor_beta: dict[str, Any] | None = None,
+    energy_fuel: dict[str, Any] | None = None,
+    prior_snapshot: dict[str, dict[str, str]] | None = None,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+    _analytics: dict[str, Any] | None = None,
+) -> str:
+    bundle = _analytics or _compute_stock_analytics_bundle(
+        quote,
+        positioning,
+        options_flow,
+        sentiment,
+        filings,
+        now_utc,
+        peer_comps=peer_comps,
+        cross_context=cross_context,
+        config=config,
+        benchmark_etfs=benchmark_etfs,
+        tauric_analyst=tauric_analyst,
+        tauric_calendar=tauric_calendar,
+        tauric_ohlcv=tauric_ohlcv,
+        tauric_options=tauric_options,
+        sec_xbrl=sec_xbrl,
+        factor_beta=factor_beta,
+        prior_snapshot=prior_snapshot,
+    )
+    cfg = bundle["cfg"]
+    ticker, sec_cik, lookback_hours = cfg.ticker, cfg.sec_cik, cfg.lookback_hours
+    profile, mkt_date, spot_px = bundle["profile"], bundle["mkt_date"], bundle["spot_px"]
+    scorecard, trade_expr = bundle["scorecard"], bundle["trade_expression"]
+
+    now_hkt = now_utc.astimezone(HKT)
+    cutoff = now_utc - dt.timedelta(hours=lookback_hours)
+    recent = [n for n in news_items if n["published"] and n["published"] >= cutoff]
+    showing_fallback = False
+    if not recent and news_items:
+        recent = news_items[:6]
+        showing_fallback = True
+    headline_sent = compute_headline_sentiment(recent)
+
+    resolved_states = _build_stock_feed_states(
+        quote, positioning, options_flow, filings, news_items, tauric_digest, tauric_thesis,
+        explicit=feed_states, tauric_analyst=tauric_analyst, tauric_calendar=tauric_calendar,
+        tauric_research=tauric_research, tauric_ohlcv=tauric_ohlcv, tauric_options=tauric_options,
+        sec_xbrl=sec_xbrl, factor_beta=factor_beta, energy_fuel=energy_fuel, sentiment=sentiment,
+        peer_comps=peer_comps, cross_context=cross_context, config=cfg,
+    )
+
+    lines: list[str] = [
+        f"## {ticker} Daily Briefing — {now_hkt.strftime('%Y-%m-%d %H:%M HKT')}",
+        "",
+        f"**Setup Trend: `{scorecard['setup_trend']}`**",
+        f"**PM Sizing Directive: `{scorecard['sizing_directive']}`** (Score **{scorecard['sizing_score']:+d}**, range -12..+5)",
+        f"> **Desk Alerts:** {' · '.join(scorecard['desk_alerts'])}",
+        f"> **Trade Expression:** {trade_expr}",
+        "",
+    ]
+    lines.extend(
+        _render_stock_snapshot_table(
+            quote=quote, positioning=positioning, options_flow=options_flow, sentiment=sentiment,
+            sec_xbrl=sec_xbrl, rel_val=bundle["rel_val"], fund_health=bundle["fund_health"],
+            exec_m=bundle["exec_m"], earnings_info=bundle["earnings_info"], opt_flow=bundle["opt_flow"],
+            consensus=bundle["consensus"], tauric_options=tauric_options, factor_beta=factor_beta,
+            tauric_analyst=tauric_analyst, tauric_digest=tauric_digest, spot_px=spot_px,
+            mkt_date=mkt_date, headline_sent=headline_sent,
+        )
+    )
+    lines.extend(
+        _render_stock_relval_and_macro(
+            ticker=ticker, positioning=positioning, spot_px=spot_px, peer_comps=peer_comps,
+            cross_context=cross_context, rel_val=bundle["rel_val"], profile=profile,
+            energy_fuel=energy_fuel,
+        )
+    )
+    lines.extend(
+        _render_stock_tauric_section(
+            tauric_digest=tauric_digest, tauric_thesis=tauric_thesis,
+            tauric_research=tauric_research, mkt_date=mkt_date,
+        )
+    )
+    lines.extend(
+        _render_stock_filings_news_and_tail(
+            ticker=ticker, sec_cik=sec_cik, lookback_hours=lookback_hours, cfg=cfg,
+            filings=filings, recent=recent, showing_fallback=showing_fallback, mkt_date=mkt_date,
+            resolved_states=resolved_states, profile=profile, tauric_ohlcv=tauric_ohlcv,
+            tauric_options=tauric_options, tauric_analyst=tauric_analyst,
+            tauric_calendar=tauric_calendar, sec_xbrl=sec_xbrl,
+        )
+    )
     return "\n".join(lines) + "\n"
 
 
@@ -6470,21 +6422,13 @@ def send_webhook(webhook_url: str, markdown: str) -> None:
     _common_send_webhook(webhook_url, content, user_agent=USER_AGENT, timeout=15, max_chars=None)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Daily stock positioning, flow, sentiment, SEC & news monitor")
-    parser.add_argument("--output", "-o", help="Write markdown report to file")
-    parser.add_argument("--history-csv", help="Upsert daily snapshot row into CSV (e.g. data/stocks-history.csv)")
-    parser.add_argument("--ticker", help="Override MONITOR_TICKER")
-    parser.add_argument("--company", help="Override COMPANY_NAME")
-    parser.add_argument("--cik", help="Override SEC_CIK")
-    args = parser.parse_args()
-
-    cfg = config_from_env(ticker=args.ticker, company_name=args.company, sec_cik=args.cik)
-    now_utc = dt.datetime.now(dt.timezone.utc)
-    mkt_date = us_market_date(now_utc)
-    feed_states: dict[str, dict[str, Any]] = {}
-    profile = cfg.resolved_profile()
-
+def _collect_stock_feeds(
+    cfg: StockConfig,
+    now_utc: dt.datetime,
+    mkt_date: dt.date,
+    profile: dict[str, Any],
+    feed_states: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
     quote = fetch_quote_finnhub(cfg.ticker, cfg.finnhub_api_key, feed_states=feed_states)
     positioning = fetch_finviz_positioning(cfg.ticker, feed_states=feed_states)
     options_flow = fetch_options_flow(cfg.ticker, ref_date=mkt_date, feed_states=feed_states)
@@ -6559,6 +6503,44 @@ def main() -> int:
         profile=profile,
         feed_states=feed_states,
     )
+    return {
+        "quote": quote,
+        "positioning": positioning,
+        "options_flow": options_flow,
+        "tauric_ohlcv": tauric_ohlcv,
+        "tauric_options": tauric_options,
+        "tauric_digest": tauric_digest,
+        "tauric_thesis": tauric_thesis,
+        "tauric_analyst": tauric_analyst,
+        "tauric_calendar": tauric_calendar,
+        "tauric_research": tauric_research,
+        "sentiment": sentiment,
+        "sec_xbrl": sec_xbrl,
+        "filings": filings,
+        "news": news,
+        "peer_comps": peer_comps,
+        "benchmark_etfs": benchmark_etfs,
+        "factor_beta": factor_beta,
+        "energy_fuel": energy_fuel,
+        "cross_context": cross_context,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Daily stock positioning, flow, sentiment, SEC & news monitor")
+    parser.add_argument("--output", "-o", help="Write markdown report to file")
+    parser.add_argument("--history-csv", help="Upsert daily snapshot row into CSV (e.g. data/stocks-history.csv)")
+    parser.add_argument("--ticker", help="Override MONITOR_TICKER")
+    parser.add_argument("--company", help="Override COMPANY_NAME")
+    parser.add_argument("--cik", help="Override SEC_CIK")
+    args = parser.parse_args()
+
+    cfg = config_from_env(ticker=args.ticker, company_name=args.company, sec_cik=args.cik)
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    mkt_date = us_market_date(now_utc)
+    feed_states: dict[str, dict[str, Any]] = {}
+    profile = cfg.resolved_profile()
+    feeds = _collect_stock_feeds(cfg, now_utc, mkt_date, profile, feed_states)
 
     prior_snapshot = (
         load_prior_stock_snapshot(Path(args.history_csv), cfg.ticker, mkt_date.isoformat())
@@ -6568,47 +6550,47 @@ def main() -> int:
 
     # Single-pass analytics computation shared by Markdown rendering & history CSV persistence
     analytics = _compute_stock_analytics_bundle(
-        quote,
-        positioning,
-        options_flow,
-        sentiment,
-        filings,
+        feeds["quote"],
+        feeds["positioning"],
+        feeds["options_flow"],
+        feeds["sentiment"],
+        feeds["filings"],
         now_utc,
-        peer_comps=peer_comps,
-        cross_context=cross_context,
+        peer_comps=feeds["peer_comps"],
+        cross_context=feeds["cross_context"],
         config=cfg,
-        benchmark_etfs=benchmark_etfs,
-        tauric_analyst=tauric_analyst,
-        tauric_calendar=tauric_calendar,
-        tauric_ohlcv=tauric_ohlcv,
-        tauric_options=tauric_options,
-        sec_xbrl=sec_xbrl,
-        factor_beta=factor_beta,
+        benchmark_etfs=feeds["benchmark_etfs"],
+        tauric_analyst=feeds["tauric_analyst"],
+        tauric_calendar=feeds["tauric_calendar"],
+        tauric_ohlcv=feeds["tauric_ohlcv"],
+        tauric_options=feeds["tauric_options"],
+        sec_xbrl=feeds["sec_xbrl"],
+        factor_beta=feeds["factor_beta"],
         prior_snapshot=prior_snapshot,
     )
 
     md = build_markdown(
-        quote,
-        positioning,
-        options_flow,
-        sentiment,
-        filings,
-        news,
+        feeds["quote"],
+        feeds["positioning"],
+        feeds["options_flow"],
+        feeds["sentiment"],
+        feeds["filings"],
+        feeds["news"],
         now_utc,
-        peer_comps=peer_comps,
-        cross_context=cross_context,
+        peer_comps=feeds["peer_comps"],
+        cross_context=feeds["cross_context"],
         config=cfg,
-        benchmark_etfs=benchmark_etfs,
-        tauric_digest=tauric_digest,
-        tauric_thesis=tauric_thesis,
-        tauric_analyst=tauric_analyst,
-        tauric_calendar=tauric_calendar,
-        tauric_research=tauric_research,
-        tauric_ohlcv=tauric_ohlcv,
-        tauric_options=tauric_options,
-        sec_xbrl=sec_xbrl,
-        factor_beta=factor_beta,
-        energy_fuel=energy_fuel,
+        benchmark_etfs=feeds["benchmark_etfs"],
+        tauric_digest=feeds["tauric_digest"],
+        tauric_thesis=feeds["tauric_thesis"],
+        tauric_analyst=feeds["tauric_analyst"],
+        tauric_calendar=feeds["tauric_calendar"],
+        tauric_research=feeds["tauric_research"],
+        tauric_ohlcv=feeds["tauric_ohlcv"],
+        tauric_options=feeds["tauric_options"],
+        sec_xbrl=feeds["sec_xbrl"],
+        factor_beta=feeds["factor_beta"],
+        energy_fuel=feeds["energy_fuel"],
         prior_snapshot=prior_snapshot,
         feed_states=feed_states,
         _analytics=analytics,
@@ -6618,17 +6600,17 @@ def main() -> int:
         hist_row = build_stock_history_row(
             market_date=mkt_date,
             ticker=cfg.ticker,
-            quote=quote,
-            positioning=positioning,
+            quote=feeds["quote"],
+            positioning=feeds["positioning"],
             options_flow=analytics["opt_flow"],
             exec_m=analytics["exec_m"],
-            tauric_analyst=tauric_analyst,
+            tauric_analyst=feeds["tauric_analyst"],
             setup_trend=analytics["scorecard"]["setup_trend"],
             sizing_directive=analytics["scorecard"]["sizing_directive"],
             alert_count=analytics["scorecard"]["alert_count"],
-            factor_beta=factor_beta,
-            tauric_options=tauric_options,
-            sec_xbrl=sec_xbrl,
+            factor_beta=feeds["factor_beta"],
+            tauric_options=feeds["tauric_options"],
+            sec_xbrl=feeds["sec_xbrl"],
         )
         update_stocks_history_csv(Path(args.history_csv), hist_row)
 

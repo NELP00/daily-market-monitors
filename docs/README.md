@@ -6,12 +6,13 @@ Normative architecture docs and domain-level institutional specifications for **
 
 | Document | Scope |
 | :--- | :--- |
-| [`workflow-loops-and-architecture-spec.md`](./architecture/workflow-loops-and-architecture-spec.md) | Daily cron/composite-action loop, `scripts/common/` `httpx`+`tenacity`+Pydantic+`bs4`+Jinja2 pipeline, CI quality-gate loop, `dependency-policy` allowlist, FMEA & traceability |
+| [`clean-architecture-and-code-standards.md`](./architecture/clean-architecture-and-code-standards.md) | 4-ring Clean Architecture dependency rule (L0–L3), module ownership matrix, Clean Code standards, ADRs (`ADR-01..03`), `INV-CA-1..6` & peer-review checklist |
+| [`workflow-loops-and-architecture-spec.md`](./architecture/workflow-loops-and-architecture-spec.md) | Daily cron/composite-action loop, layered `scripts/common/` `httpx`+`tenacity`+Pydantic+`bs4`+Jinja2 pipeline, CI quality-gate loop (10 gates), `dependency-policy` allowlist, FMEA & traceability |
 
 ## Domain Specifications (`docs/specs/`)
 
-### AI Credit Stress (`v4`) — [`scripts/monitors/monitor_ai_credit.py`](../scripts/monitors/monitor_ai_credit.py)
-- [`architecture-provenance.md`](./specs/ai-credit/architecture-provenance.md) — `AiCreditConfig`, resilient per-issuer CDS fetch, 46-col CSV, 12-feed provenance & dual/compact SVG
+### AI Credit Stress (`v4.1`) — [`scripts/monitors/monitor_ai_credit.py`](../scripts/monitors/monitor_ai_credit.py)
+- [`architecture-provenance.md`](./specs/ai-credit/architecture-provenance.md) — `AiCreditConfig`, DST-aware US clock, shared `scripts/common/` delegation, 46-col CSV, 12-feed provenance & dual/compact SVG
 - [`cross-monitor.md`](./specs/ai-credit/cross-monitor.md) — Row-coherent `<=7d` FedWatch rates & GPU collateral CSV ingestion (`gpu-market-index.csv` fallback)
 - [`cds-hygiene.md`](./specs/ai-credit/cds-hygiene.md) — Deterministic `1D`/`1W`/`1M`/`60D Pctl [Nd]`, extended JSON-LD issuers, `>5d` staleness, live-rate ISDA `500c` upfront (`40%r`/`20%r`) & `ORCL − Ford` / `OBDC − ARCC`
 - [`trace-bonds.md`](./specs/ai-credit/trace-bonds.md) — All-tenor FINRA TRACE odd-lot Winsorization, matched-intersection `<=2d` CDS–bond basis, 8 ecosystem bonds & `CRWV` Conv straight-bond floor
@@ -19,8 +20,8 @@ Normative architecture docs and domain-level institutional specifications for **
 - [`regime-scorecard.md`](./specs/ai-credit/regime-scorecard.md) — Fail-closed regime, recalibrated 8-signal `-10..+5` scorecard, transmission matrix, 5 `PM Directives` & `web/` contract
 - [`data-audit-and-paid-roadmap.md`](./specs/ai-credit/data-audit-and-paid-roadmap.md) — 12-feed audit, mode-aware Coverage Boundary & paid-data ROI roadmap
 
-### Systematic Positioning (`v4`) — [`scripts/monitors/monitor_positioning.py`](../scripts/monitors/monitor_positioning.py)
-- [`architecture-provenance.md`](./specs/positioning/architecture-provenance.md) — System architecture, 50-col CSV schema, 11-feed provenance, FMEA & worked trace
+### Systematic Positioning (`v4.1`) — [`scripts/monitors/monitor_positioning.py`](../scripts/monitors/monitor_positioning.py)
+- [`architecture-provenance.md`](./specs/positioning/architecture-provenance.md) — System architecture, `uv` allowlist & modular renderers, 50-col CSV schema, 11-feed provenance, FMEA & worked trace
 - [`scorecard.md`](./specs/positioning/scorecard.md) — 9-signal `[-17, +12]` PM Gross/Net sizing scorecard & circuit breaker
 - [`regime.md`](./specs/positioning/regime.md) — Headline regime classification, dynamic drivers & parity
 - [`cta-shock.md`](./specs/positioning/cta-shock.md) — CTA trend, directional cliffs, TSMOM & 5-scenario shock matrix
@@ -29,12 +30,34 @@ Normative architecture docs and domain-level institutional specifications for **
 - [`cot-calendar.md`](./specs/positioning/cot-calendar.md) — CFTC COT caveats, `VIXpiration`/US-market calendar & cross-CSV staleness
 - [`data-audit-and-paid-roadmap.md`](./specs/positioning/data-audit-and-paid-roadmap.md) — Source grades, Coverage Boundaries & free-vs-paid roadmap
 
-### Stocks Watchlist (`v3` / `v4`) — [`scripts/monitors/monitor_stock.py`](../scripts/monitors/monitor_stock.py)
-- [`architecture-provenance.md`](./specs/stock/architecture-provenance.md) — `StockConfig`, 26-col `stocks-history.csv`, 15-feed provenance & `06:45 HKT` schedule
+### Stocks Watchlist (`v4.1`) — [`scripts/monitors/monitor_stock.py`](../scripts/monitors/monitor_stock.py)
+- [`architecture-provenance.md`](./specs/stock/architecture-provenance.md) — `StockConfig`, `uv` allowlist & modular renderers, 35-col `stocks-history.csv`, 18-feed provenance & `06:45 HKT` schedule
 - [`cross-monitor.md`](./specs/stock/cross-monitor.md) — Row-coherent `<=7d` macro CSV linking & v4 positioning fields
 - [`sec-filings.md`](./specs/stock/sec-filings.md) — Non-derivative Form 4 / `10b5-1` / `SCHEDULE_13D_X01` / iXBRL `8-K` & tiered dilution
 - [`execution-vol-options.md`](./specs/stock/execution-vol-options.md) — OHLCV C2C RV, DMA cliffs, earnings countdown & options liquidity/OI walls
 - [`fundamentals-peers.md`](./specs/stock/fundamentals-peers.md) — Up-C/financials guards, Finviz batch peers, ETF benchmark alpha & consensus divergence
 - [`news-catalyst.md`](./specs/stock/news-catalyst.md) — Entity anti-collision, suffix dedup, peer read-throughs & Tauric staleness
 - [`scorecard.md`](./specs/stock/scorecard.md) — 8-signal `PM Sizing Directive` & hard vetoes
-- [`data-audit-and-paid-roadmap.md`](./specs/stock/data-audit-and-paid-roadmap.md) — 15-feed audit, mode-/sector-aware Coverage Boundary & paid-data ROI roadmap
+- [`data-audit-and-paid-roadmap.md`](./specs/stock/data-audit-and-paid-roadmap.md) — 18-feed audit, mode-/sector-aware Coverage Boundary & paid-data ROI roadmap
+
+### FedWatch & US Rates (`v2.0`) — [`scripts/monitors/monitor_fedwatch.py`](../scripts/monitors/monitor_fedwatch.py)
+- [`architecture-and-methodology.md`](./specs/fedwatch/architecture-and-methodology.md) — Kalshi + Polymarket reconciliation, Treasury nominal+real curve, NY Fed plumbing, 6 rates regimes, 17-col CSV, SVG & 6 web regexes
+
+### Cybersecurity Theme (`v2.0`) — [`scripts/monitors/monitor_cybersecurity.py`](../scripts/monitors/monitor_cybersecurity.py)
+- [`architecture-and-methodology.md`](./specs/cybersecurity/architecture-and-methodology.md) — 14-stock universe, CISA KEV batch-adj velocity, ransomware/SEC `8-K`, 5 regimes, 9-signal scorecard (`max=14`), 3 CSVs, SVG & 7 web regexes
+
+### Cloud GPU Rental Pricing (`v2.0`) — [`scripts/monitors/monitor_gpu_rent.py`](../scripts/monitors/monitor_gpu_rent.py)
+- [`architecture-and-methodology.md`](./specs/gpu-rent/architecture-and-methodology.md) — 6 cloud/index sources, Jinja2 `gpu_rent_report.md.j2`, 24-col + 6-col CSVs, SVG, 3 web regexes & downstream consumers
+
+## Peer-Review Readiness Matrix
+
+| Monitor | Spec Version | Cron (UTC / HKT) | CSV Schema(s) | SVG | Web Contract | Primary Tests |
+| :--- | :---: | :--- | :--- | :---: | :---: | :--- |
+| **`gpu-rent`** | `v2.0` | `22:20` / `06:20` | 24-col + 6-col index | `880×390` | 3 regexes | [`test_monitor_gpu_rent.py`](../tests/python/monitors/test_monitor_gpu_rent.py) |
+| **`fedwatch`** | `v2.0` | `22:25` / `06:25` | 17-col | `840×440` | 6 regexes | [`test_monitor_fedwatch.py`](../tests/python/monitors/test_monitor_fedwatch.py) |
+| **`ai-credit`** | `v4.1` | `22:30` / `06:30` | 46-col | dual/compact | summary contract | [`test_monitor_ai_credit.py`](../tests/python/monitors/test_monitor_ai_credit.py) |
+| **`positioning`** | `v4.1` | `22:35` / `06:35` | 50-col | `820×460` / `300` | 7 regexes | [`test_monitor_positioning.py`](../tests/python/monitors/test_monitor_positioning.py) |
+| **`cybersecurity`** | `v2.0` | `22:40` / `06:40` | 33-col + 10-col + 4-col | `840×440` | 7 regexes | [`test_monitor_cybersecurity.py`](../tests/python/monitors/test_monitor_cybersecurity.py) |
+| **`stocks`** | `v4.1` | `22:45` / `06:45` | 35-col | — | summary contract | [`test_monitor_stock_institutional.py`](../tests/python/monitors/test_monitor_stock_institutional.py) |
+
+*Enforced continuously by `python3 scripts/ops/verify_gates.py` (`architecture-and-docs` gate: AST Layer 0 purity, doc link integrity, monitor→spec coverage, `docs/README.md` indexing, and stale stdlib-only claim checks).*

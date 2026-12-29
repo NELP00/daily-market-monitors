@@ -1,7 +1,7 @@
-# AI Credit Stress Monitor (`v3`) — Cross-Monitor Upstream & Downstream Contract Spec
+# AI Credit Stress Monitor (`v4`) — Cross-Monitor Upstream & Downstream Contract Spec
 
-**Document Version:** `3.0`  
-**Effective Date:** `2026-12-28`  
+**Document Version:** `4.0`  
+**Effective Date:** `2026-12-29`  
 **Status:** Normative integration specification for [`load_upstream_macro_context`](../../../scripts/monitors/monitor_ai_credit.py) and downstream consumers ([`monitor_positioning.py`](../../../scripts/monitors/monitor_positioning.py), [`monitor_stock.py`](../../../scripts/monitors/monitor_stock.py), [`web/server.js`](../../../web/server.js))  
 **Verified By:** [`tests/python/monitors/test_monitor_ai_credit.py`](../../../tests/python/monitors/test_monitor_ai_credit.py) (`test_wave1_cross_monitor_fedwatch_gpu_coherence_and_ttl`)
 
@@ -15,7 +15,7 @@ This spec governs **all cross-monitor CSV interfaces** touching `monitor_ai_cred
 3. **Downstream schema guarantees** protecting `monitor_positioning.py` (`06:35 HKT`), `monitor_stock.py` (`06:45 HKT`), and `web/server.js` (`/brief/*` & overview cards).
 
 It is intentionally separate from:
-- **System provenance & 38-column CSV persistence** (`docs/specs/ai-credit/architecture-provenance.md`).
+- **System provenance & 46-column CSV persistence** (`docs/specs/ai-credit/architecture-provenance.md`).
 - **Credit stress scorecard scoring weights** (`docs/specs/ai-credit/regime-scorecard.md`).
 
 ---

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily Cloud GPU Rental Pricing Monitor (Nebius AI Cloud, RunPod, Vast.ai).
 
-Uses Python standard library only (no external pip dependencies required).
+Uses locked Python 3.12 runtime dependencies via `scripts/common/` (`httpx`, `tenacity`, `beautifulsoup4`, `jinja2`).
 Tracks hourly $/GPU-hr rates for B300, B200, H200, H100, A100, and L40S across
 Nebius AI Cloud (direct), RunPod (Secure & Community), and Vast.ai (live spot marketplace),
 persists daily history to CSV, and generates a vector SVG trend chart.
@@ -10,7 +10,6 @@ persists daily history to CSV, and generates a vector SVG trend chart.
 from __future__ import annotations
 
 import argparse
-import csv
 import datetime as dt
 import email.utils
 import json
@@ -27,10 +26,13 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from scripts.common.csv_history import load_csv_by_date, write_csv_rows
 from scripts.common.html_parsers import extract_html_tables, extract_visible_text
 from scripts.common.http import http_request as _common_http_request
 from scripts.common.http import send_webhook as _common_send_webhook
+from scripts.common.svg import render_svg_document
 from scripts.common.templates import render_template
+from scripts.common.time_utils import HKT
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -424,13 +426,7 @@ def update_history_csv(
     gloom_index: dict[str, dict[str, Any]],
 ) -> list[dict[str, str]]:
     """Load existing CSV history, upsert today's row, and save sorted by date."""
-    rows_by_date: dict[str, dict[str, str]] = {}
-    if history_path.exists():
-        with history_path.open("r", encoding="utf-8", newline="") as f:
-            for r in csv.DictReader(f):
-                d = (r.get("date") or "").strip()
-                if d:
-                    rows_by_date[d] = {col: (r.get(col) or "") for col in HISTORY_COLUMNS}
+    rows_by_date = load_csv_by_date(history_path, columns=HISTORY_COLUMNS)
 
     lam_od = lambda_data.get("on_demand", {})
     today_row = {
@@ -461,14 +457,7 @@ def update_history_csv(
     }
     rows_by_date[date_str] = today_row
     sorted_rows = [rows_by_date[d] for d in sorted(rows_by_date.keys())]
-
-    history_path.parent.mkdir(parents=True, exist_ok=True)
-    with history_path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=HISTORY_COLUMNS)
-        writer.writeheader()
-        writer.writerows(sorted_rows)
-
-    return sorted_rows
+    return write_csv_rows(history_path, HISTORY_COLUMNS, sorted_rows)
 
 
 def fetch_gloom_gpu_index() -> dict[str, dict[str, Any]]:
@@ -533,13 +522,7 @@ def update_market_index_csv(
     gloom_index: dict[str, dict[str, Any]],
 ) -> list[dict[str, str]]:
     """Backfill monthly public history (2025+) and upsert today's daily market index."""
-    rows_by_date: dict[str, dict[str, str]] = {}
-    if index_path.exists():
-        with index_path.open("r", encoding="utf-8", newline="") as f:
-            for r in csv.DictReader(f):
-                d = (r.get("date") or "").strip()
-                if d:
-                    rows_by_date[d] = {col: (r.get(col) or "").strip() for col in MARKET_INDEX_COLUMNS}
+    rows_by_date = load_csv_by_date(index_path, columns=MARKET_INDEX_COLUMNS, strip_values=True)
 
     cur_month_prefix = date_str[:7]  # e.g. "2026-12"
     # Backfill monthly points from 2025-01 through the month before current month
@@ -571,13 +554,7 @@ def update_market_index_csv(
         rows_by_date[date_str] = today_rec
 
     sorted_rows = [rows_by_date[d] for d in sorted(rows_by_date.keys())]
-    index_path.parent.mkdir(parents=True, exist_ok=True)
-    with index_path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=MARKET_INDEX_COLUMNS)
-        writer.writeheader()
-        writer.writerows(sorted_rows)
-
-    return sorted_rows
+    return write_csv_rows(index_path, MARKET_INDEX_COLUMNS, sorted_rows)
 
 
 def generate_trend_svg(
@@ -636,10 +613,8 @@ def generate_trend_svg(
 
     span_lbl = f"{dates[0][:7]} to {dates[-1]}" if n >= 2 else (dates[0] if dates else "N/A")
     svg: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" font-family="-apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, sans-serif">',
-        f'  <rect width="{width}" height="{height}" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>',
-        f'  <text x="{pad_l}" y="28" fill="#f8fafc" font-size="16" font-weight="700">Cloud GPU Rental Market Index Trend ($/GPU-hr)</text>',
-        f'  <text x="{pad_l}" y="44" fill="#94a3b8" font-size="11">Window: {span_lbl} ({n} pts) · On-Demand SXM Index (13–20+ Clouds) vs. Nebius</text>',
+        f'<text x="{pad_l}" y="28" fill="#f8fafc" font-size="16" font-weight="700">Cloud GPU Rental Market Index Trend ($/GPU-hr)</text>',
+        f'<text x="{pad_l}" y="44" fill="#94a3b8" font-size="11">Window: {span_lbl} ({n} pts) · On-Demand SXM Index (13–20+ Clouds) vs. Nebius</text>',
     ]
 
     # Horizontal gridlines & Y ticks
@@ -648,12 +623,12 @@ def generate_trend_svg(
         val = y_min + (y_top - y_min) * (step / y_steps)
         yp = y_pos(val)
         dash = "" if step == 0 else ' stroke-dasharray="3,4"'
-        svg.append(f'  <line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" stroke="#1e293b" stroke-width="1"{dash}/>')
-        svg.append(f'  <text x="{pad_l - 10}" y="{yp + 4:.1f}" fill="#94a3b8" font-size="11" text-anchor="end">${val:.0f}</text>')
+        svg.append(f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" stroke="#1e293b" stroke-width="1"{dash}/>')
+        svg.append(f'<text x="{pad_l - 10}" y="{yp + 4:.1f}" fill="#94a3b8" font-size="11" text-anchor="end">${val:.0f}</text>')
 
     # Plot axes
-    svg.append(f'  <line x1="{pad_l}" y1="{pad_t}" x2="{pad_l}" y2="{pad_t + plot_h}" stroke="#334155" stroke-width="1.2"/>')
-    svg.append(f'  <line x1="{pad_l}" y1="{pad_t + plot_h}" x2="{pad_l + plot_w}" y2="{pad_t + plot_h}" stroke="#334155" stroke-width="1.2"/>')
+    svg.append(f'<line x1="{pad_l}" y1="{pad_t}" x2="{pad_l}" y2="{pad_t + plot_h}" stroke="#334155" stroke-width="1.2"/>')
+    svg.append(f'<line x1="{pad_l}" y1="{pad_t + plot_h}" x2="{pad_l + plot_w}" y2="{pad_t + plot_h}" stroke="#334155" stroke-width="1.2"/>')
 
     # X-axis ticks (up to 6 evenly spaced labels)
     if n == 1:
@@ -664,21 +639,21 @@ def generate_trend_svg(
     for idx in tick_indices:
         xp = x_pos(idx)
         d_lbl = fmt_date_lbl(dates[idx], recent[idx].get("granularity", "daily"))
-        svg.append(f'  <line x1="{xp:.1f}" y1="{pad_t + plot_h}" x2="{xp:.1f}" y2="{pad_t + plot_h + 5}" stroke="#475569" stroke-width="1"/>')
-        svg.append(f'  <text x="{xp:.1f}" y="{pad_t + plot_h + 20}" fill="#94a3b8" font-size="11" text-anchor="middle">{d_lbl}</text>')
+        svg.append(f'<line x1="{xp:.1f}" y1="{pad_t + plot_h}" x2="{xp:.1f}" y2="{pad_t + plot_h + 5}" stroke="#475569" stroke-width="1"/>')
+        svg.append(f'<text x="{xp:.1f}" y="{pad_t + plot_h + 20}" fill="#94a3b8" font-size="11" text-anchor="middle">{d_lbl}</text>')
 
     # Series lines, points & right-hand legend with Nebius comparison
     legend_x = pad_l + plot_w + 18
     legend_y = pad_t + 16
-    svg.append(f'  <text x="{legend_x}" y="{legend_y - 6}" fill="#94a3b8" font-size="10" font-weight="600">MARKET INDEX (vs NEBIUS)</text>')
+    svg.append(f'<text x="{legend_x}" y="{legend_y - 6}" fill="#94a3b8" font-size="10" font-weight="600">MARKET INDEX (vs NEBIUS)</text>')
 
     for s_idx, (_col, gpu_key, short_lbl, color, pts) in enumerate(series_points):
         if len(pts) >= 2:
             poly = " ".join(f"{x_pos(i):.1f},{y_pos(v):.1f}" for i, v in pts)
-            svg.append(f'  <polyline fill="none" stroke="{color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="{poly}"/>')
+            svg.append(f'<polyline fill="none" stroke="{color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="{poly}"/>')
 
         last_i, last_val = pts[-1]
-        svg.append(f'  <circle cx="{x_pos(last_i):.1f}" cy="{y_pos(last_val):.1f}" r="4.0" fill="{color}" stroke="#f8fafc" stroke-width="1.2"/>')
+        svg.append(f'<circle cx="{x_pos(last_i):.1f}" cy="{y_pos(last_val):.1f}" r="4.0" fill="{color}" stroke="#f8fafc" stroke-width="1.2"/>')
 
         # Overlay today's Nebius on-demand rate as a diamond on the right edge
         nb_px = nebius.get(gpu_key, {}).get("on_demand")
@@ -686,103 +661,113 @@ def generate_trend_svg(
             nx = x_pos(n - 1)
             ny = y_pos(nb_px)
             svg.append(
-                f'  <polygon points="{nx:.1f},{ny - 4.5:.1f} {nx + 4.5:.1f},{ny:.1f} {nx:.1f},{ny + 4.5:.1f} {nx - 4.5:.1f},{ny:.1f}" '
+                f'<polygon points="{nx:.1f},{ny - 4.5:.1f} {nx + 4.5:.1f},{ny:.1f} {nx:.1f},{ny + 4.5:.1f} {nx - 4.5:.1f},{ny:.1f}" '
                 f'fill="#0f172a" stroke="{color}" stroke-width="1.8"/>'
             )
 
         ly = legend_y + 20 + s_idx * 42
-        svg.append(f'  <line x1="{legend_x}" y1="{ly}" x2="{legend_x + 18}" y2="{ly}" stroke="{color}" stroke-width="2.6"/>')
-        svg.append(f'  <text x="{legend_x + 24}" y="{ly + 4}" fill="#f8fafc" font-size="12" font-weight="700">{short_lbl}</text>')
-        svg.append(f'  <text x="{width - 16}" y="{ly + 4}" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">${last_val:.2f}</text>')
+        svg.append(f'<line x1="{legend_x}" y1="{ly}" x2="{legend_x + 18}" y2="{ly}" stroke="{color}" stroke-width="2.6"/>')
+        svg.append(f'<text x="{legend_x + 24}" y="{ly + 4}" fill="#f8fafc" font-size="12" font-weight="700">{short_lbl}</text>')
+        svg.append(f'<text x="{width - 16}" y="{ly + 4}" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="end">${last_val:.2f}</text>')
         if nb_px is not None:
             diff_pct = (nb_px / last_val - 1.0) * 100.0
             diff_color = "#34d399" if diff_pct <= 0 else "#f59e0b"
             svg.append(
-                f'  <text x="{legend_x + 24}" y="{ly + 19}" fill="#94a3b8" font-size="10">Nebius: ${nb_px:.2f} '
+                f'<text x="{legend_x + 24}" y="{ly + 19}" fill="#94a3b8" font-size="10">Nebius: ${nb_px:.2f} '
                 f'<tspan fill="{diff_color}">({diff_pct:+.1f}%)</tspan></text>'
             )
 
     svg.append(
-        f'  <text x="{pad_l + plot_w / 2:.1f}" y="{height - 12}" fill="#64748b" font-size="11" text-anchor="middle">'
+        f'<text x="{pad_l + plot_w / 2:.1f}" y="{height - 12}" fill="#64748b" font-size="11" text-anchor="middle">'
         "Lines: Gloom Public GPU Index (monthly backfill + daily) · Diamonds: Nebius On-Demand today</text>"
     )
 
-    svg.append("</svg>\n")
+    doc = render_svg_document(
+        width,
+        height,
+        svg,
+        background="#0f172a",
+        radius=12,
+        stroke="#1e293b",
+        extra_attrs='font-family="-apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, sans-serif"',
+    )
     svg_path.parent.mkdir(parents=True, exist_ok=True)
-    svg_path.write_text("\n".join(svg), encoding="utf-8")
+    svg_path.write_text(doc, encoding="utf-8")
 
 
 def _fmt_px(val: float | None) -> str:
     return f"${val:.2f}" if val is not None else "—"
 
 
-def build_markdown(
+COVERAGE_BOUNDARY = [
+    "- **Multi-Year Reserved / Take-or-Pay Cluster Pricing (Invisible):** Public pages only show on-demand / spot list rates and Gloom clearing proxies; hyperscaler and frontier-lab 3–5 year bare-metal cluster deals (10k+ GPUs) trade at negotiated discounts that do not print publicly.",
+    "- **Real Fleet Utilization, Queue Depth & Sell-Through (Invisible):** List prices can stay sticky even while actual cluster utilization softens (or firm only on thin spot inventory); true utilization, idle GPU hours, and GPU-hour gross margins only surface quarterly in earnings or channel checks.",
+    "- **All-In Networking, Storage & Egress Bundling (Excluded):** Per-GPU-hour headline rates exclude InfiniBand/RoCE fabric, NVMe storage, egress fees, and managed Slurm/Kubernetes attach that drive realized neocloud ARPU.",
+    "- **Financing Cost & Depreciation Spreads (Not Modeled):** Spot rental rates alone do not show neocloud ROIC without pairing against GPU-backed SPV debt coupons, power/PUE costs, and depreciation schedules (cross-check `ai-credit` for funding stress).",
+]
+
+
+def _build_gloom_index_rows(
+    gloom_index: dict[str, dict[str, Any]],
+    nebius: dict[str, dict[str, float | None]],
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    if not gloom_index:
+        return rows
+    for gpu_key in ["B300", "B200", "H200 SXM", "H100 SXM"]:
+        gd = gloom_index.get(gpu_key, {})
+        latest = gd.get("latest")
+        monthly = gd.get("monthly", {})
+        if latest is None:
+            continue
+        if "2025-12-01" in monthly:
+            base_px = monthly["2025-12-01"]
+            base_lbl = f"${base_px:.2f} (Dec '25)"
+        elif monthly:
+            first_k = sorted(monthly.keys())[0]
+            base_px = monthly[first_k]
+            mo_lbl = dt.datetime.strptime(first_k, "%Y-%m-%d").strftime("%b '%y")
+            base_lbl = f"${base_px:.2f} ({mo_lbl})"
+        else:
+            base_px = None
+            base_lbl = "—"
+        chg_str = f"**{(latest / base_px - 1.0) * 100.0:+.1f}%**" if base_px else "—"
+
+        settle = gd.get("settle_latest")
+        settle_chg = gd.get("settle_chg", "")
+        if settle is not None:
+            settle_str = f"**${settle:.2f}** ({settle_chg})" if settle_chg else f"**${settle:.2f}**"
+            spread_str = f"{(settle / latest - 1.0) * 100.0:+.1f}%"
+        else:
+            settle_str = "—"
+            spread_str = "—"
+
+        nb_od = nebius.get(gpu_key, {}).get("on_demand")
+        vs_mkt = f"**{(nb_od / latest - 1.0) * 100.0:+.1f}%**" if nb_od else "—"
+        rows.append(
+            {
+                "gpu": gpu_key,
+                "base_lbl": base_lbl,
+                "latest": latest,
+                "chg_str": chg_str,
+                "settle_str": settle_str,
+                "spread_str": spread_str,
+                "vs_mkt": vs_mkt,
+            }
+        )
+    return rows
+
+
+def _build_provider_rows(
     nebius: dict[str, dict[str, float | None]],
     coreweave: dict[str, dict[str, float | None]],
     lambda_data: dict[str, Any],
     runpod: dict[str, dict[str, float | None]],
     vast: dict[str, dict[str, Any]],
-    gloom_index: dict[str, dict[str, Any]],
-    gloom_overview: list[dict[str, Any]],
-    market_rows: list[dict[str, str]],
-    news: list[dict[str, Any]],
-    history_rows: list[dict[str, str]],
-    now_utc: dt.datetime,
-    chart_url: str | None = None,
-) -> str:
-    hkt = dt.timezone(dt.timedelta(hours=8))
-    now_hkt = now_utc.astimezone(hkt)
-
-    # 1. Public Market Index + Daily Clearing Settle
-    gloom_rows: list[dict[str, Any]] = []
-    if gloom_index:
-        for gpu_key in ["B300", "B200", "H200 SXM", "H100 SXM"]:
-            gd = gloom_index.get(gpu_key, {})
-            latest = gd.get("latest")
-            monthly = gd.get("monthly", {})
-            if latest is None:
-                continue
-            if "2025-12-01" in monthly:
-                base_px = monthly["2025-12-01"]
-                base_lbl = f"${base_px:.2f} (Dec '25)"
-            elif monthly:
-                first_k = sorted(monthly.keys())[0]
-                base_px = monthly[first_k]
-                mo_lbl = dt.datetime.strptime(first_k, "%Y-%m-%d").strftime("%b '%y")
-                base_lbl = f"${base_px:.2f} ({mo_lbl})"
-            else:
-                base_px = None
-                base_lbl = "—"
-            chg_str = f"**{(latest / base_px - 1.0) * 100.0:+.1f}%**" if base_px else "—"
-
-            settle = gd.get("settle_latest")
-            settle_chg = gd.get("settle_chg", "")
-            if settle is not None:
-                settle_str = f"**${settle:.2f}** ({settle_chg})" if settle_chg else f"**${settle:.2f}**"
-                spread_str = f"{(settle / latest - 1.0) * 100.0:+.1f}%"
-            else:
-                settle_str = "—"
-                spread_str = "—"
-
-            nb_od = nebius.get(gpu_key, {}).get("on_demand")
-            vs_mkt = f"**{(nb_od / latest - 1.0) * 100.0:+.1f}%**" if nb_od else "—"
-            gloom_rows.append(
-                {
-                    "gpu": gpu_key,
-                    "base_lbl": base_lbl,
-                    "latest": latest,
-                    "chg_str": chg_str,
-                    "settle_str": settle_str,
-                    "spread_str": spread_str,
-                    "vs_mkt": vs_mkt,
-                }
-            )
-
-    # 2. Live Provider Comparison Table (Nebius vs CoreWeave vs Lambda vs RunPod vs Vast.ai)
+) -> list[dict[str, str]]:
     lam_od = lambda_data.get("on_demand", {})
     provider_rows: list[dict[str, str]] = []
-    order = ["B300", "B200", "H200 SXM", "H100 SXM", "H100 PCIe", "A100 SXM", "L40S"]
-    for gpu in order:
+    for gpu in ["B300", "B200", "H200 SXM", "H100 SXM", "H100 PCIe", "A100 SXM", "L40S"]:
         nb = nebius.get(gpu, {})
         cw = coreweave.get(gpu, {})
         lam_px = lam_od.get(gpu)
@@ -797,8 +782,6 @@ def build_markdown(
             cw_str = f"— (${cw['spot']:.2f} spot)"
         else:
             cw_str = "—"
-        lam_str = _fmt_px(lam_px)
-        rp_sec = _fmt_px(rp.get("secure"))
         if va:
             va_px = f"**${va['median']:.2f}** (${va['min']:.2f})"
             va_cnt = f"{va['avail_gpus']:,} ({va['offers']})"
@@ -810,14 +793,19 @@ def build_markdown(
                 "gpu": gpu,
                 "nb_od": nb_od,
                 "cw_str": cw_str,
-                "lam_str": lam_str,
-                "rp_sec": rp_sec,
+                "lam_str": _fmt_px(lam_px),
+                "rp_sec": _fmt_px(rp.get("secure")),
                 "va_px": va_px,
                 "va_cnt": va_cnt,
             }
         )
+    return provider_rows
 
-    # 3. Reserved Clusters & Next-Gen NVL72 Racks
+
+def _build_reserved_lines(
+    coreweave: dict[str, dict[str, float | None]],
+    lambda_data: dict[str, Any],
+) -> list[str]:
     lam_res = lambda_data.get("reserved", {})
     gb200 = coreweave.get("GB200 NVL72", {})
     gb300 = coreweave.get("GB300 NVL72", {})
@@ -833,20 +821,15 @@ def build_markdown(
         if tiers:
             tier_str = " · ".join(f"{t['gpus']} GPUs: **{t['price']}**" for t in tiers)
             res_lines.append(f"- **Lambda Reserved `{gpu_k}` (2w–1yr):** {tier_str}")
+    return res_lines
 
-    # 4. Broader GPU Coverage (AMD MI300X & Inference GPUs)
-    overview_rows = [
-        {
-            "gpu": row["gpu"],
-            "tier": row["tier"],
-            "dec25_str": _fmt_px(row["dec25"]),
-            "now": row["now"],
-            "yoy_str": f"**{row['yoy']:+.1f}%**" if row["yoy"] is not None else "—",
-        }
-        for row in gloom_overview
-    ]
 
-    # 5. Pricing Power & Spread Signals
+def _build_pricing_signals(
+    nebius: dict[str, dict[str, float | None]],
+    coreweave: dict[str, dict[str, float | None]],
+    vast: dict[str, dict[str, Any]],
+    gloom_index: dict[str, dict[str, Any]],
+) -> list[str]:
     signals: list[str] = []
     for gpu in ["B300", "B200", "H200 SXM", "H100 SXM"]:
         nb_od = nebius.get(gpu, {}).get("on_demand")
@@ -865,37 +848,56 @@ def build_markdown(
             parts.append(f"Vast spot vs Nebius: **{(va_med / nb_od - 1.0) * 100.0:+.1f}%**")
         if parts:
             signals.append(f"- **{gpu}:** " + " · ".join(parts))
+    return signals
 
+
+def build_markdown(
+    nebius: dict[str, dict[str, float | None]],
+    coreweave: dict[str, dict[str, float | None]],
+    lambda_data: dict[str, Any],
+    runpod: dict[str, dict[str, float | None]],
+    vast: dict[str, dict[str, Any]],
+    gloom_index: dict[str, dict[str, Any]],
+    gloom_overview: list[dict[str, Any]],
+    market_rows: list[dict[str, str]],
+    news: list[dict[str, Any]],
+    history_rows: list[dict[str, str]],
+    now_utc: dt.datetime,
+    chart_url: str | None = None,
+) -> str:
+    now_hkt = now_utc.astimezone(HKT)
+    overview_rows = [
+        {
+            "gpu": row["gpu"],
+            "tier": row["tier"],
+            "dec25_str": _fmt_px(row["dec25"]),
+            "now": row["now"],
+            "yoy_str": f"**{row['yoy']:+.1f}%**" if row["yoy"] is not None else "—",
+        }
+        for row in gloom_overview
+    ]
     news_items = [
         {
             "title": item["title"],
             "link": item["link"],
             "source": item["source"],
-            "ts": item["published"].astimezone(hkt).strftime("%b %d %H:%M HKT") if item["published"] else "",
+            "ts": item["published"].astimezone(HKT).strftime("%b %d %H:%M HKT") if item["published"] else "",
         }
         for item in news
     ]
-
-    coverage_boundary = [
-        "- **Multi-Year Reserved / Take-or-Pay Cluster Pricing (Invisible):** Public pages only show on-demand / spot list rates and Gloom clearing proxies; hyperscaler and frontier-lab 3–5 year bare-metal cluster deals (10k+ GPUs) trade at negotiated discounts that do not print publicly.",
-        "- **Real Fleet Utilization, Queue Depth & Sell-Through (Invisible):** List prices can stay sticky even while actual cluster utilization softens (or firm only on thin spot inventory); true utilization, idle GPU hours, and GPU-hour gross margins only surface quarterly in earnings or channel checks.",
-        "- **All-In Networking, Storage & Egress Bundling (Excluded):** Per-GPU-hour headline rates exclude InfiniBand/RoCE fabric, NVMe storage, egress fees, and managed Slurm/Kubernetes attach that drive realized neocloud ARPU.",
-        "- **Financing Cost & Depreciation Spreads (Not Modeled):** Spot rental rates alone do not show neocloud ROIC without pairing against GPU-backed SPV debt coupons, power/PUE costs, and depreciation schedules (cross-check `ai-credit` for funding stress).",
-    ]
-
     return render_template(
         "gpu_rent_report.md.j2",
         now_hkt_str=now_hkt.strftime("%Y-%m-%d %H:%M HKT"),
         chart_url=chart_url,
         market_rows_count=len(market_rows),
         history_rows_count=len(history_rows),
-        gloom_rows=gloom_rows,
-        provider_rows=provider_rows,
-        res_lines=res_lines,
+        gloom_rows=_build_gloom_index_rows(gloom_index, nebius),
+        provider_rows=_build_provider_rows(nebius, coreweave, lambda_data, runpod, vast),
+        res_lines=_build_reserved_lines(coreweave, lambda_data),
         overview_rows=overview_rows,
-        signals=signals,
+        signals=_build_pricing_signals(nebius, coreweave, vast, gloom_index),
         news_items=news_items,
-        coverage_boundary=coverage_boundary,
+        coverage_boundary=COVERAGE_BOUNDARY,
     )
 
 

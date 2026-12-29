@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily Institutional FedWatch, US Rates, Real Yields & Liquidity Plumbing Monitor.
 
-Uses Python 3.12 standard library only (zero external pip dependencies).
+Uses locked Python 3.12 runtime dependencies via `scripts/common/` (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`).
 Free official public data sources:
   1. Kalshi CFTC-regulated FOMC markets (KXFEDDECISION) — meeting odds, implied path & book liquidity
   2. Polymarket Gamma API (public-search, no key) — live cross-venue FOMC probability & volume check
@@ -35,13 +35,18 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from scripts.common.analytics import parse_tauric_move_bars
+from scripts.common.csv_history import load_csv_by_date, write_csv_rows
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
-from scripts.common.feed_state import make_feed_state as _common_make_feed_state
-from scripts.common.feed_state import render_feed_provenance_markdown
+from scripts.common.feed_state import make_feed_state, render_feed_provenance_markdown
 from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
 from scripts.common.http import send_webhook as _common_send_webhook
+from scripts.common.parsing import parse_float as _common_parse_float
+from scripts.common.svg import render_svg_document
+from scripts.common.tauric import TAURIC_MAX_BYTES, fetch_tauric_move_series
 from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
+from scripts.common.time_utils import HKT
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -98,8 +103,6 @@ OUTCOME_BPS = {
 POLYMARKET_SEARCH_URL = "https://gamma-api.polymarket.com/public-search"
 POLYMARKET_MAX_BYTES = 2_000_000
 TAURIC_API_KEY = os.getenv("TAURIC_API_KEY", "").strip()
-TAURIC_BASE_URL = "https://api.tauric.ai"
-TAURIC_MAX_BYTES = 1_500_000
 
 NYFED_EFFR_URL = "https://markets.newyorkfed.org/api/rates/unsecured/effr/last/5.json"
 NYFED_SOFR_URL = "https://markets.newyorkfed.org/api/rates/secured/sofr/last/5.json"
@@ -160,26 +163,6 @@ FEED_PROVENANCE_ORDER = (
 )
 
 
-def make_feed_state(
-    source: str,
-    status: str,
-    *,
-    as_of: str = "",
-    reason: str = "",
-    retryable: bool = False,
-    detail: str = "",
-) -> dict[str, Any]:
-    """Structured provenance record inspired by FieldStates ({status, reason, retryable})."""
-    return _common_make_feed_state(
-        source,
-        status,
-        as_of=as_of,
-        reason=reason,
-        retryable=retryable,
-        detail=detail,
-    )
-
-
 def _classify_fetch_error(exc: Exception) -> tuple[str, bool]:
     """Classify an upstream fetch/parse exception into (reason, retryable)."""
     return _common_classify_fetch_error(exc, style="standard")
@@ -196,17 +179,7 @@ def http_get(url: str, timeout: int = 16, max_bytes: int | None = None) -> bytes
 
 
 def _parse_float(val: Any) -> float | None:
-    if val is None or isinstance(val, bool):
-        return None
-    if isinstance(val, (int, float)):
-        return float(val)
-    s = str(val).strip().replace(",", "").replace("$", "").replace("%", "")
-    if not s or s == "-":
-        return None
-    try:
-        return float(s)
-    except ValueError:
-        return None
+    return _common_parse_float(val, strip_tokens=(",", "$", "%"))
 
 
 def _parse_ust_date(raw: str) -> str:
@@ -1078,13 +1051,7 @@ def update_history_csv(
     latest_overlay: dict[str, Any],
 ) -> list[dict[str, str]]:
     """Upsert 60D UST nominal/real/breakeven history and today's NY Fed/Kalshi snapshot."""
-    rows_by_date: dict[str, dict[str, str]] = {}
-    if history_path.exists():
-        with history_path.open("r", encoding="utf-8", newline="") as f:
-            for r in csv.DictReader(f):
-                d = (r.get("date") or "").strip()
-                if d:
-                    rows_by_date[d] = {col: str(r.get(col, "")) for col in HISTORY_COLUMNS}
+    rows_by_date = load_csv_by_date(history_path, columns=HISTORY_COLUMNS)
 
     for pt in series_60d:
         d = pt["date"]
@@ -1107,12 +1074,7 @@ def update_history_csv(
         rows_by_date[d] = rec
 
     ordered = [rows_by_date[d] for d in sorted(rows_by_date.keys())]
-    history_path.parent.mkdir(parents=True, exist_ok=True)
-    with history_path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=HISTORY_COLUMNS)
-        writer.writeheader()
-        writer.writerows(ordered)
-    return ordered
+    return write_csv_rows(history_path, HISTORY_COLUMNS, ordered)
 
 
 def render_rates_svg(series_60d: list[dict[str, Any]], out_path: Path) -> None:
@@ -1183,15 +1145,8 @@ def render_rates_svg(series_60d: list[dict[str, Any]], out_path: Path) -> None:
         xx = pad_l + (idx / (len(pts) - 1)) * pw
         x_ticks.append(f'<text x="{xx:.1f}" y="{h - 14}" fill="#94a3b8" font-size="10.5" text-anchor="middle">{pts[idx]["date"][5:]}</text>')
 
-    svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">\n'
-        f'  <rect width="{w}" height="{h}" rx="12" fill="#0f172a" />\n'
-        f'  <line x1="{pad_l}" y1="212" x2="{w - pad_r}" y2="212" stroke="#1e293b" stroke-width="1" />\n'
-        f'  {"".join(top_els)}\n'
-        f'  {"".join(bot_els)}\n'
-        f'  {"".join(x_ticks)}\n'
-        f"</svg>\n"
-    )
+    els = [f'<line x1="{pad_l}" y1="212" x2="{w - pad_r}" y2="212" stroke="#1e293b" stroke-width="1" />', "".join(top_els), "".join(bot_els), "".join(x_ticks)]
+    svg = render_svg_document(w, h, els, background="#0f172a", radius=12)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(svg, encoding="utf-8")
 
@@ -1203,26 +1158,8 @@ def tauric_http_get(path: str, api_key: str, timeout: int = 18) -> bytes:
 
 def parse_tauric_move_history(payload: Any) -> dict[str, Any]:
     """Parse Tauric /v1/series/us.volatility_index.move/history into MOVE rates-vol metrics."""
-    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
-        raise ValueError("Tauric MOVE payload missing data list")
-    pts: list[tuple[str, float]] = []
-    for bar in payload["data"]:
-        if not isinstance(bar, dict):
-            continue
-        d = str(bar.get("date") or "").strip()
-        c = _parse_float(bar.get("close"))
-        if d and c is not None and c > 0:
-            pts.append((d, c))
-    if not pts:
-        raise ValueError("Tauric MOVE payload contained 0 valid bars")
-    pts.sort(key=lambda x: x[0])
-    vals = [v for _, v in pts]
-    last_date, spot = pts[-1]
-    prev_1w = vals[-6] if len(vals) >= 6 else (vals[0] if len(vals) > 1 else None)
-    prev_1m = vals[-22] if len(vals) >= 22 else (vals[0] if len(vals) > 1 else None)
-    chg_1w = round(spot - prev_1w, 2) if prev_1w is not None else None
-    chg_1m = round(spot - prev_1m, 2) if prev_1m is not None else None
-    pct_60d = round(sum(1 for v in vals if v <= spot) / len(vals) * 100.0, 1) if len(vals) >= 5 else None
+    parsed = parse_tauric_move_bars(payload)
+    spot = parsed["spot"]
     if spot >= 120.0:
         read = "**ACUTE RATES VOL (`MOVE ≥ 120`)** — widens MBS spreads (`MBB`/`RKT`) & pressures risk-parity duration"
     elif spot >= 100.0:
@@ -1232,12 +1169,12 @@ def parse_tauric_move_history(payload: Any) -> dict[str, Any]:
     else:
         read = "Contained rates volatility (`MOVE < 85`) — constructive for MBS spreads once 10Y eases"
     return {
-        "date": last_date,
-        "spot": round(spot, 2),
-        "chg_1w": chg_1w,
-        "chg_1m": chg_1m,
-        "pct_60d": pct_60d,
-        "bars": len(pts),
+        "date": parsed["date"],
+        "spot": spot,
+        "chg_1w": parsed["chg_1w"],
+        "chg_1m": parsed["chg_1m"],
+        "pct_60d": parsed["pct_60d"],
+        "bars": parsed["bars"],
         "read": read,
     }
 
@@ -1248,47 +1185,13 @@ def fetch_tauric_move(
     feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """Fetch ICE BofA MOVE Index + 60D history from Tauric API (optional via TAURIC_API_KEY)."""
-    if not api_key:
-        if feed_states is not None:
-            feed_states["tauric_move"] = make_feed_state(
-                "Tauric (`ICE BofA MOVE`)",
-                "unavailable",
-                reason="not_configured (TAURIC_API_KEY unset)",
-                retryable=False,
-            )
-        return None
-    try:
-        payload = json.loads(
-            tauric_http_get("/v1/series/us.volatility_index.move/history?interval=1d&limit=60", api_key).decode("utf-8")
-        )
-        move = parse_tauric_move_history(payload)
-        if feed_states is not None:
-            feed_states["tauric_move"] = make_feed_state(
-                "Tauric (`ICE BofA MOVE`)",
-                "ok",
-                as_of=move["date"],
-                detail=f"MOVE {move['spot']:.2f} ({move['bars']}d bars)",
-            )
-        return move
-    except Exception as exc:
-        reason, retryable = _classify_fetch_error(exc)
-        print(f"[warn] Tauric MOVE index unavailable: {exc}", file=sys.stderr)
-        if feed_states is not None:
-            feed_states["tauric_move"] = make_feed_state(
-                "Tauric (`ICE BofA MOVE`)",
-                "unavailable",
-                reason=reason,
-                retryable=retryable,
-            )
-        return None
-
-
-def _format_feed_status_badge(status: str) -> str:
-    if status == "ok":
-        return "`OK`"
-    if status == "degraded":
-        return "`DEGRADED`"
-    return "`UNAVAILABLE`"
+    return fetch_tauric_move_series(
+        api_key,
+        parse_fn=parse_tauric_move_history,
+        tauric_get=tauric_http_get,
+        classify_error=_classify_fetch_error,
+        feed_states=feed_states,
+    )
 
 
 def _derive_default_feed_states(
@@ -1371,59 +1274,30 @@ def _derive_default_feed_states(
     return states
 
 
-def build_markdown(
-    meetings: list[dict[str, Any]],
-    treasury: dict[str, Any] | None,
-    news: list[dict[str, Any]],
-    now_utc: dt.datetime,
+def _render_executive_snapshot(
     *,
-    plumbing: dict[str, Any] | None = None,
-    tape: dict[str, dict[str, str]] | None = None,
-    chart_url: str = "",
-    polymarket: list[dict[str, Any]] | None = None,
-    move_data: dict[str, Any] | None = None,
-    feed_states: dict[str, dict[str, Any]] | None = None,
-) -> tuple[str, dict[str, Any]]:
-    hkt = dt.timezone(dt.timedelta(hours=8))
-    now_hkt = now_utc.astimezone(hkt)
-    plumbing = plumbing or {}
-    tape = tape or {}
-    polymarket = polymarket or []
-    resolved_states = (
-        feed_states
-        if feed_states is not None
-        else _derive_default_feed_states(meetings, polymarket, treasury, plumbing, tape, news, move_data=move_data)
-    )
-    venue_cmp = compare_venue_odds(meetings, polymarket)
-
-    effr = plumbing.get("effr")
-    t_low = plumbing.get("target_low")
-    t_high = plumbing.get("target_high")
-    sofr = plumbing.get("sofr")
-    sofr_p99 = plumbing.get("sofr_p99")
-    sofr_spr = plumbing.get("sofr_effr_spread_bp")
-    rrp_bn = plumbing.get("rrp_bn")
-
-    # Compute Kalshi cumulative path & peak implied terminal rate
-    cum_path: list[float] = []
-    running = 0.0
-    for m in meetings:
-        running += m["expected_bps"]
-        cum_path.append(running)
-    peak_cum_bps = max(cum_path, key=abs) if cum_path else None
-    peak_idx = cum_path.index(peak_cum_bps) if peak_cum_bps is not None else None
-    peak_label = meetings[peak_idx]["label"] if peak_idx is not None else ""
-    implied_terminal = round(effr + (peak_cum_bps / 100.0), 2) if (effr is not None and peak_cum_bps is not None) else None
-
-    y10 = treasury["yields"]["10 Yr"]["cur"] if treasury else None
-    y2 = treasury["yields"]["2 Yr"]["cur"] if treasury else None
-    real10 = treasury["yields"]["10 Yr"]["real_cur"] if treasury else None
-    be10 = treasury["yields"]["10 Yr"]["be_cur"] if treasury else None
-    fwd5y5y = treasury.get("fwd_5y5y") if treasury else None
-    y2_mom = treasury["yields"]["2 Yr"]["mom_bps"] if treasury else None
-
-    regime, stance = classify_rates_regime(y10, real10, be10, fwd5y5y, peak_cum_bps, y2_mom)
-
+    now_hkt: dt.datetime,
+    regime: str,
+    stance: str,
+    effr: float | None,
+    t_low: float | None,
+    t_high: float | None,
+    sofr: float | None,
+    sofr_p99: float | None,
+    sofr_spr: float | None,
+    rrp_bn: float | None,
+    implied_terminal: float | None,
+    peak_cum_bps: float | None,
+    peak_label: str,
+    y2: float | None,
+    y10: float | None,
+    real10: float | None,
+    be10: float | None,
+    fwd5y5y: float | None,
+    treasury: dict[str, Any] | None,
+    move_data: dict[str, Any] | None,
+    chart_url: str,
+) -> list[str]:
     lines: list[str] = [
         f"## FedWatch & US Rates Daily Briefing — {now_hkt.strftime('%Y-%m-%d %H:%M HKT')}",
         "",
@@ -1434,7 +1308,6 @@ def build_markdown(
         "| Pillar | Live Signal | Institutional Read |",
         "| :--- | :--- | :--- |",
     ]
-
     if effr is not None:
         tgt_s = f"Target **{t_low:.2f}%–{t_high:.2f}%**" if (t_low is not None and t_high is not None) else ""
         term_s = (
@@ -1510,13 +1383,22 @@ def build_markdown(
             f"| **Rates Volatility (`ICE BofA MOVE`)** | MOVE **{move_data['spot']:.2f}**{m_suffix} _(as of {move_data['date']})_ | {move_data['read']} |"
         )
     lines.append("")
-
     if chart_url:
         lines.append(f"![US Treasury Nominal, Real Yield & Breakeven Trend]({chart_url})")
         lines.append("")
+    return lines
 
-    # 1. FOMC Rate Decision Probabilities (preserve first 7 columns for dashboard regex compatibility)
-    lines.append("### 1. FOMC Meeting Rate Probabilities _(Kalshi CFTC-Regulated Exchange + Polymarket Cross-Check)_")
+
+def _render_fomc_section(
+    meetings: list[dict[str, Any]],
+    polymarket: list[dict[str, Any]],
+    venue_cmp: dict[str, dict[str, Any]],
+    effr: float | None,
+) -> list[str]:
+    # Preserve first 7 columns for dashboard regex compatibility.
+    lines: list[str] = [
+        "### 1. FOMC Meeting Rate Probabilities _(Kalshi CFTC-Regulated Exchange + Polymarket Cross-Check)_"
+    ]
     if meetings:
         cum_bps = 0.0
         has_poly_col = bool(venue_cmp)
@@ -1566,8 +1448,15 @@ def build_markdown(
     else:
         lines.append("_FOMC rate probabilities temporarily unavailable._")
     lines.append("")
+    return lines
 
-    # 2. US Treasury Nominal, Real (TIPS) & Breakeven Curve (preserve 10 Yr row first 3 cols for server.js regex)
+
+def _render_treasury_curve_section(
+    treasury: dict[str, Any] | None,
+    fwd5y5y: float | None,
+) -> list[str]:
+    # Preserve 10 Yr row first 3 cols for server.js regex.
+    lines: list[str] = []
     if treasury:
         lines.append(f"### 2. US Treasury Nominal, Real (TIPS) & Breakeven Curve _(as of {treasury['date']})_")
         lines.append("| Tenor | Yield | 1-Week Change | 1-Month Change | Real Yield (TIPS) | Breakeven Inflation |")
@@ -1600,8 +1489,16 @@ def build_markdown(
         lines.append("### 2. US Treasury Yield Curve")
         lines.append("_US Treasury yields temporarily unavailable._")
     lines.append("")
+    return lines
 
-    # 3. Portfolio Rates-Transmission Tape (RKT / Mortgage / Bond Vol / Long-Duration AI)
+
+def _render_transmission_and_news_sections(
+    tape: dict[str, dict[str, str]],
+    news: list[dict[str, Any]],
+    y10: float | None,
+    real10: float | None,
+) -> list[str]:
+    lines: list[str] = []
     if tape:
         lines.append("### 3. Portfolio Rates-Transmission Tape (`RKT`, Mortgage Spreads, Bond Vol & AI Duration)")
         lines.append("| Ticker | Instrument | Price | 1W | 1M | YTD | vs 200-DMA | Est. 1M RV | Desk Signal |")
@@ -1643,14 +1540,77 @@ def build_markdown(
             )
         lines.append("")
 
-    # 4. Top Fed & Rates Headlines
     lines.append("### 4. Top Fed & Rates Headlines (Last 7 Days)")
     if news:
         for item in news:
-            ts = item["published"].astimezone(hkt).strftime("%b %d %H:%M HKT") if item["published"] else ""
+            ts = item["published"].astimezone(HKT).strftime("%b %d %H:%M HKT") if item["published"] else ""
             lines.append(f"- [{item['title']}]({item['link']}) — _{item['source']}_ ({ts})")
     else:
         lines.append("_No recent headlines found._")
+    return lines
+
+
+def build_markdown(
+    meetings: list[dict[str, Any]],
+    treasury: dict[str, Any] | None,
+    news: list[dict[str, Any]],
+    now_utc: dt.datetime,
+    *,
+    plumbing: dict[str, Any] | None = None,
+    tape: dict[str, dict[str, str]] | None = None,
+    chart_url: str = "",
+    polymarket: list[dict[str, Any]] | None = None,
+    move_data: dict[str, Any] | None = None,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    now_hkt = now_utc.astimezone(HKT)
+    plumbing = plumbing or {}
+    tape = tape or {}
+    polymarket = polymarket or []
+    resolved_states = (
+        feed_states
+        if feed_states is not None
+        else _derive_default_feed_states(meetings, polymarket, treasury, plumbing, tape, news, move_data=move_data)
+    )
+    venue_cmp = compare_venue_odds(meetings, polymarket)
+
+    effr = plumbing.get("effr")
+    sofr = plumbing.get("sofr")
+    rrp_bn = plumbing.get("rrp_bn")
+
+    cum_path: list[float] = []
+    running = 0.0
+    for m in meetings:
+        running += m["expected_bps"]
+        cum_path.append(running)
+    peak_cum_bps = max(cum_path, key=abs) if cum_path else None
+    peak_idx = cum_path.index(peak_cum_bps) if peak_cum_bps is not None else None
+    peak_label = meetings[peak_idx]["label"] if peak_idx is not None else ""
+    implied_terminal = round(effr + (peak_cum_bps / 100.0), 2) if (effr is not None and peak_cum_bps is not None) else None
+
+    y10 = treasury["yields"]["10 Yr"]["cur"] if treasury else None
+    y2 = treasury["yields"]["2 Yr"]["cur"] if treasury else None
+    real10 = treasury["yields"]["10 Yr"]["real_cur"] if treasury else None
+    be10 = treasury["yields"]["10 Yr"]["be_cur"] if treasury else None
+    fwd5y5y = treasury.get("fwd_5y5y") if treasury else None
+    y2_mom = treasury["yields"]["2 Yr"]["mom_bps"] if treasury else None
+
+    regime, stance = classify_rates_regime(y10, real10, be10, fwd5y5y, peak_cum_bps, y2_mom)
+
+    lines: list[str] = []
+    lines.extend(
+        _render_executive_snapshot(
+            now_hkt=now_hkt, regime=regime, stance=stance, effr=effr,
+            t_low=plumbing.get("target_low"), t_high=plumbing.get("target_high"),
+            sofr=sofr, sofr_p99=plumbing.get("sofr_p99"), sofr_spr=plumbing.get("sofr_effr_spread_bp"),
+            rrp_bn=rrp_bn, implied_terminal=implied_terminal, peak_cum_bps=peak_cum_bps,
+            peak_label=peak_label, y2=y2, y10=y10, real10=real10, be10=be10,
+            fwd5y5y=fwd5y5y, treasury=treasury, move_data=move_data, chart_url=chart_url,
+        )
+    )
+    lines.extend(_render_fomc_section(meetings, polymarket, venue_cmp, effr))
+    lines.extend(_render_treasury_curve_section(treasury, fwd5y5y))
+    lines.extend(_render_transmission_and_news_sections(tape, news, y10, real10))
 
     lines.append("")
     lines.extend(

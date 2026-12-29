@@ -8,13 +8,22 @@ import json
 import tempfile
 import unittest
 import urllib.error
+from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 import httpx
 import respx
 from pydantic import ValidationError
 
-from scripts.common.csv_history import load_csv_by_date, parse_float, upsert_csv_rows
+from scripts.common.analytics import (
+    compute_ohlcv_core,
+    compute_percentile,
+    parse_tauric_credit_ladder,
+    parse_tauric_move_bars,
+)
+from scripts.common.csv_history import load_csv_by_date, parse_float, upsert_csv_rows, write_csv_rows
+from scripts.common.errors import classify_fetch_error as direct_classify_fetch_error
 from scripts.common.feed_state import (
     classify_fetch_error,
     clean_text,
@@ -31,9 +40,17 @@ from scripts.common.html_parsers import (
 )
 from scripts.common.http import close_http_client, http_get_bytes, send_webhook
 from scripts.common.models import FeedState, GloomCdsSnapshot, ReportIndexEntry, WatchlistItem
+from scripts.common.parsing import fmt_num, safe_median
 from scripts.common.svg import render_svg_document, svg_escape
-from scripts.common.tauric import parse_tauric_http_error
+from scripts.common.tauric import fetch_tauric_move_series, parse_tauric_http_error
+from scripts.common.time_utils import HKT, format_hkt_timestamp, iso_date_age_days, us_market_date
 from scripts.monitors import monitor_gpu_rent as mgr
+from scripts.ops.publish_report import publish_report
+from scripts.ops.run_stocks_watchlist import (
+    build_stock_monitor_env,
+    run_ticker_pipeline,
+    select_watchlist_targets,
+)
 
 
 class TestCommonHelpers(unittest.TestCase):
@@ -66,6 +83,7 @@ class TestCommonHelpers(unittest.TestCase):
         self.assertEqual(snap.model_dump(), {"date": "2026-12-28", "spread_bp": 356.6, "change_bp": None, "trades": None})
 
     def test_classify_fetch_error_urllib_and_httpx(self) -> None:
+        self.assertIs(direct_classify_fetch_error, classify_fetch_error)
         err_429 = urllib.error.HTTPError("https://example.com", 429, "Too Many Requests", {}, None)
         err_503 = urllib.error.HTTPError("https://example.com", 503, "Unavailable", {}, None)
         err_401 = urllib.error.HTTPError("https://example.com", 401, "Unauthorized", {}, None)
@@ -163,6 +181,217 @@ class TestCommonHelpers(unittest.TestCase):
             loaded = load_csv_by_date(p)
             self.assertEqual(loaded["2026-12-28"]["val"], "2.0")
 
+            p2 = Path(td) / "proj.csv"
+            write_csv_rows(
+                p2,
+                ["date", "a", "b"],
+                [{"date": " 2026-12-29 ", "a": " 3.1 ", "b": " ignore ", "extra": "x"}],
+            )
+            proj = load_csv_by_date(p2, columns=["date", "a"], strip_values=True)
+            self.assertEqual(proj, {"2026-12-29": {"date": "2026-12-29", "a": "3.1"}})
+
+    def test_time_utils_dst_and_age(self) -> None:
+        # Winter EST (UTC-5): 04:30 UTC is previous US date; 22:30 UTC is same US date
+        self.assertEqual(us_market_date(dt.datetime(2026, 12, 29, 4, 30, tzinfo=dt.timezone.utc)), dt.date(2026, 12, 28))
+        self.assertEqual(us_market_date(dt.datetime(2026, 12, 28, 22, 30, tzinfo=dt.timezone.utc)), dt.date(2026, 12, 28))
+        # Summer EDT (UTC-4): 03:30 UTC is previous US date; 04:30 UTC is same US date (naive treated as UTC)
+        self.assertEqual(us_market_date(dt.datetime(2026, 7, 15, 3, 30)), dt.date(2026, 7, 14))
+        self.assertEqual(us_market_date(dt.datetime(2026, 7, 15, 4, 30, tzinfo=dt.timezone.utc)), dt.date(2026, 7, 15))
+        self.assertEqual(HKT.utcoffset(None), dt.timedelta(hours=8))
+        self.assertEqual(format_hkt_timestamp(dt.datetime(2026, 12, 28, 22, 20)), "2026-12-29 06:20 HKT")
+        self.assertEqual(iso_date_age_days("2026-12-30", dt.date(2026, 12, 28), clamp_non_negative=True), 0)
+        self.assertEqual(iso_date_age_days("2026-12-30", dt.date(2026, 12, 28), clamp_non_negative=False), -2)
+        self.assertEqual(iso_date_age_days("2026-12-25", dt.date(2026, 12, 28)), 3)
+        self.assertIsNone(iso_date_age_days("bad-date", dt.date(2026, 12, 28)))
+
+    def test_parsing_helpers(self) -> None:
+        self.assertEqual(parse_float("+$1,234.50%", strip_tokens=(",", "$", "%")), 1234.5)
+        self.assertIsNone(parse_float("NaN"))
+        self.assertIsNone(parse_float("inf"))
+        self.assertIsNone(parse_float("N/A"))
+        self.assertEqual(safe_median([3.0, 1.0, 2.0]), 2.0)
+        self.assertEqual(safe_median([1.0, 3.0]), 2.0)
+        self.assertIsNone(safe_median([]))
+        self.assertEqual(fmt_num(12.345, ".1f", "%"), "12.3%")
+        self.assertEqual(fmt_num(None, ".1f", "%", default="—"), "—")
+        self.assertEqual(fmt_num(float("nan"), ".1f"), "—")
+
+    def test_analytics_helpers(self) -> None:
+        self.assertEqual(compute_percentile(20.0, [10.0, 20.0, 30.0, 40.0]), 50.0)
+        self.assertIsNone(compute_percentile(10.0, []))
+
+        # Build 70 bars with duplicate date and unsorted tail to verify dedup/sorting + RV rounding
+        base = dt.date(2026, 9, 1)
+        bars = []
+        px = 100.0
+        for i in range(70):
+            px *= 1.01 if i % 2 == 0 else 0.992
+            bars.append({"date": (base + dt.timedelta(days=i)).isoformat(), "open": px * 0.995, "high": px * 1.01, "low": px * 0.99, "close": px, "volume": 1000})
+        bars.append({"date": bars[-1]["date"], "open": 999.0, "close": 999.0, "volume": 1})  # duplicate ignored
+        bars.reverse()
+        core2 = compute_ohlcv_core(bars, rv_decimals=2)
+        core1 = compute_ohlcv_core(bars, rv_decimals=1)
+        self.assertEqual(len(core2["cleaned"]), 70)
+        self.assertIsNotNone(core2["rv_5d"])
+        self.assertIsNotNone(core2["rv_63d"])
+        self.assertIsNotNone(core2["gap_vol_ratio"])
+        self.assertEqual(round(core2["rv_21d"], 1), core1["rv_21d"])
+        self.assertEqual(compute_ohlcv_core([bars[0]]), {})
+
+        move = parse_tauric_move_bars({"data": [{"date": f"2026-12-{d:02d}", "close": 90.0 + d} for d in range(1, 26)]})
+        self.assertEqual(move["date"], "2026-12-25")
+        self.assertEqual(move["spot"], 115.0)
+        self.assertEqual(move["chg_1w"], 5.0)
+        self.assertEqual(move["chg_1m"], 21.0)
+        self.assertEqual(move["pct_60d"], 100.0)
+        with self.assertRaises(ValueError):
+            parse_tauric_move_bars({"data": []})
+
+        tiers, keys, latest_dt = parse_tauric_credit_ladder(
+            {
+                "data": [
+                    {"label": "bbb", "series": {"key": "series:hy.bbb"}, "latest": {"value": 1.234, "period": {"end": "2026-12-27"}}},
+                    {"label": "ccc", "series": {"key": "series:hy.ccc"}, "latest": {"value": 9.876, "period": {"end": "2026-12-28"}}},
+                    {"label": "aaa", "latest": {"value": 0.5, "period": {"end": "2026-12-26"}}},
+                ]
+            },
+            allowed_ratings=("BBB", "CCC"),
+            decimals=1,
+        )
+        self.assertEqual(tiers, {"BBB": 123.4, "CCC": 987.6})
+        self.assertEqual(keys, {"BBB": "hy.bbb", "CCC": "hy.ccc"})
+        self.assertEqual(latest_dt, "2026-12-28")
+        with self.assertRaises(ValueError):
+            parse_tauric_credit_ladder({"data": [{"label": "BBB", "latest": {"value": True}}]})
+
+    def test_fetch_tauric_move_series_injected(self) -> None:
+        states: dict[str, dict] = {}
+        payload_bytes = json.dumps(
+            {"data": [{"date": "2026-12-27", "close": 95.0}, {"date": "2026-12-28", "close": 98.5}]}
+        ).encode("utf-8")
+        res = fetch_tauric_move_series(
+            "secret-key",
+            tauric_get=lambda path, key: payload_bytes,
+            parse_fn=parse_tauric_move_bars,
+            feed_states=states,
+            source_label="Tauric MOVE",
+        )
+        self.assertIsNotNone(res)
+        self.assertEqual(res["spot"], 98.5)
+        self.assertEqual(states["tauric_move"]["status"], "ok")
+
+        states_err: dict[str, dict] = {}
+        res_err = fetch_tauric_move_series(
+            "secret-key",
+            tauric_get=lambda path, key: (_ for _ in ()).throw(RuntimeError("boom")),
+            parse_fn=parse_tauric_move_bars,
+            feed_states=states_err,
+            source_label="Tauric MOVE",
+        )
+        self.assertIsNone(res_err)
+        self.assertEqual(states_err["tauric_move"]["status"], "unavailable")
+
+        states_skip: dict[str, dict] = {}
+        self.assertIsNone(
+            fetch_tauric_move_series(
+                "",
+                tauric_get=lambda path, key: payload_bytes,
+                parse_fn=parse_tauric_move_bars,
+                feed_states=states_skip,
+                source_label="Tauric MOVE",
+            )
+        )
+        self.assertEqual(states_skip["tauric_move"]["status"], "unavailable")
+        self.assertFalse(states_skip["tauric_move"]["retryable"])
+
+    def test_publish_report_fresh_update_and_corrupt_recovery(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            inp = root / "in.md"
+            inp.write_text("# Briefing\n", encoding="utf-8")
+            reports = root / "reports"
+
+            entry = publish_report(
+                "NBIS",
+                inp,
+                reports_dir=reports,
+                issue_number=7,
+                repo="NELP00/daily-market-monitors",
+                updated_at="2026-12-28T22:45:00Z",
+            )
+            self.assertEqual(entry.issueNumber, 7)
+            self.assertEqual((reports / "nbis.md").read_text(encoding="utf-8"), "# Briefing\n")
+            idx = json.loads((reports / "index.json").read_text(encoding="utf-8"))
+            self.assertEqual(idx["nbis"]["issueUrl"], "https://github.com/NELP00/daily-market-monitors/issues/7")
+
+            # Preserves existing issueNumber when omitted
+            entry2 = publish_report("nbis", inp, reports_dir=reports, updated_at="2026-12-29T22:45:00Z")
+            self.assertEqual(entry2.issueNumber, 7)
+
+            # Recovers cleanly from corrupt index.json and logs [warn] to stderr
+            (reports / "index.json").write_text("{corrupt", encoding="utf-8")
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                entry3 = publish_report("nbis", inp, reports_dir=reports, issue_number=9, updated_at="2026-12-30T00:00:00Z")
+            self.assertEqual(entry3.issueNumber, 9)
+            self.assertIn("[warn]", err_buf.getvalue())
+
+    def test_run_stocks_watchlist_helpers(self) -> None:
+        wl = [
+            {"ticker": "NBIS", "companyName": "Nebius", "cik": "0001513845"},
+            {"ticker": "BE", "companyName": "Bloom Energy", "cik": "0001664703"},
+        ]
+        self.assertEqual(len(select_watchlist_targets(wl)), 2)
+        self.assertEqual([t["ticker"] for t in select_watchlist_targets(wl, " be ")], ["BE"])
+        env = build_stock_monitor_env(wl[0], base_env={"PATH": "/usr/bin"})
+        self.assertEqual(env["MONITOR_TICKER"], "NBIS")
+        self.assertEqual(env["COMPANY_NAME"], "Nebius")
+        self.assertEqual(env["SEC_CIK"], "0001513845")
+        self.assertEqual(env["NEWS_LOOKBACK_HOURS"], "36")
+
+        calls: list[list[str]] = []
+
+        def fake_runner(cmd: list[str], *, env: dict[str, str], check: bool) -> None:
+            calls.append(cmd)
+            self.assertTrue(check)
+            self.assertEqual(env["MONITOR_TICKER"], "NBIS")
+
+        with tempfile.TemporaryDirectory() as td:
+            summary = Path(td) / "summary.md"
+            digest_path = Path(td) / "nbis-digest.md"
+            digest_path.write_text("digest body", encoding="utf-8")
+            with mock.patch("scripts.ops.run_stocks_watchlist.Path", return_value=digest_path):
+                issue_num = run_ticker_pipeline(
+                    wl[0],
+                    history_csv="data/stocks-history.csv",
+                    repo="NELP00/daily-market-monitors",
+                    summary_path=str(summary),
+                    py_exe="python3",
+                    base_env={"PATH": "/usr/bin"},
+                    runner=fake_runner,
+                    issue_resolver=lambda t, c, e: "42",
+                )
+            self.assertEqual(issue_num, "42")
+            self.assertEqual(len(calls), 3)
+            self.assertIn("scripts/monitors/monitor_stock.py", calls[0])
+            self.assertEqual(calls[1][:4], ["gh", "issue", "comment", "42"])
+            self.assertIn("scripts/ops/publish_report.py", calls[2])
+            self.assertEqual(summary.read_text(encoding="utf-8"), "digest body\n")
+
+            def failing_runner(cmd: list[str], *, env: dict[str, str], check: bool) -> None:
+                raise RuntimeError("monitor failed")
+
+            with self.assertRaises(RuntimeError):
+                run_ticker_pipeline(
+                    wl[0],
+                    history_csv="data/stocks-history.csv",
+                    repo="NELP00/daily-market-monitors",
+                    py_exe="python3",
+                    base_env={},
+                    runner=failing_runner,
+                    issue_resolver=lambda t, c, e: "42",
+                )
+
     def test_svg_and_gpu_rent_jinja2_templates(self) -> None:
         self.assertEqual(svg_escape('A < B & "C"'), "A &lt; B &amp; &quot;C&quot;")
         doc = render_svg_document(100, 50, ['<text x="5" y="10">hi</text>'])
@@ -170,6 +399,16 @@ class TestCommonHelpers(unittest.TestCase):
         self.assertIn('<rect width="100" height="50" rx="12" fill="#0f172a"/>', doc)
         self.assertIn('<text x="5" y="10">hi</text>', doc)
         self.assertIn("</svg>", doc)
+        doc_custom = render_svg_document(
+            120,
+            60,
+            ['<circle cx="10" cy="10" r="5"/>'],
+            background=None,
+            stroke="#334155",
+            extra_attrs='role="img"',
+        )
+        self.assertIn('role="img"', doc_custom)
+        self.assertNotIn("<rect", doc_custom)
 
         md = mgr.build_markdown(
             nebius={"B200": {"on_demand": 5.5}},

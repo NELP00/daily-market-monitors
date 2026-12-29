@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily Institutional Cybersecurity Theme Monitor (v2).
 
-Uses Python 3.12 standard library only (zero external pip dependencies).
+Uses locked Python 3.12 runtime dependencies via `scripts/common/` (`httpx`, `tenacity`, `beautifulsoup4`, `jinja2`).
 Free official / public data sources:
   1. Finviz Custom Screener (v=152, 1 ETF call + 1 stock call) ->
        - Theme Relative Strength (CIBR, HACK, BUG vs. IGV Software & QQQ) + exact 20/50/200-DMA dollar triggers
@@ -43,6 +43,10 @@ if str(_REPO_ROOT) not in sys.path:
 from scripts.common.csv_history import upsert_csv_rows as _common_upsert_csv_rows
 from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
+from scripts.common.parsing import fmt_num, safe_median
+from scripts.common.parsing import parse_float as _common_parse_float
+from scripts.common.svg import render_svg_document
+from scripts.common.time_utils import HKT
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -189,25 +193,16 @@ def http_get(url: str, *, headers: dict[str, str] | None = None, timeout: int = 
 
 
 def _parse_float(val: Any) -> float | None:
-    if val is None or isinstance(val, bool):
-        return None
-    if isinstance(val, (int, float)):
-        return float(val)
-    s = str(val).strip().replace(",", "").replace("$", "").replace("%", "")
-    if not s or s == "-":
-        return None
-    try:
-        return float(s)
-    except ValueError:
-        return None
+    return _common_parse_float(val, strip_tokens=(",", "$", "%"))
 
 
 def _median(vals: list[float]) -> float | None:
-    return round(statistics.median(vals), 2) if vals else None
+    med = safe_median(vals)
+    return round(med, 2) if med is not None else None
 
 
 def _f(v: float | None, spec: str = ".1f", suffix: str = "", dash: str = "—") -> str:
-    return dash if v is None else f"{v:{spec}}{suffix}"
+    return fmt_num(v, fmt=spec, suffix=suffix, default=dash)
 
 
 def _months_back(ref_date: dt.date, n: int) -> list[str]:
@@ -1109,7 +1104,7 @@ def render_cyber_svg(
                 els.append(f'<text x="{cx + offset + bw / 2:.1f}" y="{ty:.1f}" fill="#e2e8f0" font-size="9.5" text-anchor="middle">{val:+.0f}%</text>')
             els.append(f'<text x="{cx:.1f}" y="{h - 14}" fill="#cbd5e1" font-size="10.5" text-anchor="middle">{lbl}</text>')
 
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">\n  ' + "\n  ".join(els) + "\n</svg>\n"
+    svg = render_svg_document(w, h, els, background=None)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(svg, encoding="utf-8")
 
@@ -1126,78 +1121,34 @@ COVERAGE_BOUNDARY = [
 ]
 
 
-def build_markdown(
-    etfs: dict[str, dict[str, str]],
-    stocks: dict[str, dict[str, str]],
+def _render_cyber_executive_and_scorecard(
+    *,
+    now_hkt: dt.datetime,
+    regime: str,
+    stance: str,
+    score: dict[str, Any],
+    trig: dict[str, float | None],
+    cibr_1m: float | None,
+    cibr_vs_igv_1m: float | None,
+    cibr_vs_igv_ytd: float | None,
+    cibr_vs_qqq_1m: float | None,
+    cibr_sma50: float | None,
+    hack: dict[str, str],
+    bug: dict[str, str],
+    u: dict[str, Any],
+    med_rev: float | None,
+    real_10y: float | None,
+    us10y: float | None,
+    real_chg: float | None,
     kev: dict[str, Any] | None,
-    sec: Any,
-    macro_rates: dict[str, float | None],
-    news: list[dict[str, Any]],
-    now_utc: dt.datetime,
-    chart_url: str = "",
-    ransomware: dict[str, Any] | None = None,
-    revisions: dict[str, dict[str, Any]] | None = None,
-    positioning: dict[str, Any] | None = None,
-) -> tuple[str, dict[str, Any]]:
-    hkt = dt.timezone(dt.timedelta(hours=8))
-    now_hkt = now_utc.astimezone(hkt)
-    ref_date = now_hkt.date()
-    sec_n = _normalize_sec(sec)
-    revisions = revisions or {}
-    positioning = positioning or {}
-
-    cibr = etfs.get("CIBR") or {}
-    hack = etfs.get("HACK") or {}
-    bug = etfs.get("BUG") or {}
-    igv = etfs.get("IGV") or {}
-    qqq = etfs.get("QQQ") or {}
-
-    cibr_1m = _parse_float(cibr.get("perf4w"))
-    cibr_ytd = _parse_float(cibr.get("perfYtd"))
-    cibr_sma200 = _parse_float(cibr.get("sma200"))
-    cibr_sma50 = _parse_float(cibr.get("sma50"))
-    hack_1m = _parse_float(hack.get("perf4w"))
-    bug_1m = _parse_float(bug.get("perf4w"))
-    igv_1m = _parse_float(igv.get("perf4w"))
-    igv_ytd = _parse_float(igv.get("perfYtd"))
-    qqq_1m = _parse_float(qqq.get("perf4w"))
-
-    cibr_vs_igv_1m = round(cibr_1m - igv_1m, 2) if (cibr_1m is not None and igv_1m is not None) else None
-    cibr_vs_igv_ytd = round(cibr_ytd - igv_ytd, 2) if (cibr_ytd is not None and igv_ytd is not None) else None
-    cibr_vs_qqq_1m = round(cibr_1m - qqq_1m, 2) if (cibr_1m is not None and qqq_1m is not None) else None
-
-    u = compute_universe_stats(stocks, ref_date)
-    derived = u["derived"]
+    ransomware: dict[str, Any] | None,
+    sec105_30: list[dict[str, str]],
+    sec105_90: list[dict[str, str]],
+    sec801_30: list[dict[str, str]],
+    positioning: dict[str, Any],
+    chart_url: str,
+) -> list[str]:
     med_ps, med_fpe, med_gm, med_rsi, med_sf = u["med_ps"], u["med_fpe"], u["med_gm"], u["med_rsi"], u["med_sf"]
-    rev_vals = [r["fwd_eps_chg"] for r in revisions.values() if r.get("fwd_eps_chg") is not None]
-    med_rev = _median(rev_vals)
-    trig = etf_trigger_levels(cibr)
-
-    real_10y = macro_rates.get("real_10y")
-    us10y = macro_rates.get("us10y")
-    real_chg = macro_rates.get("real_10y_chg_4w")
-
-    sec105_30 = _within(sec_n["item105"], ref_date, 30)
-    sec105_90 = sec_n["item105"]
-    sec801_30 = _within(sec_n["item801"], ref_date, 30)
-
-    kev_adj = kev.get("cluster_velocity", kev["velocity_ratio"]) if kev else None
-    regime, stance = classify_cyber_regime(
-        cibr_1m, cibr_vs_igv_1m, cibr_sma200, med_ps, med_rsi, kev_adj, real_10y,
-        breadth_50=u["breadth_50"], med_tgt_upside=u["med_tgt_upside"],
-    )
-    score = build_pm_scorecard(
-        {
-            "cibr_vs_igv_1m": cibr_vs_igv_1m, "cibr_sma200": cibr_sma200, "cibr_sma50": cibr_sma50,
-            "breadth_50": u["breadth_50"], "breadth_200": u["breadth_200"], "med_growth": u["med_growth"],
-            "med_rule40": u["med_rule40"], "med_evs_to_growth": u["med_evs_to_growth"], "med_ps": med_ps,
-            "med_tgt_upside": u["med_tgt_upside"], "n_above_target": u["n_above_target"], "n_with_target": u["n_with_target"],
-            "med_rsi": med_rsi, "pct_rsi_70": u["pct_rsi_70"], "kev_cluster_velocity": kev_adj,
-            "ransom_velocity": (ransomware or {}).get("velocity"), "med_rev_chg": med_rev, "real_10y": real_10y,
-            "real_10y_chg_4w": real_chg, "positioning_regime": positioning.get("regime"),
-        }
-    )
-
     trigger_txt = ""
     if trig.get("sma20") and trig.get("sma50"):
         trigger_txt = f" · Add zone `CIBR` ≤ **${trig['sma20']:.2f}** (20-DMA) · Risk-off trigger close < **${trig['sma50']:.2f}** (50-DMA)"
@@ -1216,7 +1167,6 @@ def build_markdown(
         "| Pillar | Live Signal | Institutional Read |",
         "| :--- | :--- | :--- |",
     ]
-
     if cibr_1m is not None:
         vs_igv_s = f" · vs `IGV` **{cibr_vs_igv_1m:+.1f}%** 1M (**{cibr_vs_igv_ytd:+.1f}%** YTD)" if (cibr_vs_igv_1m is not None and cibr_vs_igv_ytd is not None) else ""
         vs_qqq_s = f" · vs `QQQ` **{cibr_vs_qqq_1m:+.1f}%** 1M" if cibr_vs_qqq_1m is not None else ""
@@ -1297,7 +1247,6 @@ def build_markdown(
         lines.append(f"![Cybersecurity Threat Velocity & Theme Strength]({chart_url})")
         lines.append("")
 
-    # PM Scorecard
     lines.append("### PM Decision Scorecard (Sizing Transmission)")
     lines.append("| Signal | Live Read | Score | Why It Matters |")
     lines.append("| :--- | :--- | :---: | :--- |")
@@ -1306,11 +1255,23 @@ def build_markdown(
         lines.append(f"| **{name}** | {live} | {icon} **{sc:+d}** | {why} |")
     lines.append(f"| **Net** | **`{score['call']}`** | **{score['total']:+d}** | ≥+5 press · +2..+4 hold/add dips · −1..+1 no new gross · ≤−2 de-gross |")
     lines.append("")
+    return lines
 
-    # Section 1: ETFs
-    lines.append("### 1. Theme ETF Benchmarks vs. Broad Software (`IGV`) & Tech (`QQQ`)")
-    lines.append("| ETF | Focus | Price | 1W | 1M | YTD | vs 50 / 200-DMA | RSI (14) | Excess vs `IGV` (1M / YTD) |")
-    lines.append("| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+
+def _render_cyber_etf_and_subsector_sections(
+    etfs: dict[str, dict[str, str]],
+    stocks: dict[str, dict[str, str]],
+    u: dict[str, Any],
+    trig: dict[str, float | None],
+    igv_1m: float | None,
+    igv_ytd: float | None,
+) -> list[str]:
+    derived = u["derived"]
+    lines: list[str] = [
+        "### 1. Theme ETF Benchmarks vs. Broad Software (`IGV`) & Tech (`QQQ`)",
+        "| ETF | Focus | Price | 1W | 1M | YTD | vs 50 / 200-DMA | RSI (14) | Excess vs `IGV` (1M / YTD) |",
+        "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
     for tk, name, role in THEME_ETFS:
         r = etfs.get(tk) or {}
         p1m = _parse_float(r.get("perf4w"))
@@ -1329,7 +1290,6 @@ def build_markdown(
         )
     lines.append("")
 
-    # Section 2: Sub-sectors
     sub_groups: dict[str, list[tuple[str, dict[str, str]]]] = {}
     for tk, _name, sub in CYBER_UNIVERSE:
         if tk in stocks:
@@ -1345,12 +1305,12 @@ def build_markdown(
             grs = [derived[tk]["growth"] for tk, _ in members if derived.get(tk, {}).get("growth") is not None]
             r40s = [derived[tk]["rule40"] for tk, _ in members if derived.get(tk, {}).get("rule40") is not None]
             tus = [derived[tk]["tgt_upside"] for tk, _ in members if derived.get(tk, {}).get("tgt_upside") is not None]
-            a1m = statistics.median(m1s) if m1s else 0.0
-            aytd = statistics.median(ytds) if ytds else None
-            mps = statistics.median(pss) if pss else None
-            mg = statistics.median(grs) if grs else None
-            mr = statistics.median(r40s) if r40s else None
-            mt = statistics.median(tus) if tus else None
+            a1m = safe_median(m1s) or 0.0
+            aytd = safe_median(ytds)
+            mps = safe_median(pss)
+            mg = safe_median(grs)
+            mr = safe_median(r40s)
+            mt = safe_median(tus)
             if a1m >= 20.0 and mt is not None and mt < 0:
                 read = "Leading breakout — through targets"
             elif a1m >= 20.0:
@@ -1364,11 +1324,26 @@ def build_markdown(
                 f"| **{sub}** | {tks_str} | **{a1m:+.1f}%** | **{_f(aytd, '+.1f', '%')}** | {_f(mps, '.1f', 'x')} | {_f(mg, '.1f', '%')} | {_f(mr, '.0f')} | {_f(mt, '+.1f', '%')} | {read} |"
             )
         lines.append("")
+    return lines
 
-    # Section 3: Comps
-    lines.append("### 3. Institutional Cybersecurity Comps — Growth-Adjusted Valuation & Positioning")
-    lines.append("| Ticker | Sub-Sector | Mkt Cap | Price (1M / YTD) | vs 50D / 200D | EV/S | Sales Gr | FCF Mgn | Rule of 40 | EV/S÷Gr | Fwd P/E | vs Target | Fwd EPS 4W Δ | Short Flt | RSI | Earnings |")
-    lines.append("| :--- | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |")
+
+def _render_cyber_comps_and_threat_sections(
+    stocks: dict[str, dict[str, str]],
+    derived: dict[str, dict[str, Any]],
+    revisions: dict[str, dict[str, Any]],
+    kev: dict[str, Any] | None,
+    ransomware: dict[str, Any] | None,
+    sec_n: dict[str, list[dict[str, str]]],
+    sec105_30: list[dict[str, str]],
+    sec105_90: list[dict[str, str]],
+    sec801_30: list[dict[str, str]],
+    ref_date: dt.date,
+) -> list[str]:
+    lines: list[str] = [
+        "### 3. Institutional Cybersecurity Comps — Growth-Adjusted Valuation & Positioning",
+        "| Ticker | Sub-Sector | Mkt Cap | Price (1M / YTD) | vs 50D / 200D | EV/S | Sales Gr | FCF Mgn | Rule of 40 | EV/S÷Gr | Fwd P/E | vs Target | Fwd EPS 4W Δ | Short Flt | RSI | Earnings |",
+        "| :--- | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
+    ]
     for tk, _name, sub in CYBER_UNIVERSE:
         r = stocks.get(tk)
         if not r:
@@ -1385,7 +1360,6 @@ def build_markdown(
     lines.append("_Notes: Sales Gr = latest quarter YoY (Finviz `Sales Q/Q`). FCF Mgn = P/S ÷ P/FCF. Rule of 40 = Sales Gr + FCF Mgn (ᴼᴹ = operating-margin fallback). EV/S÷Gr > 1.0x = paying more than 1 turn of sales per point of growth. vs Target < 0 = trading above mean consensus target. `CYBR` omitted post-acquisition; `RBRK` = AI data-security / cyber resilience._")
     lines.append("")
 
-    # Section 4: Threat telemetry
     lines.append("### 4. Real-World Threat & Breach Demand Telemetry (CISA KEV · Ransomware Leak Sites · SEC)")
     if kev:
         top_v_str = ", ".join(f"**{v}** ({c})" for v, c in kev["top_vendors"]) if kev["top_vendors"] else "—"
@@ -1419,8 +1393,14 @@ def build_markdown(
         for b in sec_n["item801"][:4]:
             lines.append(f"  - `{b['date']}` [{b['company']}]({b['url']}) — `{b['form']}` Item 8.01")
     lines.append("")
+    return lines
 
-    # Section 5: Vendor attack surface
+
+def _render_cyber_vendor_news_and_boundary(
+    kev: dict[str, Any] | None,
+    news: list[dict[str, Any]],
+) -> list[str]:
+    lines: list[str] = []
     if kev and kev.get("vendor_surface"):
         lines.append("### 5. Vendor Attack-Surface Risk (Security Vendors' Own Products in KEV)")
         lines.append("_A KEV on a security vendor's own product is a **negative** idiosyncratic signal (patch fatigue, displacement risk, headline risk), not a demand tailwind._")
@@ -1434,11 +1414,10 @@ def build_markdown(
             )
         lines.append("")
 
-    # Section 6: Headlines
     lines.append("### 6. Ticker-Tagged Cybersecurity Earnings, M&A, Rating & Breach Headlines (7d)")
     if news:
         for item in news:
-            ts = item["published"].astimezone(hkt).strftime("%b %d") if item["published"] else ""
+            ts = item["published"].astimezone(HKT).strftime("%b %d") if item["published"] else ""
             title_safe = item["title"].replace("[", "(").replace("]", ")")
             tags = " ".join(f"`{t}`" for t in item.get("tickers") or [])
             lines.append(f"- `{ts}` {tags + ' ' if tags else ''}[{title_safe}]({item['link']}) — _{item['source']}_")
@@ -1446,7 +1425,6 @@ def build_markdown(
         lines.append("_No recent cybersecurity headlines found._")
     lines.append("")
 
-    # Section 7: Coverage boundary
     lines.append("### 7. Coverage Boundary — What Free Data Cannot See")
     for b in COVERAGE_BOUNDARY:
         lines.append(f"- {b}")
@@ -1454,6 +1432,96 @@ def build_markdown(
     lines.append("")
     lines.append("---")
     lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitors/monitor_cybersecurity.py`). Sources: Finviz Custom Screener (ETFs & 14-stock comps), CISA Official KEV Catalog (`cisa.gov`), ransomware.live public API, SEC EDGAR EFTS (`8-K Items 1.05 / 8.01`), `data/fedwatch-history.csv`, `data/positioning-history.csv`, Google News RSS. Not investment advice._")
+    return lines
+
+
+def build_markdown(
+    etfs: dict[str, dict[str, str]],
+    stocks: dict[str, dict[str, str]],
+    kev: dict[str, Any] | None,
+    sec: Any,
+    macro_rates: dict[str, float | None],
+    news: list[dict[str, Any]],
+    now_utc: dt.datetime,
+    chart_url: str = "",
+    ransomware: dict[str, Any] | None = None,
+    revisions: dict[str, dict[str, Any]] | None = None,
+    positioning: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    now_hkt = now_utc.astimezone(HKT)
+    ref_date = now_hkt.date()
+    sec_n = _normalize_sec(sec)
+    revisions = revisions or {}
+    positioning = positioning or {}
+
+    cibr = etfs.get("CIBR") or {}
+    hack = etfs.get("HACK") or {}
+    bug = etfs.get("BUG") or {}
+    igv = etfs.get("IGV") or {}
+    qqq = etfs.get("QQQ") or {}
+
+    cibr_1m = _parse_float(cibr.get("perf4w"))
+    cibr_ytd = _parse_float(cibr.get("perfYtd"))
+    cibr_sma200 = _parse_float(cibr.get("sma200"))
+    cibr_sma50 = _parse_float(cibr.get("sma50"))
+    hack_1m = _parse_float(hack.get("perf4w"))
+    bug_1m = _parse_float(bug.get("perf4w"))
+    igv_1m = _parse_float(igv.get("perf4w"))
+    igv_ytd = _parse_float(igv.get("perfYtd"))
+    qqq_1m = _parse_float(qqq.get("perf4w"))
+
+    cibr_vs_igv_1m = round(cibr_1m - igv_1m, 2) if (cibr_1m is not None and igv_1m is not None) else None
+    cibr_vs_igv_ytd = round(cibr_ytd - igv_ytd, 2) if (cibr_ytd is not None and igv_ytd is not None) else None
+    cibr_vs_qqq_1m = round(cibr_1m - qqq_1m, 2) if (cibr_1m is not None and qqq_1m is not None) else None
+
+    u = compute_universe_stats(stocks, ref_date)
+    med_ps, med_fpe, med_gm, med_rsi = u["med_ps"], u["med_fpe"], u["med_gm"], u["med_rsi"]
+    med_rev = _median([r["fwd_eps_chg"] for r in revisions.values() if r.get("fwd_eps_chg") is not None])
+    trig = etf_trigger_levels(cibr)
+
+    real_10y = macro_rates.get("real_10y")
+    us10y = macro_rates.get("us10y")
+    real_chg = macro_rates.get("real_10y_chg_4w")
+
+    sec105_30 = _within(sec_n["item105"], ref_date, 30)
+    sec105_90 = sec_n["item105"]
+    sec801_30 = _within(sec_n["item801"], ref_date, 30)
+
+    kev_adj = kev.get("cluster_velocity", kev["velocity_ratio"]) if kev else None
+    regime, stance = classify_cyber_regime(
+        cibr_1m, cibr_vs_igv_1m, cibr_sma200, med_ps, med_rsi, kev_adj, real_10y,
+        breadth_50=u["breadth_50"], med_tgt_upside=u["med_tgt_upside"],
+    )
+    score = build_pm_scorecard(
+        {
+            "cibr_vs_igv_1m": cibr_vs_igv_1m, "cibr_sma200": cibr_sma200, "cibr_sma50": cibr_sma50,
+            "breadth_50": u["breadth_50"], "breadth_200": u["breadth_200"], "med_growth": u["med_growth"],
+            "med_rule40": u["med_rule40"], "med_evs_to_growth": u["med_evs_to_growth"], "med_ps": med_ps,
+            "med_tgt_upside": u["med_tgt_upside"], "n_above_target": u["n_above_target"], "n_with_target": u["n_with_target"],
+            "med_rsi": med_rsi, "pct_rsi_70": u["pct_rsi_70"], "kev_cluster_velocity": kev_adj,
+            "ransom_velocity": (ransomware or {}).get("velocity"), "med_rev_chg": med_rev, "real_10y": real_10y,
+            "real_10y_chg_4w": real_chg, "positioning_regime": positioning.get("regime"),
+        }
+    )
+
+    lines: list[str] = []
+    lines.extend(
+        _render_cyber_executive_and_scorecard(
+            now_hkt=now_hkt, regime=regime, stance=stance, score=score, trig=trig,
+            cibr_1m=cibr_1m, cibr_vs_igv_1m=cibr_vs_igv_1m, cibr_vs_igv_ytd=cibr_vs_igv_ytd,
+            cibr_vs_qqq_1m=cibr_vs_qqq_1m, cibr_sma50=cibr_sma50, hack=hack, bug=bug, u=u,
+            med_rev=med_rev, real_10y=real_10y, us10y=us10y, real_chg=real_chg,
+            kev=kev, ransomware=ransomware, sec105_30=sec105_30, sec105_90=sec105_90,
+            sec801_30=sec801_30, positioning=positioning, chart_url=chart_url,
+        )
+    )
+    lines.extend(_render_cyber_etf_and_subsector_sections(etfs, stocks, u, trig, igv_1m, igv_ytd))
+    lines.extend(
+        _render_cyber_comps_and_threat_sections(
+            stocks, u["derived"], revisions, kev, ransomware, sec_n, sec105_30, sec105_90, sec801_30, ref_date
+        )
+    )
+    lines.extend(_render_cyber_vendor_news_and_boundary(kev, news))
 
     hist_row = {
         "date": now_hkt.strftime("%Y-%m-%d"),

@@ -13,6 +13,7 @@ Exit code is 1 if any gate FAILs. WARN never fails the run.
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 import subprocess
 import sys
@@ -327,6 +328,135 @@ def gate_agents_md(root: Path) -> list[Finding]:
     return findings
 
 
+LAYER0_MODULES = ("models.py", "time_utils.py", "parsing.py", "analytics.py")
+FORBIDDEN_LAYER0_IMPORTS = frozenset({"httpx", "tenacity", "bs4", "jinja2", "urllib", "requests"})
+LAYER1_ADAPTER_MODULES = frozenset(
+    {"http", "tauric", "csv_history", "svg", "feed_state", "errors", "html_parsers", "templates"}
+)
+FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
+MD_LINK_RE = re.compile(r"\]\(([^)\s]+)\)")
+STALE_STDLIB_CLAIM_RE = re.compile(
+    r"Python 3\.12\s+\*\*standard library only\*\*|Zero external `pip` dependencies",
+    re.IGNORECASE,
+)
+
+
+def _layer0_import_violations(mod_path: Path) -> list[str]:
+    """Inspect AST imports of a Layer 0 module for forbidden external or outward layer dependencies."""
+    source = _read(mod_path)
+    try:
+        tree = ast.parse(source, filename=str(mod_path))
+    except SyntaxError as exc:
+        return [f"syntax error while checking imports ({exc.msg})"]
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                name = alias.name
+                top = name.split(".", 1)[0]
+                if top in FORBIDDEN_LAYER0_IMPORTS:
+                    violations.append(f"Layer 0 domain module imports forbidden adapter `{name}`")
+                elif name.startswith(("scripts.monitors", "scripts.ops")):
+                    violations.append(f"Layer 0 domain module imports outward layer `{name}`")
+                elif name.startswith("scripts.common."):
+                    sub = name.split(".")[2]
+                    if sub in LAYER1_ADAPTER_MODULES:
+                        violations.append(f"Layer 0 domain module imports Layer 1 adapter `{name}`")
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            if node.level > 0:
+                if node.level >= 2 and mod.startswith(("monitors", "ops")):
+                    violations.append(f"Layer 0 domain module imports outward layer `{'.' * node.level}{mod}`")
+                elif node.level == 1:
+                    if not mod:
+                        for alias in node.names:
+                            if alias.name in LAYER1_ADAPTER_MODULES:
+                                violations.append(f"Layer 0 domain module imports Layer 1 adapter `.{alias.name}`")
+                    elif mod.split(".", 1)[0] in LAYER1_ADAPTER_MODULES:
+                        violations.append(f"Layer 0 domain module imports Layer 1 adapter `.{mod}`")
+                continue
+            top = mod.split(".", 1)[0] if mod else ""
+            if top in FORBIDDEN_LAYER0_IMPORTS:
+                violations.append(f"Layer 0 domain module imports forbidden adapter `{mod}`")
+            elif mod.startswith(("scripts.monitors", "scripts.ops")):
+                violations.append(f"Layer 0 domain module imports outward layer `{mod}`")
+            elif mod == "scripts.common":
+                for alias in node.names:
+                    if alias.name in LAYER1_ADAPTER_MODULES:
+                        violations.append(
+                            f"Layer 0 domain module imports Layer 1 adapter `scripts.common.{alias.name}`"
+                        )
+            elif mod.startswith("scripts.common."):
+                sub = mod.split(".")[2]
+                if sub in LAYER1_ADAPTER_MODULES:
+                    violations.append(f"Layer 0 domain module imports Layer 1 adapter `{mod}`")
+    return violations
+
+
+def gate_architecture_and_docs(root: Path) -> list[Finding]:
+    """Enforce Layer 0 domain purity, docs link integrity, monitor->spec coverage, and stale claim hygiene."""
+    findings: list[Finding] = []
+
+    common_dir = root / "scripts" / "common"
+    for mod_name in LAYER0_MODULES:
+        mod_path = common_dir / mod_name
+        if not mod_path.exists():
+            continue
+        for msg in _layer0_import_violations(mod_path):
+            findings.append((FAIL, f"scripts/common/{mod_name}: {msg}"))
+
+    docs_dir = root / "docs"
+    if not docs_dir.exists():
+        return findings
+
+    for md_file in sorted(docs_dir.rglob("*.md")):
+        prose = FENCED_CODE_RE.sub("", _read(md_file))
+        for raw_href in MD_LINK_RE.findall(prose):
+            if raw_href.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            target_part = raw_href.split("#", 1)[0]
+            if not target_part:
+                continue
+            if not (md_file.parent / target_part).resolve().exists():
+                findings.append((FAIL, f"{md_file.relative_to(root)}: broken relative link `{raw_href}`"))
+
+    readme_path = docs_dir / "README.md"
+    readme_text = FENCED_CODE_RE.sub("", _read(readme_path)) if readme_path.exists() else ""
+    for script in monitor_scripts(root):
+        slug = script.stem.removeprefix("monitor_").replace("_", "-")
+        spec_dir = docs_dir / "specs" / slug
+        if not spec_dir.is_dir() or not list(spec_dir.glob("*.md")):
+            findings.append((FAIL, f"{script.name}: missing spec docs under docs/specs/{slug}/"))
+
+    indexed_files = sorted(
+        list((docs_dir / "architecture").glob("*.md")) + list((docs_dir / "specs").rglob("*.md"))
+    )
+    if readme_path.exists():
+        linked_targets: set[Path] = set()
+        for raw_href in MD_LINK_RE.findall(readme_text):
+            if raw_href.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            target_part = raw_href.split("#", 1)[0]
+            if target_part:
+                linked_targets.add((readme_path.parent / target_part).resolve())
+        for doc_file in indexed_files:
+            if doc_file.resolve() not in linked_targets:
+                findings.append((FAIL, f"{doc_file.relative_to(root)}: not linked from docs/README.md"))
+
+    specs_dir = docs_dir / "specs"
+    if specs_dir.exists():
+        for spec_file in sorted(specs_dir.rglob("*.md")):
+            for lineno, line in enumerate(_read(spec_file).splitlines(), 1):
+                if STALE_STDLIB_CLAIM_RE.search(line):
+                    findings.append(
+                        (
+                            FAIL,
+                            f"{spec_file.relative_to(root)}:{lineno}: stale stdlib-only claim ({line.strip()[:80]})",
+                        )
+                    )
+    return findings
+
+
 GATES = [
     ("coverage-boundary", None),  # needs strict flag, handled in run()
     ("gitignore-csv", gate_gitignore_csv),
@@ -337,6 +467,7 @@ GATES = [
     ("skills-catalog", gate_skills_catalog),
     ("brief-hubs", gate_brief_hubs),
     ("agents-md", gate_agents_md),
+    ("architecture-and-docs", gate_architecture_and_docs),
 ]
 
 

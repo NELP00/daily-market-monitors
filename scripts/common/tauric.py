@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import json
+import sys
 import urllib.error
+from collections.abc import Callable
+from typing import Any
 
 import httpx
 from pydantic import ValidationError
 
-from scripts.common.feed_state import classify_fetch_error, clean_text
+from scripts.common.errors import classify_fetch_error
+from scripts.common.feed_state import make_feed_state
 from scripts.common.http import http_get_bytes
 from scripts.common.models import TauricErrorEnvelope
+from scripts.common.parsing import clean_text
 
 TAURIC_BASE_URL = "https://api.tauric.ai"
 TAURIC_MAX_BYTES = 1_500_000
@@ -98,3 +103,48 @@ def tauric_http_get(
         if "exceeded" in str(exc):
             raise ValueError(f"Tauric response exceeded {max_bytes} bytes") from exc
         raise
+
+
+def fetch_tauric_move_series(
+    api_key: str,
+    *,
+    parse_fn: Callable[[Any], dict[str, Any]],
+    tauric_get: Callable[[str, str], bytes] = tauric_http_get,
+    classify_error: Callable[[Exception], tuple[str, bool]] = classify_fetch_error,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+    source_label: str = "Tauric (`ICE BofA MOVE`)",
+    limit: int = 60,
+) -> dict[str, Any] | None:
+    """Fetch and parse ICE BofA MOVE history from Tauric API with injectable transport and provenance."""
+    if not api_key:
+        if feed_states is not None:
+            feed_states["tauric_move"] = make_feed_state(
+                source_label,
+                "unavailable",
+                reason="not_configured (TAURIC_API_KEY unset)",
+                retryable=False,
+            )
+        return None
+    try:
+        path = f"/v1/series/us.volatility_index.move/history?interval=1d&limit={limit}"
+        payload = json.loads(tauric_get(path, api_key).decode("utf-8"))
+        move = parse_fn(payload)
+        if feed_states is not None:
+            feed_states["tauric_move"] = make_feed_state(
+                source_label,
+                "ok",
+                as_of=move["date"],
+                detail=f"MOVE {move['spot']:.2f} ({move['bars']}d bars)",
+            )
+        return move
+    except Exception as exc:
+        reason, retryable = classify_error(exc)
+        print(f"[warn] Tauric MOVE index unavailable: {exc}", file=sys.stderr)
+        if feed_states is not None:
+            feed_states["tauric_move"] = make_feed_state(
+                source_label,
+                "unavailable",
+                reason=reason,
+                retryable=retryable,
+            )
+        return None

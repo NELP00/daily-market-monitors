@@ -1,6 +1,6 @@
-# AI Credit Stress Monitor (`v4`) — Architecture, Provenance, CSV Schema & SVG Spec
+# AI Credit Stress Monitor (`v4.1`) — Architecture, Provenance, CSV Schema & SVG Spec
 
-**Document Version:** `4.0`  
+**Document Version:** `4.1`  
 **Effective Date:** `2026-12-29`  
 **Status:** Normative system specification for [`scripts/monitors/monitor_ai_credit.py`](../../../scripts/monitors/monitor_ai_credit.py) and [`.github/workflows/ai-credit-daily-monitor.yml`](../../../.github/workflows/ai-credit-daily-monitor.yml)  
 **Verified By:** [`tests/python/monitors/test_monitor_ai_credit.py`](../../../tests/python/monitors/test_monitor_ai_credit.py) (`test_wave1_config_resilient_fetch_provenance_csv_and_svg`, `test_v4_*`)
@@ -10,6 +10,8 @@
 ## 1. Single Purpose
 
 This spec governs the **runtime architecture, immutable per-run configuration, resilient per-issuer ingestion, 46-column backward-compatible `ai-credit-history.csv` schema, 12-feed provenance state machine, dual-panel SVG rendering contract, and honest HKT/US-market clock handling** of `monitor_ai_credit.py`.
+
+It runs on Python 3.12 via the locked [`uv`](../../../pyproject.toml) 5-package runtime allowlist (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`), delegating shared Layer 0/1 helpers (`HKT`, `us_market_date`, `iso_date_age_days(..., clamp_non_negative=True)`, `parse_float`, `parse_tauric_move_bars`, `parse_tauric_credit_ladder`, `render_svg_document`, `render_feed_provenance_markdown`, `classify_fetch_error`) to [`scripts/common/`](../../../scripts/common/__init__.py). `main()` isolates feed collection and history merge into `_collect_ai_credit_feeds` and `_merge_ai_credit_history`; `build_markdown()` delegates rendering to 6 `_render_aic_*` helpers.
 
 It is intentionally separate from:
 - **Upstream/downstream cross-monitor CSV contracts** (`docs/specs/ai-credit/cross-monitor.md`).
@@ -36,8 +38,8 @@ It is intentionally separate from:
 
 ### 2.2 Deterministic `now_utc`, US Market Date & Honest HKT Heading
 - `build_markdown(...)` accepts optional `now_utc: Optional[dt.datetime] = None` (defaulting to `dt.datetime.now(dt.timezone.utc)` when omitted) so all staleness checks, report headers, and unit tests are deterministic.
-- `us_market_date(now_utc)`: converts `now_utc` to US Eastern (`UTC-5` standard / DST-safe market reference date via `UTC-5`) so `22:30 UTC` (`06:30 HKT`) evaluates against the just-closed US trading date rather than the next calendar day in HKT.
-- Report heading **MUST** render the actual run HKT timestamp (`## AI Credit Stress Daily Monitor — YYYY-MM-DD HH:MM HKT`), never a hardcoded `(06:30 HKT)` string that misrepresents manual/delayed runs.
+- `us_market_date(now_utc)` (from [`scripts/common/time_utils.py`](../../../scripts/common/time_utils.py)): converts `now_utc` to DST-aware US Eastern (`ZoneInfo("America/New_York")`, falling back to fixed `UTC-5` only if system `tzdata` is unavailable) so `22:30 UTC` (`06:30 HKT`) evaluates against the just-closed US trading date rather than the next calendar day in HKT.
+- Report heading **MUST** render the actual run HKT timestamp (`## AI Credit Stress Daily Monitor — YYYY-MM-DD HH:MM HKT`) via shared `HKT`, never a hardcoded `(06:30 HKT)` string that misrepresents manual/delayed runs.
 
 ---
 

@@ -117,6 +117,59 @@ class TestVerifyGates(unittest.TestCase):
         self.assertIn("verify_gates.py must stay stdlib-only", msgs2)
         self.assertIn("npm dependencies", msgs2)
 
+    def test_architecture_and_docs_gate(self):
+        root = self._root({})
+        common_dir = root / "scripts" / "common"
+        mon_dir = root / "scripts" / "monitors"
+        arch_dir = root / "docs" / "architecture"
+        spec_alpha = root / "docs" / "specs" / "alpha"
+        common_dir.mkdir(parents=True)
+        mon_dir.mkdir(parents=True)
+        arch_dir.mkdir(parents=True)
+        spec_alpha.mkdir(parents=True)
+        (mon_dir / "monitor_alpha.py").write_text("# alpha\n")
+        (mon_dir / "monitor_beta.py").write_text("# beta\n")
+        (common_dir / "parsing.py").write_text("import re\n")
+        (arch_dir / "clean.md").write_text("# Clean\n```md\n[ignored](not-a-real-file.md)\n```\n")
+        (spec_alpha / "spec.md").write_text(
+            "# Alpha\nSee [clean](../../architecture/clean.md)\n"
+            "Runtime: Python 3.12 **standard library only**\n"
+        )
+        (root / "docs" / "specs" / "orphan.md").write_text("# Orphan\n")
+        (root / "docs" / "README.md").write_text(
+            "[alpha](./specs/alpha/spec.md)\n"
+            "[broken](./specs/alpha/missing.md)\n"
+        )
+
+        # Violate Layer 0 with external import and outward Layer 1 import
+        (common_dir / "analytics.py").write_text(
+            "import httpx\nfrom scripts.common import http\nfrom .errors import classify_fetch_error\n"
+        )
+        msgs = " | ".join(m for _, m in vg.gate_architecture_and_docs(root))
+        self.assertIn("imports forbidden adapter `httpx`", msgs)
+        self.assertIn("imports Layer 1 adapter `scripts.common.http`", msgs)
+        self.assertIn("imports Layer 1 adapter `.errors`", msgs)
+        self.assertIn("broken relative link `./specs/alpha/missing.md`", msgs)
+        self.assertNotIn("not-a-real-file.md", msgs)
+        self.assertIn("monitor_beta.py: missing spec docs under docs/specs/beta/", msgs)
+        self.assertIn("docs/architecture/clean.md: not linked from docs/README.md", msgs)
+        self.assertIn("docs/specs/orphan.md: not linked from docs/README.md", msgs)
+        self.assertIn("stale stdlib-only claim", msgs)
+
+        # Fix all violations -> clean pass
+        (common_dir / "analytics.py").write_text("from scripts.common.parsing import clean_text\n")
+        (spec_alpha / "spec.md").write_text("# Alpha\nSee [clean](../../architecture/clean.md)\n")
+        (root / "docs" / "specs" / "orphan.md").unlink()
+        spec_beta = root / "docs" / "specs" / "beta"
+        spec_beta.mkdir(parents=True)
+        (spec_beta / "spec.md").write_text("# Beta\n")
+        (root / "docs" / "README.md").write_text(
+            "[clean](./architecture/clean.md)\n"
+            "[alpha](./specs/alpha/spec.md)\n"
+            "[beta](./specs/beta/spec.md)\n"
+        )
+        self.assertEqual(vg.gate_architecture_and_docs(root), [])
+
     def test_repo_workflows_pass_against_real_tree(self):
         root = Path(__file__).resolve().parents[2]
         self.assertEqual(vg.gate_workflows(root), [])
@@ -124,6 +177,7 @@ class TestVerifyGates(unittest.TestCase):
         self.assertEqual(vg.gate_dependency_policy(root), [])
         self.assertEqual(vg.gate_skills_catalog(root), [])
         self.assertEqual(vg.gate_agents_md(root), [])
+        self.assertEqual(vg.gate_architecture_and_docs(root), [])
 
 
 if __name__ == "__main__":

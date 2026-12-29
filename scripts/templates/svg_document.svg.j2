@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {{ width }} {{ height }}" width="{{ width }}" height="{{ height }}">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {{ width }} {{ height }}" width="{{ width }}" height="{{ height }}"{% if extra_attrs %} {{ extra_attrs }}{% endif %}>
 {% if background %}
-  <rect width="{{ width }}" height="{{ height }}" rx="{{ radius }}" fill="{{ background }}"/>
+  <rect width="{{ width }}" height="{{ height }}" rx="{{ radius }}" fill="{{ background }}"{% if stroke %} stroke="{{ stroke }}" stroke-width="1"{% endif %}/>
 {% endif %}
 {% for el in elements %}
   {{ el }}

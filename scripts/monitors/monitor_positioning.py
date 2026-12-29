@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily Systematic Flows & Institutional Positioning Monitor (v4).
 
-Uses Python 3.12 standard library only (zero external pip dependencies).
+Uses locked Python 3.12 runtime dependencies via `scripts/common/` (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`).
 Free official / public data sources (plus optional TAURIC_API_KEY enrichment):
   1. CBOE Official Daily Index CSVs (cdn.cboe.com) ->
        - 6-point Vol Term Structure: VIX1D, VIX9D, VIX, VIX3M, VIX6M, VIX1Y (strictly date-aligned ratios)
@@ -49,27 +49,36 @@ import urllib.error
 import urllib.parse
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from scripts.common.analytics import (
+    compute_ohlcv_core,
+    parse_tauric_credit_ladder,
+    parse_tauric_move_bars,
+)
+from scripts.common.analytics import compute_percentile as _common_compute_percentile
+from scripts.common.csv_history import upsert_csv_rows
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
-from scripts.common.feed_state import make_feed_state as _common_make_feed_state
-from scripts.common.feed_state import render_feed_provenance_markdown
+from scripts.common.feed_state import make_feed_state, render_feed_provenance_markdown
 from scripts.common.html_parsers import extract_finviz_snapshot_cells as _common_extract_finviz_snapshot_cells
 from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
+from scripts.common.parsing import fmt_num
+from scripts.common.parsing import parse_float as _common_parse_float
+from scripts.common.svg import render_svg_document
+from scripts.common.tauric import TAURIC_MAX_BYTES, fetch_tauric_move_series
 from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
+from scripts.common.time_utils import HKT, iso_date_age_days
+from scripts.common.time_utils import us_market_date as _common_us_market_date
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 TAURIC_API_KEY = os.getenv("TAURIC_API_KEY", "").strip()
-TAURIC_BASE_URL = "https://api.tauric.ai"
-TAURIC_MAX_BYTES = 1_500_000
 CROSS_CONTEXT_MAX_AGE_DAYS = 7
 COT_MAX_AGE_DAYS = 14
 
@@ -227,21 +236,11 @@ def http_get(url: str, timeout: int = 18) -> bytes:
 
 
 def _parse_float(val: Any) -> float | None:
-    if val is None or isinstance(val, bool):
-        return None
-    if isinstance(val, (int, float)):
-        return float(val)
-    s = str(val).strip().replace(",", "").replace("$", "").replace("%", "")
-    if not s or s == "-":
-        return None
-    try:
-        return float(s)
-    except ValueError:
-        return None
+    return _common_parse_float(val, strip_tokens=(",", "$", "%"))
 
 
 def _f(val: float | None, spec: str = ".1f", suffix: str = "", dash: str = "—") -> str:
-    return dash if val is None else f"{val:{spec}}{suffix}"
+    return fmt_num(val, fmt=spec, suffix=suffix, default=dash)
 
 
 def _parse_cboe_date(raw: str) -> str:
@@ -387,10 +386,7 @@ def fetch_cboe_options_stats(trading_dates: list[str], lookback: int = 5) -> dic
 
 def compute_percentile(value: float, series: list[float]) -> float | None:
     """Return empirical percentile in [0.0, 100.0], or None if series is empty (spec: docs/specs/positioning/vol-options.md)."""
-    if not series:
-        return None
-    below = sum(1 for x in series if x <= value)
-    return round((below / len(series)) * 100.0, 1)
+    return _common_compute_percentile(value, series)
 
 
 def _fmt_pct_rank(pct: float | None, dash: str = "—") -> str:
@@ -933,53 +929,20 @@ def compute_ohlcv_analytics(bars: list[dict[str, Any]]) -> dict[str, Any]:
     Expects chronological or unordered OHLCV bar dicts containing `date` and positive `close` (optional `open`, `high`, `low`, `volume`).
     Normative specs: docs/specs/positioning/vol-control.md and docs/specs/positioning/cta-shock.md.
     """
-    cleaned: list[tuple[str, float, float | None, float | None, float | None, int]] = []
-    seen: set[str] = set()
-    valid_raw = [b for b in bars if isinstance(b, dict) and str(b.get("date") or "").strip()]
-    valid_raw.sort(key=lambda b: str(b.get("date") or "")[:10])
-    for b in valid_raw:
-        d = str(b.get("date") or "")[:10]
-        c = _parse_float(b.get("close"))
-        if not d or d in seen or c is None or c <= 0:
-            continue
-        seen.add(d)
-        o = _parse_float(b.get("open"))
-        h = _parse_float(b.get("high"))
-        lo = _parse_float(b.get("low"))
-        vol = int(_parse_float(b.get("volume")) or 0)
-        cleaned.append((d, c, o, h, lo, vol))
-
-    if len(cleaned) < 2:
+    core = compute_ohlcv_core(bars, rv_decimals=2)
+    if not core:
         return {}
 
-    closes = [x[1] for x in cleaned]
-    log_rets: list[tuple[str, float, float]] = []  # (date, pct_ret, log_ret)
-    gap_lrs: list[float] = []
-    for i in range(1, len(cleaned)):
-        d, c1, o1, _, _, _ = cleaned[i]
-        c0 = cleaned[i - 1][1]
-        lr = math.log(c1 / c0)
-        pct = ((c1 / c0) - 1.0) * 100.0
-        log_rets.append((d, pct, lr))
-        if o1 is not None and o1 > 0:
-            gap_lrs.append(math.log(o1 / c0))
-
-    def _rms_ann(window_lrs: list[float]) -> float | None:
-        if not window_lrs:
-            return None
-        return round(math.sqrt(sum(r * r for r in window_lrs) / len(window_lrs)) * math.sqrt(252.0) * 100.0, 2)
-
-    all_lrs = [x[2] for x in log_rets]
-    rv_5d = _rms_ann(all_lrs[-5:]) if len(all_lrs) >= 5 else None
-    rv_10d = _rms_ann(all_lrs[-10:]) if len(all_lrs) >= 10 else None
-    rv_21d = _rms_ann(all_lrs[-21:]) if len(all_lrs) >= 21 else None
-    rv_63d = _rms_ann(all_lrs[-63:]) if len(all_lrs) >= 63 else None
-
-    gap_vol_ratio = None
-    if len(gap_lrs) >= 21 and rv_21d and rv_21d > 0:
-        gap_rv_21d = _rms_ann(gap_lrs[-21:])
-        if gap_rv_21d is not None:
-            gap_vol_ratio = round(gap_rv_21d / rv_21d, 2)
+    cleaned = core["cleaned"]
+    closes = core["closes"]
+    log_rets = core["log_rets"]
+    all_lrs = core["all_lrs"]
+    rv_5d = core["rv_5d"]
+    rv_10d = core["rv_10d"]
+    rv_21d = core["rv_21d"]
+    rv_63d = core["rv_63d"]
+    gap_vol_ratio = core["gap_vol_ratio"]
+    _rms_ann = core["rms_ann"]
 
     # Exact 21D Vol-Control shock-day roll-off calendar
     rolloff_5d: list[dict[str, Any]] = []
@@ -1418,12 +1381,7 @@ def _vix_expiration(year: int, month: int) -> dt.date:
 
 def us_market_date(now_utc: dt.datetime) -> dt.date:
     """Convert a UTC timestamp to the US Eastern (America/New_York) calendar date (spec: docs/specs/positioning/cot-calendar.md)."""
-    if now_utc.tzinfo is None:
-        now_utc = now_utc.replace(tzinfo=dt.timezone.utc)
-    try:
-        return now_utc.astimezone(ZoneInfo("America/New_York")).date()
-    except Exception:
-        return now_utc.astimezone(dt.timezone(dt.timedelta(hours=-5))).date()
+    return _common_us_market_date(now_utc)
 
 
 def is_quarterly_roll_date(date_str: str) -> bool:
@@ -1620,12 +1578,7 @@ def fetch_cftc_cot(*, ref_date: dt.date | None = None) -> list[dict[str, Any]]:
 
 
 def _csv_row_age_days(date_str: str, ref_date: dt.date | None) -> int | None:
-    if ref_date is None or not date_str:
-        return None
-    try:
-        return (ref_date - dt.date.fromisoformat(date_str[:10])).days
-    except ValueError:
-        return None
+    return iso_date_age_days(date_str, ref_date, clamp_non_negative=False)
 
 
 def read_cross_monitor_context(
@@ -1686,26 +1639,6 @@ def read_cross_monitor_context(
     return out
 
 
-def make_feed_state(
-    source: str,
-    status: str,
-    *,
-    as_of: str = "",
-    reason: str = "",
-    retryable: bool = False,
-    detail: str = "",
-) -> dict[str, Any]:
-    """Structured provenance record inspired by FieldStates ({status, reason, retryable})."""
-    return _common_make_feed_state(
-        source,
-        status,
-        as_of=as_of,
-        reason=reason,
-        retryable=retryable,
-        detail=detail,
-    )
-
-
 def _classify_fetch_error(exc: Exception) -> tuple[str, bool]:
     """Classify an upstream fetch/parse exception into (reason, retryable)."""
     return _common_classify_fetch_error(exc, style="standard")
@@ -1718,26 +1651,8 @@ def tauric_http_get(path: str, api_key: str, timeout: int = 18) -> bytes:
 
 def parse_tauric_move_history(payload: Any) -> dict[str, Any]:
     """Parse Tauric /v1/series/us.volatility_index.move/history daily bars into MOVE risk metrics."""
-    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
-        raise ValueError("Tauric MOVE payload missing data list")
-    pts: list[tuple[str, float]] = []
-    for bar in payload["data"]:
-        if not isinstance(bar, dict):
-            continue
-        d = str(bar.get("date") or "").strip()
-        c = _parse_float(bar.get("close"))
-        if d and c is not None and c > 0:
-            pts.append((d, c))
-    if not pts:
-        raise ValueError("Tauric MOVE payload contained 0 valid bars")
-    pts.sort(key=lambda x: x[0])
-    vals = [v for _, v in pts]
-    last_date, spot = pts[-1]
-    prev_1w = vals[-6] if len(vals) >= 6 else (vals[0] if len(vals) > 1 else None)
-    prev_1m = vals[-22] if len(vals) >= 22 else (vals[0] if len(vals) > 1 else None)
-    chg_1w = round(spot - prev_1w, 2) if prev_1w is not None else None
-    chg_1m = round(spot - prev_1m, 2) if prev_1m is not None else None
-    pct_60d = compute_percentile(spot, vals) if len(vals) >= 5 else None
+    parsed = parse_tauric_move_bars(payload)
+    spot = parsed["spot"]
     if spot >= 120.0:
         regime_read = "**ACUTE BOND-VOL STRESS (`MOVE ≥ 120`)** — risk-parity de-leveraging & MBS widening active"
     elif spot >= 100.0:
@@ -1747,12 +1662,12 @@ def parse_tauric_move_history(payload: Any) -> dict[str, Any]:
     else:
         regime_read = "Contained rates volatility (`MOVE < 85`) — supportive for risk-parity carry"
     return {
-        "date": last_date,
-        "spot": round(spot, 2),
-        "chg_1w": chg_1w,
-        "chg_1m": chg_1m,
-        "pct_60d": round(pct_60d, 1) if pct_60d is not None else None,
-        "bars": len(pts),
+        "date": parsed["date"],
+        "spot": spot,
+        "chg_1w": parsed["chg_1w"],
+        "chg_1m": parsed["chg_1m"],
+        "pct_60d": parsed["pct_60d"],
+        "bars": parsed["bars"],
         "read": regime_read,
     }
 
@@ -1763,62 +1678,18 @@ def fetch_tauric_move(
     feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """Fetch ICE BofA MOVE Treasury Volatility Index + 60D history from Tauric API (optional)."""
-    if not api_key:
-        if feed_states is not None:
-            feed_states["tauric_move"] = make_feed_state(
-                "Tauric (`ICE BofA MOVE`)",
-                "unavailable",
-                reason="not_configured (TAURIC_API_KEY unset)",
-                retryable=False,
-            )
-        return None
-    try:
-        payload = json.loads(
-            tauric_http_get("/v1/series/us.volatility_index.move/history?interval=1d&limit=60", api_key).decode("utf-8")
-        )
-        move = parse_tauric_move_history(payload)
-        if feed_states is not None:
-            feed_states["tauric_move"] = make_feed_state(
-                "Tauric (`ICE BofA MOVE`)",
-                "ok",
-                as_of=move["date"],
-                detail=f"MOVE {move['spot']:.2f} ({move['bars']}d bars)",
-            )
-        return move
-    except Exception as exc:
-        reason, retryable = _classify_fetch_error(exc)
-        print(f"[warn] Tauric MOVE index unavailable: {exc}", file=sys.stderr)
-        if feed_states is not None:
-            feed_states["tauric_move"] = make_feed_state(
-                "Tauric (`ICE BofA MOVE`)",
-                "unavailable",
-                reason=reason,
-                retryable=retryable,
-            )
-        return None
+    return fetch_tauric_move_series(
+        api_key,
+        parse_fn=parse_tauric_move_history,
+        tauric_get=tauric_http_get,
+        classify_error=_classify_fetch_error,
+        feed_states=feed_states,
+    )
 
 
 def parse_tauric_credit_spreads(payload: Any) -> dict[str, Any]:
     """Parse Tauric /v1/markets/credit/spreads OAS rating ladder (percentage points -> bps)."""
-    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
-        raise ValueError("Tauric credit spreads payload missing data list")
-    ladder_bp: dict[str, float] = {}
-    latest_date = ""
-    for item in payload["data"]:
-        if not isinstance(item, dict):
-            continue
-        label = str(item.get("label") or "").strip().upper()
-        latest = item.get("latest") if isinstance(item.get("latest"), dict) else {}
-        val = _parse_float(latest.get("value"))
-        if not label or val is None:
-            continue
-        ladder_bp[label] = round(val * 100.0, 0)
-        period = latest.get("period") if isinstance(latest.get("period"), dict) else {}
-        p_end = str(period.get("end") or period.get("label") or "").strip()
-        if p_end and p_end > latest_date:
-            latest_date = p_end
-    if not ladder_bp:
-        raise ValueError("Tauric credit spreads payload contained 0 valid spreads")
+    ladder_bp, _series_keys, latest_date = parse_tauric_credit_ladder(payload, decimals=0)
     bbb = ladder_bp.get("BBB")
     bb = ladder_bp.get("BB")
     b_oas = ladder_bp.get("B")
@@ -2249,14 +2120,6 @@ def fetch_tauric_options_positioning(
     return out
 
 
-def _format_feed_status_badge(status: str) -> str:
-    if status == "ok":
-        return "`OK`"
-    if status == "degraded":
-        return "`DEGRADED`"
-    return "`UNAVAILABLE`"
-
-
 def classify_term_structure(vix_ratio: float | None) -> str:
     """Classify VIX / VIX3M term structure (aligned with Scorecard Signal 1; spec: docs/specs/positioning/regime.md)."""
     if vix_ratio is None:
@@ -2663,24 +2526,7 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
 
 def update_history_csv(history_path: Path, row: dict[str, Any]) -> list[dict[str, str]]:
     """Idempotently upsert today's row in data/positioning-history.csv (preserving older rows across schema upgrades)."""
-    rows_by_date: dict[str, dict[str, str]] = {}
-    if history_path.exists():
-        with history_path.open("r", encoding="utf-8", newline="") as f:
-            for r in csv.DictReader(f):
-                d = (r.get("date") or "").strip()
-                if d:
-                    rows_by_date[d] = {col: str(r.get(col, "")) for col in HISTORY_COLUMNS}
-
-    today_key = str(row["date"])
-    rows_by_date[today_key] = {col: str(row.get(col, "")) for col in HISTORY_COLUMNS}
-    ordered = [rows_by_date[d] for d in sorted(rows_by_date.keys())]
-
-    history_path.parent.mkdir(parents=True, exist_ok=True)
-    with history_path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=HISTORY_COLUMNS)
-        writer.writeheader()
-        writer.writerows(ordered)
-    return ordered
+    return upsert_csv_rows(history_path, HISTORY_COLUMNS, [row], ("date",))
 
 
 def render_vix_term_svg(
@@ -2726,7 +2572,7 @@ def render_vix_term_svg(
     v3_pts = " ".join(f"{sx(i):.1f},{sy(v3):.1f}" for i, (_, _, v3, _, _, _) in enumerate(paired))
     v9_pts = " ".join(f"{sx(i):.1f},{sy(v9):.1f}" for i, (_, _, _, v9, _, _) in enumerate(paired) if v9 is not None)
 
-    els: list[str] = [f'<rect width="{w}" height="{h}" rx="12" fill="#0f172a" />']
+    els: list[str] = []
     for step in range(5):
         val = y_min + (y_max - y_min) * (step / 4.0)
         yy = sy(val)
@@ -2801,7 +2647,7 @@ def render_vix_term_svg(
         xx = sx(idx)
         els.append(f'<text x="{xx:.1f}" y="{h - 14}" fill="#94a3b8" font-size="11" text-anchor="middle">{paired[idx][0][5:]}</text>')
 
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">\n  ' + "\n  ".join(els) + "\n</svg>\n"
+    svg = render_svg_document(w, h, els, background="#0f172a", radius=12)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(svg, encoding="utf-8")
 
@@ -3013,272 +2859,67 @@ def _build_positioning_feed_states(
     return states
 
 
-def build_markdown(
-    vix_series: list[tuple[str, float]],
-    vix3m_series: list[tuple[str, float]],
-    cta_rows: list[dict[str, Any]],
-    cot_rows: list[dict[str, Any]],
-    now_utc: dt.datetime,
-    chart_url: str = "",
+def _render_pos_exec_and_scorecard(
     *,
-    vix1d_series: list[tuple[str, float]] | None = None,
-    vix9d_series: list[tuple[str, float]] | None = None,
-    vix6m_series: list[tuple[str, float]] | None = None,
-    vix1y_series: list[tuple[str, float]] | None = None,
-    vvix_series: list[tuple[str, float]] | None = None,
-    skew_series: list[tuple[str, float]] | None = None,
-    cor1m_series: list[tuple[str, float]] | None = None,
-    cor3m_series: list[tuple[str, float]] | None = None,
-    cor6m_series: list[tuple[str, float]] | None = None,
-    cor1y_series: list[tuple[str, float]] | None = None,
-    dspx_series: list[tuple[str, float]] | None = None,
-    vixeq_series: list[tuple[str, float]] | None = None,
-    vxn_series: list[tuple[str, float]] | None = None,
-    rvx_series: list[tuple[str, float]] | None = None,
-    vxtlt_series: list[tuple[str, float]] | None = None,
-    gvz_series: list[tuple[str, float]] | None = None,
-    ovx_series: list[tuple[str, float]] | None = None,
-    options_stats: dict[str, Any] | None = None,
-    factor_rows: list[dict[str, Any]] | None = None,
-    cross_context: dict[str, Any] | None = None,
-    tauric_move: dict[str, Any] | None = None,
-    tauric_credit: dict[str, Any] | None = None,
-    tauric_vts: dict[str, Any] | None = None,
-    tauric_ohlcv: dict[str, dict[str, Any]] | None = None,
-    tauric_options: dict[str, dict[str, Any]] | None = None,
-    feed_states: dict[str, dict[str, Any]] | None = None,
-    cboe_loaded: int | None = None,
-    cboe_expected: int | None = None,
-) -> tuple[str, dict[str, Any]]:
-    hkt = dt.timezone(dt.timedelta(hours=8))
-    now_hkt = now_utc.astimezone(hkt)
-    vix1d_series = vix1d_series or []
-    vix9d_series = vix9d_series or []
-    vix6m_series = vix6m_series or []
-    vix1y_series = vix1y_series or []
-    vvix_series = vvix_series or []
-    skew_series = skew_series or []
-    cor1m_series = cor1m_series or []
-    cor3m_series = cor3m_series or []
-    cor6m_series = cor6m_series or []
-    cor1y_series = cor1y_series or []
-    dspx_series = dspx_series or []
-    vixeq_series = vixeq_series or []
-    vxn_series = vxn_series or []
-    rvx_series = rvx_series or []
-    vxtlt_series = vxtlt_series or []
-    gvz_series = gvz_series or []
-    ovx_series = ovx_series or []
-    options_stats = options_stats or {}
-    factor_rows = factor_rows or []
-    cross_context = cross_context or {}
-    tauric_ohlcv = tauric_ohlcv or {}
-    tauric_options = tauric_options or {}
-
-    vts = analyze_vol_term_structure(
-        vix_series,
-        vix3m_series,
-        vix1d_series=vix1d_series,
-        vix9d_series=vix9d_series,
-        vix6m_series=vix6m_series,
-        vix1y_series=vix1y_series,
-        tauric_vts=tauric_vts,
-    )
-    vix = vts["vix"]
-    vix_date = vts["vix_date"] or now_hkt.strftime("%Y-%m-%d")
-    vix_5d = vts["vix_5d"]
-    vix_pct_1y = vts["vix_pct_1y"]
-    vix1d = vts["vix1d"]
-    vix9d = vts["vix9d"]
-    vix3m = vts["vix3m"]
-    vix6m = vts["vix6m"]
-    vix1y = vts["vix1y"]
-    vix_ratio = vts["vix_ratio"]
-    eff_vix_ratio = vts["effective_vix_ratio"]
-    vix9d_ratio = vts["vix9d_ratio"]
-    v3_v6_ratio = vts["v3_v6_ratio"]
-    term_label = classify_term_structure(vix_ratio)
-
-    vvix = vvix_series[-1][1] if vvix_series else None
-    vvix_pct_1y = compute_percentile(vvix, [x for _, x in vvix_series]) if vvix is not None else None
-
-    skew = skew_series[-1][1] if skew_series else None
-    skew_pct_1y = compute_percentile(skew, [x for _, x in skew_series]) if skew is not None else None
-
-    disp = analyze_dispersion_correlation(
-        vix_series,
-        cor1m_series,
-        cor3m_series,
-        dspx_series,
-        vxn_series,
-        rvx_series,
-        cor6m_series=cor6m_series,
-        cor1y_series=cor1y_series,
-        vixeq_series=vixeq_series,
-        vxtlt_series=vxtlt_series,
-        gvz_series=gvz_series,
-        ovx_series=ovx_series,
-    )
-
-    spy_row = next((r for r in cta_rows if r["ticker"] == "SPY"), None)
-    qqq_row = next((r for r in cta_rows if r["ticker"] == "QQQ"), None)
-    iwm_row = next((r for r in cta_rows if r["ticker"] == "IWM"), None)
-    composite_cta, weighted_cta = compute_weighted_cta_score(cta_rows)
-
-    spy_ohlcv = tauric_ohlcv.get("SPY")
-    tlt_ohlcv = tauric_ohlcv.get("TLT")
-    spy_rv1w_pk = spy_row["metrics"]["rv_1w_est"] if spy_row else None
-    spy_rv1m_pk = spy_row["metrics"]["rv_1m_est"] if spy_row else None
-    spy_rel_vol = spy_row["metrics"]["rel_vol"] if spy_row else None
-
-    vc_details = compute_vol_control_details(
-        vix, spy_rv1w_pk, spy_rv1m_pk, target_vol=10.0, ohlcv_rolloff=spy_ohlcv
-    )
-    spy_rv1w = vc_details["rv_1w_used"]
-    spy_rv1m = vc_details["rv_1m_used"]
-    vol_ctrl_alloc = vc_details["blended_alloc"]
-    vrp = round(vix - spy_rv1m, 1) if (vix is not None and spy_rv1m is not None) else None
-
-    next_shock_t_plus = None
-    if spy_ohlcv and spy_ohlcv.get("locked_shocks"):
-        later_shocks = [s["t_plus"] for s in spy_ohlcv["locked_shocks"] if s["t_plus"] > 5]
-        if later_shocks:
-            next_shock_t_plus = min(later_shocks)
-
-    vol_ctrl_flow, vol_ctrl_flow_note = compute_vol_control_flow(
-        spy_rv1w,
-        spy_rv1m,
-        eff_vix_ratio,
-        delta_5d_pp=vc_details["delta_5d_pp"] if (spy_ohlcv and spy_ohlcv.get("rolloff_5d_rms") is not None) else None,
-        rolloff_5d_rms=spy_ohlcv.get("rolloff_5d_rms") if spy_ohlcv else None,
-        next_shock_t_plus=next_shock_t_plus,
-    )
-
-    rp = compute_risk_parity_metrics(
-        spy_ohlcv,
-        tlt_ohlcv,
-        move_spot=tauric_move["spot"] if tauric_move else None,
-        vxtlt=disp["vxtlt"],
-    )
-
-    cliff_items: list[str] = []
-    reclaim_items: list[str] = []
-    for r in (spy_row, qqq_row):
-        if r and r["metrics"].get("sell_cliff_flags"):
-            cliff_items.append(f"`{r['ticker']}` near {', '.join(r['metrics']['sell_cliff_flags'])}")
-        if r and r["metrics"].get("reclaim_cliff_flags"):
-            reclaim_items.append(f"`{r['ticker']}` below {', '.join(r['metrics']['reclaim_cliff_flags'])}")
-    has_trigger_cliff = bool(cliff_items)
-    has_fresh_breach = bool(reclaim_items)
-
-    f_map = {r["ticker"]: r for r in factor_rows}
-    smh_row, mtum_row, rsp_row = f_map.get("SMH"), f_map.get("MTUM"), f_map.get("RSP")
-    ief_row, sphb_row, splv_row = f_map.get("IEF"), f_map.get("SPHB"), f_map.get("SPLV")
-    iwf_row, iwd_row, fxy_row = f_map.get("IWF"), f_map.get("IWD"), f_map.get("FXY")
-
-    smh_sma200 = smh_row["metrics"]["sma200"] if smh_row else None
-    mtum_sma200 = mtum_row["metrics"]["sma200"] if mtum_row else None
-    iwm_sma200 = iwm_row["metrics"]["sma200"] if iwm_row else None
-    fxy_1w = fxy_row["metrics"]["perf_1w"] if fxy_row else None
-    factor_stress = compute_factor_stress(smh_sma200, mtum_sma200)
-
-    def _pair_spread(a: dict[str, Any] | None, b: dict[str, Any] | None, horizon: str) -> float | None:
-        va = a["metrics"].get(horizon) if a else None
-        vb = b["metrics"].get(horizon) if b else None
-        return round(va - vb, 2) if (va is not None and vb is not None) else None
-
-    rsp_spy_1m = _pair_spread(rsp_row, spy_row, "perf_1m")
-    sphb_splv_1w = _pair_spread(sphb_row, splv_row, "perf_1w")
-    sphb_splv_1m = _pair_spread(sphb_row, splv_row, "perf_1m")
-    iwf_iwd_1w = _pair_spread(iwf_row, iwd_row, "perf_1w")
-    iwf_iwd_1m = _pair_spread(iwf_row, iwd_row, "perf_1m")
-
-    cot_map = {c["symbol"]: c for c in cot_rows}
-    es_cot, nq_cot, rty_cot = cot_map.get("ES"), cot_map.get("NQ"), cot_map.get("RTY")
-    vix_cot, jpy_cot = cot_map.get("VIX"), cot_map.get("JPY")
-    cot_stale = bool(cot_rows and all(c.get("stale") for c in cot_rows))
-    es_pct = None if (es_cot is None or es_cot.get("stale")) else es_cot["lev_52w_pct"]
-
-    shock_rows = compute_cta_shock_matrix(cta_rows, spy_rv_1m=spy_rv1m, vix=vix, spy_ohlcv=spy_ohlcv)
-    down15_delta = next((sr["weighted_delta"] for sr in shock_rows if "-1.5%" in sr["scenario"]), 0)
-
-    regime, stance = classify_positioning_regime(
-        vix,
-        vix_ratio,
-        weighted_cta,
-        vol_ctrl_alloc,
-        es_pct,
-        vix9d_ratio=vix9d_ratio,
-        vvix=vvix,
-        skew=skew,
-        has_trigger_cliff=has_trigger_cliff,
-        has_fresh_breach=has_fresh_breach,
-        factor_stress=factor_stress,
-        correlation_pinch=disp["pinch"],
-        vol_ctrl_flow=vol_ctrl_flow,
-        vix_live=vts["vix_live"] if vts["vix_live_is_newer"] else None,
-        vix_live_ratio=vts["vix_live_ratio"] if vts["vix_live_is_newer"] else None,
-    )
-
-    hedge_expr = recommend_hedge_structure(
-        vix=vix,
-        vix_ratio=eff_vix_ratio,
-        vvix=vvix,
-        skew=skew,
-        cor1m=disp["cor1m"],
-        vrp=vrp,
-    )
-
-    pm_score = build_pm_positioning_scorecard(
-        {
-            "vix_ratio": vix_ratio,
-            "effective_vix_ratio": eff_vix_ratio,
-            "vix9d_ratio": vix9d_ratio,
-            "vix1d": vix1d,
-            "vix_live": vts["vix_live"],
-            "vix_live_is_newer": vts["vix_live_is_newer"],
-            "cor1m": disp["cor1m"],
-            "disp_spread": disp["disp_spread"],
-            "vxn_spread": disp["vxn_spread"],
-            "corr_pinch": disp["pinch"],
-            "skew": skew,
-            "vvix": vvix,
-            "equity_pc": options_stats.get("equity_pc"),
-            "equity_pc_5d": options_stats.get("equity_pc_5d"),
-            "spx_pc": options_stats.get("spx_pc"),
-            "vix_oi_cp": options_stats.get("vix_oi_cp"),
-            "weighted_cta": weighted_cta,
-            "eq_cta": composite_cta,
-            "shock_down15_delta": down15_delta,
-            "has_cliff": has_trigger_cliff,
-            "has_fresh_breach": has_fresh_breach,
-            "vol_ctrl_flow": vol_ctrl_flow,
-            "vol_ctrl_alloc": vol_ctrl_alloc,
-            "vol_ctrl_delta_5d": vc_details["delta_5d_pp"],
-            "vol_ctrl_be": vc_details["breakeven_daily_pct"],
-            "smh_sma200": smh_sma200,
-            "mtum_sma200": mtum_sma200,
-            "sphb_splv_1w": sphb_splv_1w,
-            "rsp_spy_1m": rsp_spy_1m,
-            "es_cot_pct": es_pct,
-            "rty_cot_pct": None if (rty_cot is None or rty_cot.get("stale")) else rty_cot["lev_52w_pct"],
-            "vix_cot_pct": None if (vix_cot is None or vix_cot.get("stale")) else vix_cot["lev_52w_pct"],
-            "jpy_lev_net": jpy_cot["lev_net"] if jpy_cot else None,
-            "jpy_cot_pct": None if (jpy_cot is None or jpy_cot.get("stale")) else jpy_cot["lev_52w_pct"],
-            "fxy_1w": fxy_1w,
-            "iwm_sma200": iwm_sma200,
-            "cot_stale": cot_stale,
-            "spy_rel_vol": spy_rel_vol,
-            "real_10y": cross_context.get("real_10y"),
-            "orcl_cds": cross_context.get("orcl_cds"),
-            "crwv_cds": cross_context.get("crwv_cds"),
-            "move_spot": tauric_move["spot"] if tauric_move else None,
-            "vxtlt": disp["vxtlt"],
-            "ccc_oas_bp": tauric_credit["ccc_bp"] if tauric_credit else None,
-            "rp_stress": rp["stress"],
-        }
-    )
-
+    now_hkt: dt.datetime,
+    regime: str,
+    stance: str,
+    pm_score: dict[str, Any],
+    hedge_expr: str,
+    vts: dict[str, Any],
+    vix: float | None,
+    vix_date: str,
+    vix_5d: float | None,
+    vix_pct_1y: float | None,
+    vix1d: float | None,
+    vix9d: float | None,
+    vix3m: float | None,
+    vix6m: float | None,
+    vix1y: float | None,
+    vix_ratio: float | None,
+    eff_vix_ratio: float | None,
+    vix9d_ratio: float | None,
+    v3_v6_ratio: float | None,
+    term_label: str,
+    disp: dict[str, Any],
+    vvix: float | None,
+    vvix_pct_1y: float | None,
+    skew: float | None,
+    skew_pct_1y: float | None,
+    options_stats: dict[str, Any],
+    tauric_options: dict[str, dict[str, Any]],
+    vc_details: dict[str, Any],
+    vol_ctrl_alloc: float | None,
+    vol_ctrl_flow: str,
+    vol_ctrl_flow_note: str,
+    spy_rv1w: float | None,
+    spy_rv1m: float | None,
+    spy_rv1m_pk: float | None,
+    vrp: float | None,
+    composite_cta: int,
+    weighted_cta: int,
+    cliff_items: list[str],
+    reclaim_items: list[str],
+    spy_ohlcv: dict[str, Any] | None,
+    tauric_ohlcv: dict[str, dict[str, Any]],
+    rp: dict[str, Any],
+    smh_row: dict[str, Any] | None,
+    mtum_row: dict[str, Any] | None,
+    smh_sma200: float | None,
+    mtum_sma200: float | None,
+    sphb_splv_1w: float | None,
+    sphb_splv_1m: float | None,
+    iwf_iwd_1w: float | None,
+    factor_stress: bool,
+    es_cot: dict[str, Any] | None,
+    nq_cot: dict[str, Any] | None,
+    vix_cot: dict[str, Any] | None,
+    jpy_cot: dict[str, Any] | None,
+    cross_context: dict[str, Any],
+    tauric_move: dict[str, Any] | None,
+    tauric_credit: dict[str, Any] | None,
+    chart_url: str,
+) -> list[str]:
     unwind_suffix = (
         f" · Circuit breaker: {'; '.join(pm_score['forced_unwind_reasons'])}"
         if pm_score["forced_unwind"]
@@ -3483,9 +3124,19 @@ def build_markdown(
         f"| **Net Book Call** | **`{pm_score['call']}`** | **{pm_score['total']:+d}** | ≥+5 press beta · +2..+4 add on dips · −2..+1 cap gross/own hedges · −9..−3 defensive/hedged · ≤−10 or forced unwind = max defensive/de-gross |"
     )
     lines.append("")
+    return lines
 
+
+def _render_pos_cta_and_shock(
+    *,
+    cta_rows: list[dict[str, Any]],
+    tauric_ohlcv: dict[str, dict[str, Any]],
+    shock_rows: list[dict[str, Any]],
+    spy_ohlcv: dict[str, Any] | None,
+    vc_details: dict[str, Any],
+) -> list[str]:
     # Section 1: CTA Trend Signals, Flip Triggers, Vol-Control Roll-Off & Combined Shock Matrix
-    lines.append("### 1. CTA Trend Signals, Flip Triggers & 1-Week Systematic Shock Matrix")
+    lines: list[str] = ["### 1. CTA Trend Signals, Flip Triggers & 1-Week Systematic Shock Matrix"]
     if cta_rows:
         has_ohlcv_cta = any(r["ticker"] in tauric_ohlcv for r in cta_rows)
         if has_ohlcv_cta:
@@ -3560,11 +3211,32 @@ def build_markdown(
     else:
         lines.append("_ETF CTA data temporarily unavailable._")
     lines.append("")
+    return lines
 
+
+def _render_pos_vol_and_options(
+    *,
+    vix: float | None,
+    vix1d: float | None,
+    vix9d: float | None,
+    vix3m: float | None,
+    vix6m: float | None,
+    vix1y: float | None,
+    vix_ratio: float | None,
+    vix_pct_1y: float | None,
+    term_label: str,
+    disp: dict[str, Any],
+    options_stats: dict[str, Any],
+    tauric_options: dict[str, dict[str, Any]],
+    tauric_move: dict[str, Any] | None,
+    tauric_vts: dict[str, Any] | None,
+) -> list[str]:
     # Section 2: Dispersion, Options Put/Call, Options Walls & Cross-Asset Volatility Microstructure
-    lines.append("### 2. Volatility Microstructure, Dispersion Pinch, Options Walls & Cross-Asset Vol")
-    lines.append("| Metric / Ratio | Spot | 5D Avg / Benchmark | 1Y Pct / OI Skew | Institutional Microstructure Read |")
-    lines.append("| :--- | ---: | ---: | ---: | :--- |")
+    lines: list[str] = [
+        "### 2. Volatility Microstructure, Dispersion Pinch, Options Walls & Cross-Asset Vol",
+        "| Metric / Ratio | Spot | 5D Avg / Benchmark | 1Y Pct / OI Skew | Institutional Microstructure Read |",
+        "| :--- | ---: | ---: | ---: | :--- |",
+    ]
     if vix is not None:
         lines.append(
             f"| **CBOE Vol Curve (`1D / 9D / 30D / 3M / 6M / 1Y`)** | {_f(vix1d, '.2f')} / {_f(vix9d, '.2f')} / **{vix:.2f}** / {_f(vix3m, '.2f')} / {_f(vix6m, '.2f')} / {_f(vix1y, '.2f')} | VIX/3M **{_f(vix_ratio, '.3f')}** | {_fmt_pct_rank(vix_pct_1y)} pct | {term_label}; front carry {'steep' if (vix_ratio or 1) < 0.85 else 'moderate'} |"
@@ -3625,9 +3297,24 @@ def build_markdown(
             f"| **Long-Dated Vol & Live Check (`VIX1Y`)** | **{_f(tauric_vts.get('vix_1y'), '.2f')}** | vs VIX: **{_f(v1y_gap, '+.2f')}** pts | {live_s} | Structure: `{tauric_vts.get('structure') or 'n/a'}` (slope {_f(tauric_vts.get('slope'), '+.2f')}) |"
         )
     lines.append("")
+    return lines
 
+
+def _render_pos_factors_and_cot(
+    *,
+    factor_rows: list[dict[str, Any]],
+    spy_row: dict[str, Any] | None,
+    ief_row: dict[str, Any] | None,
+    tauric_ohlcv: dict[str, dict[str, Any]],
+    sphb_splv_1w: float | None,
+    sphb_splv_1m: float | None,
+    iwf_iwd_1w: float | None,
+    iwf_iwd_1m: float | None,
+    tauric_credit: dict[str, Any] | None,
+    cot_rows: list[dict[str, Any]],
+) -> list[str]:
     # Section 3: Factor Crowding, Breadth & Macro Liquidity Tape
-    lines.append("### 3. Factor Crowding, Style Rotation, Market Breadth & Macro Liquidity Tape")
+    lines: list[str] = ["### 3. Factor Crowding, Style Rotation, Market Breadth & Macro Liquidity Tape"]
     if factor_rows:
         lines.append("| Ticker | Factor / Proxy | Price (1W / 1M / YTD) | vs 50 / 200-DMA | 1W / 1M RV | Desk Signal |")
         lines.append("| :--- | :--- | :--- | :--- | ---: | :--- |")
@@ -3718,10 +3405,22 @@ def build_markdown(
     else:
         lines.append("_CFTC COT data temporarily unavailable._")
     lines.append("")
+    return lines
 
+
+def _render_pos_calendar_and_tail(
+    *,
+    now_utc: dt.datetime,
+    spy_rel_vol: float | None,
+    smh_sma200: float | None,
+    cross_context: dict[str, Any],
+    tauric_move: dict[str, Any] | None,
+    disp: dict[str, Any],
+    resolved_states: dict[str, dict[str, Any]],
+) -> list[str]:
     # Section 5: Mechanical Flow Calendar & Watchlist Transmission
     cal_flags = compute_mechanical_calendar(us_market_date(now_utc), spy_rel_vol=spy_rel_vol)
-    lines.append("### 5. Mechanical Flow Calendar & Active Watchlist Transmission (`NBIS`, `BE`, `EROC`, `RKT`)")
+    lines: list[str] = ["### 5. Mechanical Flow Calendar & Active Watchlist Transmission (`NBIS`, `BE`, `EROC`, `RKT`)"]
     for title, desc in cal_flags:
         lines.append(f"- **{title}:** {desc}")
     lines.append(
@@ -3730,23 +3429,6 @@ def build_markdown(
     lines.append("")
 
     # Section 6: Feed Provenance & Health
-    resolved_states = _build_positioning_feed_states(
-        vix_series,
-        options_stats,
-        cta_rows,
-        factor_rows,
-        cot_rows,
-        tauric_move,
-        tauric_credit,
-        tauric_vts,
-        explicit=feed_states,
-        cboe_loaded=cboe_loaded,
-        cboe_expected=cboe_expected,
-        cboe_lagged=vts["lagged_series"],
-        cross_context=cross_context,
-        tauric_ohlcv=tauric_ohlcv,
-        tauric_options=tauric_options,
-    )
     lines.extend(
         render_feed_provenance_markdown(
             resolved_states,
@@ -3765,11 +3447,51 @@ def build_markdown(
     lines.append("")
     lines.append("---")
     lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitors/monitor_positioning.py`). Sources: CBOE Official Index CSVs (`VIX1D`/`VIX9D`/`VIX`/`VIX3M`/`VIX6M`/`VIX1Y`/`VVIX`/`SKEW`/`COR1M`/`COR3M`/`COR6M`/`COR1Y`/`DSPX`/`VIXEQ`/`VXN`/`RVX`/`VXTLT`/`GVZ`/`OVX`), CBOE Daily Options Market Statistics, Finviz ETF Screener, CFTC TFF (`gpe5-46if`), optional Tauric API (`OHLCV`/`Options Walls`/`MOVE`/`OAS`/`Live VIX`), and local FedWatch / AI-Credit CSV cross-links. Not investment advice._")
+    return lines
 
+
+def _build_positioning_history_row(
+    *,
+    vix_date: str,
+    vix: float | None,
+    vix3m: float | None,
+    vix_ratio: float | None,
+    vix9d: float | None,
+    vvix: float | None,
+    skew: float | None,
+    spy_row: dict[str, Any] | None,
+    qqq_row: dict[str, Any] | None,
+    composite_cta: int,
+    spy_rv1w: float | None,
+    spy_rv1m: float | None,
+    vol_ctrl_alloc: float | None,
+    vol_ctrl_flow: str,
+    smh_sma200: float | None,
+    mtum_sma200: float | None,
+    es_cot: dict[str, Any] | None,
+    nq_cot: dict[str, Any] | None,
+    regime: str,
+    vix1d: float | None,
+    vix6m: float | None,
+    vix1y: float | None,
+    disp: dict[str, Any],
+    options_stats: dict[str, Any],
+    vix_cot: dict[str, Any] | None,
+    jpy_cot: dict[str, Any] | None,
+    sphb_splv_1w: float | None,
+    iwf_iwd_1w: float | None,
+    weighted_cta: int,
+    pm_score: dict[str, Any],
+    tauric_move: dict[str, Any] | None,
+    tauric_credit: dict[str, Any] | None,
+    spy_ohlcv: dict[str, Any] | None,
+    rp: dict[str, Any],
+    tauric_options: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
     spy_opt = tauric_options.get("SPY") or {}
     rv_21d_c2c = spy_ohlcv.get("rv_21d") if spy_ohlcv else None
     vrp_c2c = round(vix - rv_21d_c2c, 1) if (vix is not None and rv_21d_c2c is not None) else None
-    hist_row = {
+    return {
         "date": vix_date,
         "vix": f"{vix:.2f}" if vix is not None else "",
         "vix3m": f"{vix3m:.2f}" if vix3m is not None else "",
@@ -3822,6 +3544,349 @@ def build_markdown(
         "spy_call_wall": _f(spy_opt.get("call_wall"), ".0f", dash=""),
         "spy_put_wall": _f(spy_opt.get("put_wall"), ".0f", dash=""),
     }
+
+
+def build_markdown(
+    vix_series: list[tuple[str, float]],
+    vix3m_series: list[tuple[str, float]],
+    cta_rows: list[dict[str, Any]],
+    cot_rows: list[dict[str, Any]],
+    now_utc: dt.datetime,
+    chart_url: str = "",
+    *,
+    vix1d_series: list[tuple[str, float]] | None = None,
+    vix9d_series: list[tuple[str, float]] | None = None,
+    vix6m_series: list[tuple[str, float]] | None = None,
+    vix1y_series: list[tuple[str, float]] | None = None,
+    vvix_series: list[tuple[str, float]] | None = None,
+    skew_series: list[tuple[str, float]] | None = None,
+    cor1m_series: list[tuple[str, float]] | None = None,
+    cor3m_series: list[tuple[str, float]] | None = None,
+    cor6m_series: list[tuple[str, float]] | None = None,
+    cor1y_series: list[tuple[str, float]] | None = None,
+    dspx_series: list[tuple[str, float]] | None = None,
+    vixeq_series: list[tuple[str, float]] | None = None,
+    vxn_series: list[tuple[str, float]] | None = None,
+    rvx_series: list[tuple[str, float]] | None = None,
+    vxtlt_series: list[tuple[str, float]] | None = None,
+    gvz_series: list[tuple[str, float]] | None = None,
+    ovx_series: list[tuple[str, float]] | None = None,
+    options_stats: dict[str, Any] | None = None,
+    factor_rows: list[dict[str, Any]] | None = None,
+    cross_context: dict[str, Any] | None = None,
+    tauric_move: dict[str, Any] | None = None,
+    tauric_credit: dict[str, Any] | None = None,
+    tauric_vts: dict[str, Any] | None = None,
+    tauric_ohlcv: dict[str, dict[str, Any]] | None = None,
+    tauric_options: dict[str, dict[str, Any]] | None = None,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+    cboe_loaded: int | None = None,
+    cboe_expected: int | None = None,
+) -> tuple[str, dict[str, Any]]:
+    now_hkt = now_utc.astimezone(HKT)
+    vix1d_series = vix1d_series or []
+    vix9d_series = vix9d_series or []
+    vix6m_series = vix6m_series or []
+    vix1y_series = vix1y_series or []
+    vvix_series = vvix_series or []
+    skew_series = skew_series or []
+    cor1m_series = cor1m_series or []
+    cor3m_series = cor3m_series or []
+    cor6m_series = cor6m_series or []
+    cor1y_series = cor1y_series or []
+    dspx_series = dspx_series or []
+    vixeq_series = vixeq_series or []
+    vxn_series = vxn_series or []
+    rvx_series = rvx_series or []
+    vxtlt_series = vxtlt_series or []
+    gvz_series = gvz_series or []
+    ovx_series = ovx_series or []
+    options_stats = options_stats or {}
+    factor_rows = factor_rows or []
+    cross_context = cross_context or {}
+    tauric_ohlcv = tauric_ohlcv or {}
+    tauric_options = tauric_options or {}
+
+    vts = analyze_vol_term_structure(
+        vix_series,
+        vix3m_series,
+        vix1d_series=vix1d_series,
+        vix9d_series=vix9d_series,
+        vix6m_series=vix6m_series,
+        vix1y_series=vix1y_series,
+        tauric_vts=tauric_vts,
+    )
+    vix = vts["vix"]
+    vix_date = vts["vix_date"] or now_hkt.strftime("%Y-%m-%d")
+    vix_5d = vts["vix_5d"]
+    vix_pct_1y = vts["vix_pct_1y"]
+    vix1d = vts["vix1d"]
+    vix9d = vts["vix9d"]
+    vix3m = vts["vix3m"]
+    vix6m = vts["vix6m"]
+    vix1y = vts["vix1y"]
+    vix_ratio = vts["vix_ratio"]
+    eff_vix_ratio = vts["effective_vix_ratio"]
+    vix9d_ratio = vts["vix9d_ratio"]
+    v3_v6_ratio = vts["v3_v6_ratio"]
+    term_label = classify_term_structure(vix_ratio)
+
+    vvix = vvix_series[-1][1] if vvix_series else None
+    vvix_pct_1y = compute_percentile(vvix, [x for _, x in vvix_series]) if vvix is not None else None
+    skew = skew_series[-1][1] if skew_series else None
+    skew_pct_1y = compute_percentile(skew, [x for _, x in skew_series]) if skew is not None else None
+
+    disp = analyze_dispersion_correlation(
+        vix_series,
+        cor1m_series,
+        cor3m_series,
+        dspx_series,
+        vxn_series,
+        rvx_series,
+        cor6m_series=cor6m_series,
+        cor1y_series=cor1y_series,
+        vixeq_series=vixeq_series,
+        vxtlt_series=vxtlt_series,
+        gvz_series=gvz_series,
+        ovx_series=ovx_series,
+    )
+
+    spy_row = next((r for r in cta_rows if r["ticker"] == "SPY"), None)
+    qqq_row = next((r for r in cta_rows if r["ticker"] == "QQQ"), None)
+    iwm_row = next((r for r in cta_rows if r["ticker"] == "IWM"), None)
+    composite_cta, weighted_cta = compute_weighted_cta_score(cta_rows)
+
+    spy_ohlcv = tauric_ohlcv.get("SPY")
+    tlt_ohlcv = tauric_ohlcv.get("TLT")
+    spy_rv1w_pk = spy_row["metrics"]["rv_1w_est"] if spy_row else None
+    spy_rv1m_pk = spy_row["metrics"]["rv_1m_est"] if spy_row else None
+    spy_rel_vol = spy_row["metrics"]["rel_vol"] if spy_row else None
+
+    vc_details = compute_vol_control_details(
+        vix, spy_rv1w_pk, spy_rv1m_pk, target_vol=10.0, ohlcv_rolloff=spy_ohlcv
+    )
+    spy_rv1w = vc_details["rv_1w_used"]
+    spy_rv1m = vc_details["rv_1m_used"]
+    vol_ctrl_alloc = vc_details["blended_alloc"]
+    vrp = round(vix - spy_rv1m, 1) if (vix is not None and spy_rv1m is not None) else None
+
+    next_shock_t_plus = None
+    if spy_ohlcv and spy_ohlcv.get("locked_shocks"):
+        later_shocks = [s["t_plus"] for s in spy_ohlcv["locked_shocks"] if s["t_plus"] > 5]
+        if later_shocks:
+            next_shock_t_plus = min(later_shocks)
+
+    vol_ctrl_flow, vol_ctrl_flow_note = compute_vol_control_flow(
+        spy_rv1w,
+        spy_rv1m,
+        eff_vix_ratio,
+        delta_5d_pp=vc_details["delta_5d_pp"] if (spy_ohlcv and spy_ohlcv.get("rolloff_5d_rms") is not None) else None,
+        rolloff_5d_rms=spy_ohlcv.get("rolloff_5d_rms") if spy_ohlcv else None,
+        next_shock_t_plus=next_shock_t_plus,
+    )
+    rp = compute_risk_parity_metrics(
+        spy_ohlcv,
+        tlt_ohlcv,
+        move_spot=tauric_move["spot"] if tauric_move else None,
+        vxtlt=disp["vxtlt"],
+    )
+
+    cliff_items: list[str] = []
+    reclaim_items: list[str] = []
+    for r in (spy_row, qqq_row):
+        if r and r["metrics"].get("sell_cliff_flags"):
+            cliff_items.append(f"`{r['ticker']}` near {', '.join(r['metrics']['sell_cliff_flags'])}")
+        if r and r["metrics"].get("reclaim_cliff_flags"):
+            reclaim_items.append(f"`{r['ticker']}` below {', '.join(r['metrics']['reclaim_cliff_flags'])}")
+    has_trigger_cliff = bool(cliff_items)
+    has_fresh_breach = bool(reclaim_items)
+
+    f_map = {r["ticker"]: r for r in factor_rows}
+    smh_row, mtum_row, rsp_row = f_map.get("SMH"), f_map.get("MTUM"), f_map.get("RSP")
+    ief_row, sphb_row, splv_row = f_map.get("IEF"), f_map.get("SPHB"), f_map.get("SPLV")
+    iwf_row, iwd_row, fxy_row = f_map.get("IWF"), f_map.get("IWD"), f_map.get("FXY")
+    smh_sma200 = smh_row["metrics"]["sma200"] if smh_row else None
+    mtum_sma200 = mtum_row["metrics"]["sma200"] if mtum_row else None
+    iwm_sma200 = iwm_row["metrics"]["sma200"] if iwm_row else None
+    fxy_1w = fxy_row["metrics"]["perf_1w"] if fxy_row else None
+    factor_stress = compute_factor_stress(smh_sma200, mtum_sma200)
+
+    def _pair_spread(a: dict[str, Any] | None, b: dict[str, Any] | None, horizon: str) -> float | None:
+        va = a["metrics"].get(horizon) if a else None
+        vb = b["metrics"].get(horizon) if b else None
+        return round(va - vb, 2) if (va is not None and vb is not None) else None
+
+    rsp_spy_1m = _pair_spread(rsp_row, spy_row, "perf_1m")
+    sphb_splv_1w = _pair_spread(sphb_row, splv_row, "perf_1w")
+    sphb_splv_1m = _pair_spread(sphb_row, splv_row, "perf_1m")
+    iwf_iwd_1w = _pair_spread(iwf_row, iwd_row, "perf_1w")
+    iwf_iwd_1m = _pair_spread(iwf_row, iwd_row, "perf_1m")
+
+    cot_map = {c["symbol"]: c for c in cot_rows}
+    es_cot, nq_cot, rty_cot = cot_map.get("ES"), cot_map.get("NQ"), cot_map.get("RTY")
+    vix_cot, jpy_cot = cot_map.get("VIX"), cot_map.get("JPY")
+    cot_stale = bool(cot_rows and all(c.get("stale") for c in cot_rows))
+    es_pct = None if (es_cot is None or es_cot.get("stale")) else es_cot["lev_52w_pct"]
+
+    shock_rows = compute_cta_shock_matrix(cta_rows, spy_rv_1m=spy_rv1m, vix=vix, spy_ohlcv=spy_ohlcv)
+    down15_delta = next((sr["weighted_delta"] for sr in shock_rows if "-1.5%" in sr["scenario"]), 0)
+
+    regime, stance = classify_positioning_regime(
+        vix,
+        vix_ratio,
+        weighted_cta,
+        vol_ctrl_alloc,
+        es_pct,
+        vix9d_ratio=vix9d_ratio,
+        vvix=vvix,
+        skew=skew,
+        has_trigger_cliff=has_trigger_cliff,
+        has_fresh_breach=has_fresh_breach,
+        factor_stress=factor_stress,
+        correlation_pinch=disp["pinch"],
+        vol_ctrl_flow=vol_ctrl_flow,
+        vix_live=vts["vix_live"] if vts["vix_live_is_newer"] else None,
+        vix_live_ratio=vts["vix_live_ratio"] if vts["vix_live_is_newer"] else None,
+    )
+    hedge_expr = recommend_hedge_structure(
+        vix=vix,
+        vix_ratio=eff_vix_ratio,
+        vvix=vvix,
+        skew=skew,
+        cor1m=disp["cor1m"],
+        vrp=vrp,
+    )
+    pm_score = build_pm_positioning_scorecard(
+        {
+            "vix_ratio": vix_ratio,
+            "effective_vix_ratio": eff_vix_ratio,
+            "vix9d_ratio": vix9d_ratio,
+            "vix1d": vix1d,
+            "vix_live": vts["vix_live"],
+            "vix_live_is_newer": vts["vix_live_is_newer"],
+            "cor1m": disp["cor1m"],
+            "disp_spread": disp["disp_spread"],
+            "vxn_spread": disp["vxn_spread"],
+            "corr_pinch": disp["pinch"],
+            "skew": skew,
+            "vvix": vvix,
+            "equity_pc": options_stats.get("equity_pc"),
+            "equity_pc_5d": options_stats.get("equity_pc_5d"),
+            "spx_pc": options_stats.get("spx_pc"),
+            "vix_oi_cp": options_stats.get("vix_oi_cp"),
+            "weighted_cta": weighted_cta,
+            "eq_cta": composite_cta,
+            "shock_down15_delta": down15_delta,
+            "has_cliff": has_trigger_cliff,
+            "has_fresh_breach": has_fresh_breach,
+            "vol_ctrl_flow": vol_ctrl_flow,
+            "vol_ctrl_alloc": vol_ctrl_alloc,
+            "vol_ctrl_delta_5d": vc_details["delta_5d_pp"],
+            "vol_ctrl_be": vc_details["breakeven_daily_pct"],
+            "smh_sma200": smh_sma200,
+            "mtum_sma200": mtum_sma200,
+            "sphb_splv_1w": sphb_splv_1w,
+            "rsp_spy_1m": rsp_spy_1m,
+            "es_cot_pct": es_pct,
+            "rty_cot_pct": None if (rty_cot is None or rty_cot.get("stale")) else rty_cot["lev_52w_pct"],
+            "vix_cot_pct": None if (vix_cot is None or vix_cot.get("stale")) else vix_cot["lev_52w_pct"],
+            "jpy_lev_net": jpy_cot["lev_net"] if jpy_cot else None,
+            "jpy_cot_pct": None if (jpy_cot is None or jpy_cot.get("stale")) else jpy_cot["lev_52w_pct"],
+            "fxy_1w": fxy_1w,
+            "iwm_sma200": iwm_sma200,
+            "cot_stale": cot_stale,
+            "spy_rel_vol": spy_rel_vol,
+            "real_10y": cross_context.get("real_10y"),
+            "orcl_cds": cross_context.get("orcl_cds"),
+            "crwv_cds": cross_context.get("crwv_cds"),
+            "move_spot": tauric_move["spot"] if tauric_move else None,
+            "vxtlt": disp["vxtlt"],
+            "ccc_oas_bp": tauric_credit["ccc_bp"] if tauric_credit else None,
+            "rp_stress": rp["stress"],
+        }
+    )
+
+    resolved_states = _build_positioning_feed_states(
+        vix_series,
+        options_stats,
+        cta_rows,
+        factor_rows,
+        cot_rows,
+        tauric_move,
+        tauric_credit,
+        tauric_vts,
+        explicit=feed_states,
+        cboe_loaded=cboe_loaded,
+        cboe_expected=cboe_expected,
+        cboe_lagged=vts["lagged_series"],
+        cross_context=cross_context,
+        tauric_ohlcv=tauric_ohlcv,
+        tauric_options=tauric_options,
+    )
+
+    lines: list[str] = []
+    lines.extend(
+        _render_pos_exec_and_scorecard(
+            now_hkt=now_hkt, regime=regime, stance=stance, pm_score=pm_score, hedge_expr=hedge_expr,
+            vts=vts, vix=vix, vix_date=vix_date, vix_5d=vix_5d, vix_pct_1y=vix_pct_1y,
+            vix1d=vix1d, vix9d=vix9d, vix3m=vix3m, vix6m=vix6m, vix1y=vix1y,
+            vix_ratio=vix_ratio, eff_vix_ratio=eff_vix_ratio, vix9d_ratio=vix9d_ratio,
+            v3_v6_ratio=v3_v6_ratio, term_label=term_label, disp=disp,
+            vvix=vvix, vvix_pct_1y=vvix_pct_1y, skew=skew, skew_pct_1y=skew_pct_1y,
+            options_stats=options_stats, tauric_options=tauric_options,
+            vc_details=vc_details, vol_ctrl_alloc=vol_ctrl_alloc,
+            vol_ctrl_flow=vol_ctrl_flow, vol_ctrl_flow_note=vol_ctrl_flow_note,
+            spy_rv1w=spy_rv1w, spy_rv1m=spy_rv1m, spy_rv1m_pk=spy_rv1m_pk, vrp=vrp,
+            composite_cta=composite_cta, weighted_cta=weighted_cta,
+            cliff_items=cliff_items, reclaim_items=reclaim_items,
+            spy_ohlcv=spy_ohlcv, tauric_ohlcv=tauric_ohlcv, rp=rp,
+            smh_row=smh_row, mtum_row=mtum_row, smh_sma200=smh_sma200, mtum_sma200=mtum_sma200,
+            sphb_splv_1w=sphb_splv_1w, sphb_splv_1m=sphb_splv_1m, iwf_iwd_1w=iwf_iwd_1w,
+            factor_stress=factor_stress, es_cot=es_cot, nq_cot=nq_cot, vix_cot=vix_cot, jpy_cot=jpy_cot,
+            cross_context=cross_context, tauric_move=tauric_move, tauric_credit=tauric_credit,
+            chart_url=chart_url,
+        )
+    )
+    lines.extend(
+        _render_pos_cta_and_shock(
+            cta_rows=cta_rows, tauric_ohlcv=tauric_ohlcv, shock_rows=shock_rows,
+            spy_ohlcv=spy_ohlcv, vc_details=vc_details,
+        )
+    )
+    lines.extend(
+        _render_pos_vol_and_options(
+            vix=vix, vix1d=vix1d, vix9d=vix9d, vix3m=vix3m, vix6m=vix6m, vix1y=vix1y,
+            vix_ratio=vix_ratio, vix_pct_1y=vix_pct_1y, term_label=term_label, disp=disp,
+            options_stats=options_stats, tauric_options=tauric_options,
+            tauric_move=tauric_move, tauric_vts=tauric_vts,
+        )
+    )
+    lines.extend(
+        _render_pos_factors_and_cot(
+            factor_rows=factor_rows, spy_row=spy_row, ief_row=ief_row, tauric_ohlcv=tauric_ohlcv,
+            sphb_splv_1w=sphb_splv_1w, sphb_splv_1m=sphb_splv_1m,
+            iwf_iwd_1w=iwf_iwd_1w, iwf_iwd_1m=iwf_iwd_1m,
+            tauric_credit=tauric_credit, cot_rows=cot_rows,
+        )
+    )
+    lines.extend(
+        _render_pos_calendar_and_tail(
+            now_utc=now_utc, spy_rel_vol=spy_rel_vol, smh_sma200=smh_sma200,
+            cross_context=cross_context, tauric_move=tauric_move, disp=disp,
+            resolved_states=resolved_states,
+        )
+    )
+    hist_row = _build_positioning_history_row(
+        vix_date=vix_date, vix=vix, vix3m=vix3m, vix_ratio=vix_ratio, vix9d=vix9d,
+        vvix=vvix, skew=skew, spy_row=spy_row, qqq_row=qqq_row, composite_cta=composite_cta,
+        spy_rv1w=spy_rv1w, spy_rv1m=spy_rv1m, vol_ctrl_alloc=vol_ctrl_alloc,
+        vol_ctrl_flow=vol_ctrl_flow, smh_sma200=smh_sma200, mtum_sma200=mtum_sma200,
+        es_cot=es_cot, nq_cot=nq_cot, regime=regime, vix1d=vix1d, vix6m=vix6m, vix1y=vix1y,
+        disp=disp, options_stats=options_stats, vix_cot=vix_cot, jpy_cot=jpy_cot,
+        sphb_splv_1w=sphb_splv_1w, iwf_iwd_1w=iwf_iwd_1w, weighted_cta=weighted_cta,
+        pm_score=pm_score, tauric_move=tauric_move, tauric_credit=tauric_credit,
+        spy_ohlcv=spy_ohlcv, rp=rp, tauric_options=tauric_options,
+    )
     return "\n".join(lines) + "\n", hist_row
 
 
