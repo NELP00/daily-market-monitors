@@ -1,47 +1,48 @@
-## NVDA Daily Briefing — 2026-12-29 22:23 HKT
+## NVDA Daily Briefing — 2026-12-29 22:47 HKT
 
 **Setup Trend: `DOWNTREND (<50D & <200D)`**
 **PM Sizing Directive: `NO NEW ADDS / MACRO & EVENT VETO`** (Score **-2**, range -12..+7)
-> **Desk Alerts:** **REAL-RATE HEADWIND (`10Y Real 2.87%`)** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF` · PM -10** · **MACRO FLOWS: `MAX DEFENSIVE` · PM -10 — no new adds** · XBRL fundamental inflection (RPO +56.0% YoY, GM +560 bp / Rev +98.7% YoY) · **THIN TAPE (`Rel Vol 0.57x`) — limit orders only, avoid chasing illiquid moves**
-> **Trade Expression:** No new cash adds; hold reduced/hedged exposure until macro/trend veto clears · Pair hedge: ~$113 `SMH` per $100 notional (β=1.13, R²=72%)
+> **Desk Alerts:** **REAL-RATE HEADWIND (`10Y Real 2.87%`)** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF` · PM -10** · **MACRO FLOWS: `MAX DEFENSIVE` · PM -10 — no new adds** · XBRL fundamental inflection (RPO +56.0% YoY, GM +560 bp / Rev +98.7% YoY)
+> **Trade Expression:** No new cash adds; hold reduced/hedged exposure until macro/trend veto clears · Pair hedge: ~$113 `SMH` per $100 notional (β=1.13, R²=72%, ~20% self-weight)
 > **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **10.0%** (1σ 1W 9.2%) · Target **0.0%** (0.00x; core hold cap **2.5%**) · Starter ≤**5.0%** · Drift band ±**1.0%**
-> **Execution Timing Flags:** **THIN TAPE (`Rel Vol 0.57x`) — limit orders only, avoid chasing illiquid moves**
 
 ### Price, Valuation, Positioning & Sentiment
 | Metric | Snapshot |
 | :--- | :--- |
-| **Last Price** | **$141.85** (**+0.01%** / +$0.02) · Day $137.71 – $142.29 |
-| **Valuation & EV** | Mkt Cap **$3410.89B** · EV **$3351.87B** · TTM Sales $361.81B · EV/Sales **9.3x** · Fwd P/E **8.64x** · P/FCF 22.93x · P/S 9.43x · P/B 12.82x |
+| **Last Price** | **$141.77** (**-0.06%** / $-0.08) · Day $141.36 – $143.15 |
+| **Valuation & EV** | Mkt Cap **$3394.20B** · EV **$3335.18B** · TTM Sales $361.81B · EV/Sales **9.2x** · Fwd P/E **8.59x** · P/FCF 22.82x · P/S 9.38x · P/B 12.76x |
 | **Growth & Margins** | Sales Q/Q **103.21%** · EPS Next Y **$16.46** (YoY 70.69%) · GM **74.92%** / OM **66.08%** / PM **62.53%** · Curr Ratio **4.08** (Quick 3.35) |
 | **Balance Sheet & Dilution** | Est. Cash **~$97.92B** ($4.07/sh) · Implied Net Cash **~$59.02B** · Debt/Eq **0.15** · Out 24.06B (Float 23.09B) |
-| **Audited XBRL & Cash Quality** | _10-Q 9M 2026-10-25_ · Cash **$29.09B** · Debt **$32.37B** (Net Debt **$3.28B**) · RPO Backlog **$3.90B** · Cust. Prepay **$4.91B** · Lease Oblig $8.43B · OCF **+$122.67B** (OCF/NI **67%**) · CapEx **$8.86B** (3% rev) · FCF **+$113.82B** (+38.8% mgn) |
-| **XBRL Multi-Q Trajectory** | Rev YoY **+98.7%** · RPO YoY **+56.0%** (QoQ +21.9%) · GM YoY **+560 bp** · Shares YoY **-1.0%** · OCF/NI YoY **-19.4 pp** · CapEx/Rev YoY **-0.2 pp** |
-| **Technicals & Perf** | 52W High **$243.37** (-41.60%) · 52W Low $118.25 (+20.19%) · 52W Pos **19%** · vs SMA20 4.02% / SMA50 -13.48% / SMA200 -28.10% · Perf 1W **0.48%** · 1M **-5.56%** · YTD **-23.80%** |
-| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$137.12** / 50D **$165.52** / 200D **$197.36** · 1σ 1W Move **±$13.00** (±9.2%, RV) · ATR(14) $7.84 (-3.0 ATR vs 50D) · C2C 21D RV **66.1%** (Gap share 0.75x) · VRP **-17.3%** (Options cheap vs RV) |
+| **Audited XBRL & Cash Quality** | _10-Q 9M 2026-10-25_ · Cash **$53.51B** · Debt **$32.37B** (Net Cash **$21.14B**) · RPO Backlog **$3.90B** · Cust. Prepay **$4.91B** · Lease Oblig $8.43B · Inventory **$39.72B** (FG 15.5% · Raw+WIP 84.5%) · OCF **+$122.67B** (OCF/NI **67%**) · CapEx **$8.86B** (3% rev) · FCF **+$113.82B** (+38.8% mgn) |
+| **XBRL Multi-Q Trajectory** | Rev YoY **+98.7%** · RPO YoY **+56.0%** (QoQ +21.9%) · Inv YoY **+100.8%** (QoQ +25.8%) · GM YoY **+560 bp** · Shares YoY **-1.0%** · OCF/NI YoY **-19.4 pp** · CapEx/Rev YoY **-0.2 pp** |
+| **Technicals & Perf** | 52W High **$243.37** (-41.89%) · 52W Low $118.25 (+19.60%) · 52W Pos **19%** · vs SMA20 3.54% / SMA50 -13.90% / SMA200 -28.45% · Perf 1W **-0.01%** · 1M **-6.02%** · YTD **-24.17%** |
+| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$137.12** / 50D **$165.52** / 200D **$197.36** · 1σ 1W Move **±$13.00** (±9.2%, RV) · ATR(14) $7.84 (-3.0 ATR vs 50D) · C2C 21D RV **66.1%** (Gap share 0.75x) · VRP **-18.4%** (Options cheap vs RV) |
 | **Earnings Calendar** | **2027-02-24** _(in 57d)_ · Est. EPS **$2.87** · Est. Rev **$130.45B** _(Tauric)_ |
 | **Short Interest** | **1.59%** of float · 368.32M shares · 1.58 days to cover |
 | **Ownership** | Institutional **72.91%** · Insider **3.78%** |
-| **Options Flow** | **3.66M** contracts (2026-12-28) · Put/Call Vol **0.65** |
-| **Options OI & IV** | OI **19.74M** (30d avg 20.51M, 0.96x) · P/C OI **0.77** · 30d IV **48.8%** (IV Rank **40**) · Call Wall **$170** / Put Wall **$120** / Max Pain **$137** (2026-12-30) _(Tauric OI)_ · 25Δ Skew **+0.0 pts** (balanced) · Unsigned OI-GEX **$336.2M/1%** · IV Term **0.93x** (contango) · Front Straddle **±3.1%**, spread 3.2% |
-| **Tape / Momentum** | RSI(14) **47.62** · Rel Vol **0.57x** (Avg 232.67M) ⚠️ _(thin tape <0.65x)_ · 60D β_SMH **1.13** (R² 72%) · β_SPY **3.13** (R² 62%) · Idio 1D **-0.6%** (-0.2σ vs `SMH` / 5D +5.7%) · Finviz β 2.38 |
-| **Analyst Consensus** | **51 Buy** (11 SB / 40 B) / 12 Hold / 2 Sell (59 analysts · `BUY`) · Mean Target **$233.39** (**+64.5%**) (Med $230.00 · Range $135.00–$360.00) · Fwd EPS **$16.64** (TTM $9.31) _(Tauric)_ |
+| **Options Flow** | **44.29K** contracts (2026-12-29) · Put/Call Vol **0.55** |
+| **Options OI & IV** | OI **19.74M** (30d avg 20.51M, 0.96x) · P/C OI **0.77** · 30d IV **47.7%** (IV Rank **38**) · Call Wall **$170** / Put Wall **$120** / Max Pain **$137** (2026-12-30) _(Tauric OI)_ · 25Δ Skew **+0.0 pts** (balanced) · Unsigned OI-GEX **$336.2M/1%** · IV Term **0.93x** (contango) · Front Straddle **±3.1%**, spread 3.2% |
+| **Tape / Momentum** | RSI(14) **47.10** · Rel Vol **1.03x** (Avg 232.67M) · 60D β_SMH **1.13** (R² 72%) · β_SPY **3.13** (R² 62%) · Idio 1D **-0.6%** (-0.2σ vs `SMH` / 5D +5.7%) · Finviz β 2.38 |
+| **Analyst Consensus** | **51 Buy** (11 SB / 40 B) / 12 Hold / 2 Sell (59 analysts · `BUY`) · Mean Target **$233.39** (**+64.6%**) (Med $230.00 · Range $135.00–$360.00) · Fwd EPS **$16.64** (TTM $9.31) _(Tauric)_ |
 | **Insider Sentiment** | MSPR **-8.8** · Net -106,483 shares (2026-12) · 90D Form 4: 4 sales (0 discr, ~$9M, 0.00% float, max 3% of stake) / 0 buyers |
-| **Headline Sentiment** | **Bullish** (42 bullish / 189 neutral / 27 bearish) · Tauric Digest: 0+ / 8− |
+| **Headline Sentiment** | **Bullish** (42 bullish / 190 neutral / 26 bearish) · Tauric Digest: 0+ / 8− |
 
 ### Institutional Relative Value & Macro Read-Across
 | Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | P/B | Sales Q/Q | GM | Debt/Eq | Short Flt |
 | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **NVDA** | $141.85 | 0.48% / -5.56% / -23.80% | $3410.89B | 9.3x | 8.64x | 12.82x | 103.21% | 74.92% | 0.15 | 1.59% |
-| AVGO | $402.65 | 0.72% / 28.91% / 16.34% | $1926.27B | 18.36x | 12.98x | 17.12x | 96.74% | 66.69% | 0.52 | 1.36% |
-| AMD | $479.50 | -5.04% / 12.95% / 123.90% | $786.42B | 17.16x | 27.14x | 11.50x | 44.68% | 51.19% | 0.13 | 2.54% |
-| TSM | $347.04 | -3.07% / -1.78% / 14.20% | $1799.92B | 10.92x | 15.07x | 8.19x | 41.11% | 64.77% | 0.15 | 0.63% |
-| MRVL | $160.37 | -8.31% / 14.11% / 88.71% | $140.84B | 13.53x | 18.57x | 7.39x | 52.09% | 51.82% | 0.29 | 4.68% |
-| **Peer Median** | — | -4.1% / +13.5% / +52.5% | — | 15.3x | 16.8x | 9.8x | +48.4% | 58.3% | 0.22 | 2.0% |
+| **NVDA** | $141.77 | -0.01% / -6.02% / -24.17% | $3394.20B | 9.2x | 8.59x | 12.76x | 103.21% | 74.92% | 0.15 | 1.59% |
+| AVGO | $402.46 | 0.67% / 28.85% / 16.29% | $1925.38B | 18.35x | 12.97x | 17.12x | 96.74% | 66.69% | 0.52 | 1.36% |
+| AMD | $478.52 | -5.23% / 12.71% / 123.44% | $784.81B | 17.12x | 27.08x | 11.48x | 44.68% | 51.19% | 0.13 | 2.54% |
+| TSM | $345.53 | -3.49% / -2.21% / 13.70% | $1792.08B | 10.87x | 15.00x | 8.15x | 41.11% | 64.77% | 0.15 | 0.63% |
+| MRVL | $159.40 | -8.86% / 13.42% / 87.57% | $139.99B | 13.45x | 18.45x | 7.34x | 52.09% | 51.82% | 0.29 | 4.68% |
+| **Peer Median** | — | -4.4% / +13.1% / +51.9% | — | 15.3x | 16.7x | 9.8x | +48.4% | 58.3% | 0.22 | 2.0% |
 
-- **Relative Valuation vs Peers:** EV/Sales **-39.4%** vs peer median · Fwd P/E **-48.6%** vs peer median · P/B **+30.2%** vs peer median
-- **Relative Alpha vs Benchmarks:** vs `SMH` (1W **+4.2%** / 1M **-7.5%** / YTD **-48.4%**) · vs `QQQ` (1W **+0.6%** / 1M **-9.6%** / YTD **-34.1%**) · vs `SPY` (1W **-0.5%** / 1M **-6.9%** / YTD **-32.1%**)
-- **AI Compute Demand Pulse (GPU Spot Rent) (2026-12-29):** **B300** Settle **$8.06/hr** (CRWV $18.80) · **B200** Settle **$6.54/hr** (CRWV $14.38) · **H200** Settle **$4.23/hr** (CRWV $8.14) · **H100** Settle **$3.20/hr** (CRWV $8.07)
-- **AI Hyperscaler Credit & CapEx Backdrop (2026-12-28):** ORCL 5Y CDS **356.6 bp** · Hyperscaler 5Y Bond Avg **54.5 bp**
+- **Relative Valuation vs Peers:** EV/Sales **-39.8%** vs peer median · Fwd P/E **-48.6%** vs peer median · P/B **+30.0%** vs peer median
+- **Merchant GPU vs. Custom ASIC (`NVDA` vs. `AVGO`):** 1W **-0.7%** · 1M **-34.9%** · YTD **-40.5%**
+- **Relative Alpha vs Benchmarks:** vs `SMH` (1W **+4.0%** / 1M **-7.7%** / YTD **-48.4%**) · vs `QQQ` (1W **+0.0%** / 1M **-10.1%** / YTD **-34.5%**) · vs `SPY` (1W **-0.9%** / 1M **-7.3%** / YTD **-32.4%**)
+- **AI Compute Demand Pulse (GPU Spot Rent) (2026-12-29):** **B300** Ornn **$9.75/hr** (Gloom $8.06) · **B200** Ornn **$7.73/hr** (Gloom $6.54) · **H200** Ornn **$4.46/hr** (Gloom $4.23) · **H100** Ornn **$2.62/hr** (Gloom $3.20) · B300/H100 **3.72x**
+- **AI Inference Token Economics (Ornn OTPI, 2026-12-29):** Closed **$0.6169** vs Open **$0.0429/Mtok** (**14.4x** frontier moat)
+- **AI Hyperscaler Credit & CapEx Backdrop (2026-12-28):** Neocloud Counterparty CRWV 5Y CDS **1,155.4 bp** [ELEVATED (1,000–1,300 bp)] (+1.0 bp WoW) _(info only)_ · ORCL 5Y CDS **356.6 bp** · Hyperscaler 5Y Bond Avg **54.5 bp**
 - **Rates & Discount-Rate Backdrop (2026-12-28):** 10Y UST **5.04%** (+0 bp WoW) (Real **2.87%** +0bp / BE 2.17%) · Regime `REAL-RATE SHOCK (5%+ UST)`
 - **Systematic Positioning Gate (2026-12-24):** Regime **`FRAGILE / TRIGGER CLIFF`** · VIX **14.82** · SKEW **152.37** · CTA **2/100** · PM **-10** (`MAX DEFENSIVE / DE-GROSS — FORCED LIQUIDATION GUARD`) · MOVE **82.73**
 
@@ -99,45 +100,45 @@
 - **`4`** (2026-12-10) — [Kress Colette (EVP & Chief Financial Officer) acquired/granted 209,946 shares (holds 3,037,269 shares after)](https://www.sec.gov/Archives/edgar/data/1045810/000158867026000016/0001588670-26-000016-index.html)
 - **`4`** (2026-12-09) — [Dabiri John (Director) sold 439 shares @ $129.72 (~$56,947) (holds 14,935 shares after) [10b5-1]](https://www.sec.gov/Archives/edgar/data/1045810/000181822426000008/0001818224-26-000008-index.html)
 - **`10-Q`** (2026-12-09) — [Quarterly Report (10-Q)](https://www.sec.gov/Archives/edgar/data/1045810/000104581026000101/0001045810-26-000101.txt)
-- **`8-K`** (2026-12-09) — [Current Report / Material Event (8-K): Item 5.02 (Officer/Director Change) — If an emerging growth company, indicate by check mark if the registrant has elected not to use the extended transition period for complying with any new or revised financial...](https://www.sec.gov/Archives/edgar/data/1045810/000104581026000100/nvda-20261207.htm)
+- **`8-K`** (2026-12-09) — [Current Report / Material Event (8-K): Item 5.02 (Officer/Director Change) — Item 5.02. Departure of Directors or Certain Officers; Election of Directors; Appointment of Certain Officers; Compensatory Arrangements of Certain Officers.](https://www.sec.gov/Archives/edgar/data/1045810/000104581026000100/nvda-20261207.htm)
 - **`4`** (2026-12-04) — [COXE TENCH (Director) gifted 500,000 shares (holds 22,671,360 shares after) [10b5-1]](https://www.sec.gov/Archives/edgar/data/1045810/000119764726000015/0001197647-26-000015-index.html)
 - **`4`** (2026-11-23) — [Teter Timothy S. (EVP, General Counsel and Sec) sold 30,000 shares @ $151.43 (~$4,542,781) (holds 2,657,660 shares after) [10b5-1]](https://www.sec.gov/Archives/edgar/data/1045810/000169684126000016/0001696841-26-000016-index.html)
-- **`8-K`** (2026-11-23) — [Current Report / Material Event (8-K): Item 5.02 (Officer/Director Change), Item 9.01 (Financial Statements & Exhibits) — If an emerging growth company, indicate by check mark if the registrant has elected not to use the extended transition period for complying with any new or revised financial...](https://www.sec.gov/Archives/edgar/data/1045810/000104581026000090/nvda-20261122.htm)
+- **`8-K`** (2026-11-23) — [Current Report / Material Event (8-K): Item 5.02 (Officer/Director Change), Item 9.01 (Financial Statements & Exhibits) — Item 5.02. Departure of Directors or Certain Officers; Election of Directors; Appointment of Certain Officers; Compensatory Arrangements of Certain Officers.](https://www.sec.gov/Archives/edgar/data/1045810/000104581026000090/nvda-20261122.htm)
 
 ### News & Catalysts (Last 36h — 271 items)
 
 **Flagged Catalyst Headlines:**
-- `[ANALYST]` [Which corners of tech sector look best positioned to outperform in 2027?](https://finnhub.io/api/news?id=d26788e880e3e51fa8182d9a86eada03be54b3add94b2303ba3186daebc93190) — _Yahoo_ (Dec 29 21:17 HKT)
 - `[CAPACITY / DC]` [NVIDIA Needs Renewed Data Center Growth Or Faster Chips](https://finnhub.io/api/news?id=468861ba2a6f59e80519bb36a9bf9742406e06c44adf8e77b8d596961d208c57) — _Yahoo_ (Dec 29 20:34 HKT)
-- `[CONTRACTS]` [Digi Power X receives $21.4m deposit on five-year AI computing contract](https://finnhub.io/api/news?id=28d62cc1920f1b8b06867030ef983b5732bf2a87c432e398a34b82a9e692ae2e) — _Yahoo_ (Dec 29 20:34 HKT)
-- `[CAPACITY / DC]` `[CONTRACTS]` [Digi Power X Receives $21.4 Million Customer Deposit for $171.6 Million, 1.6 MW AI Compute Contract](https://finnhub.io/api/news?id=2b0007044ffdb5b5f1a815232eaeb0596150aee3363c476ae4f6040c37374219) — _Yahoo_ (Dec 29 20:30 HKT)
-- `[EARNINGS]` [The “Magnificent Seven” Could See Slower Earnings Growth Than the Rest of the Market in 2027. Here's the ETF to Buy.](https://finnhub.io/api/news?id=3e93c8f1513a6f8aac5185c879dc797bcf7d4e8ced6f7aa614e95e5099c6c0b8) — _Yahoo_ (Dec 29 20:02 HKT)
 - `[EARNINGS]` [Opinion: AI Guidance Gets “Reined In” When Earnings Season Starts, per Dan Niles. Nvidia Has the Most to Lose](https://finnhub.io/api/news?id=d20a39c8dfecd084de9fdf0d9a0aaef0a855c009475f494ec2668fb13b427ea8) — _Yahoo_ (Dec 29 19:50 HKT)
-- `[CAPACITY / DC]` [BUZZ HPC president says data center deposits for AI tenants have tripled in three months](https://finnhub.io/api/news?id=2b16e7a00902453538f288d019e25ea28ce9282771b4e51e44222543d2ce63e5) — _Yahoo_ (Dec 29 16:35 HKT)
-- `[EARNINGS]` [Invesco Global Fund Q3 2026 Portfolio Update](https://finnhub.io/api/news?id=5e4be8a3bf3da46b12b9675d19f5b1d1af64e888b64a374a1591d89c9432bbe1) — _SeekingAlpha_ (Dec 29 16:15 HKT)
 - `[CAPACITY / DC]` [Michael Burry Says Nvidia Trouble Threatens AI Buildout - NVIDIA (NASDAQ:NVDA) - Benzinga](https://news.google.com/rss/articles/CBMixgFBVV95cUxON0Jnc1AxZEo1Y214T0xUZHh1dlpUbXlMY3pISEZaUFlCZjZ4THFFbFhHNTZxZGtXMk5OYUgwVEh2RGVrM0ZBZ294UG90ZzV1ZUQ2SjZuVktneUZXak9nLTdTOG82c1I0cDZkOGlOM2NYTzZQMG8zTHpFb24tNnRrNWwtTWFCTlVCSHNIaUdRaFVMeGdPZ09BWDNLZm1FeFBkNU9YT3h4N1JTNnVWaFdjeDBhb3FwSFFlQW94VWdRRjZHaUxwa1E?oc=5) — _Benzinga_ (Dec 29 13:45 HKT)
-- `[ANALYST]` [Former Goldman Sachs VP Names 3 Stock Trades for 2027](https://finnhub.io/api/news?id=af9fc8083752f7c39127dcecf3dc3b02acbd71c6bb275a7e2c7a2152f2686618) — _Yahoo_ (Dec 29 12:00 HKT)
+- `[REGULATORY / EXPORT]` [Singapore charges Megaspeed over alleged Nvidia chip smuggling](https://finnhub.io/api/news?id=a0ee439eaae4d6eb344a39b6bec50a15f3a46ded1b24487cdf2fd99201049400) — _Yahoo_ (Dec 29 10:45 HKT)
+- `[EARNINGS]` [Hive chairman says strong results get lost when Bitcoin and Nvidia fall](https://finnhub.io/api/news?id=77ed0f44f3a9d0be518d87f6d1b1bde94f3dc3d82bb7480549a43a56a17f60d7) — _Yahoo_ (Dec 29 08:00 HKT)
+- `[CONTRACTS]` `[FINANCING]` [Risky business: Amazon’s purported $80B chip loan deal with Nvidia set to open](https://finnhub.io/api/news?id=fdfe0ffefd0a1e96f7e01118c4432fd20281024555eff4cec1362a2ad9c8747a) — _Yahoo_ (Dec 29 06:42 HKT)
+- `[REGULATORY / EXPORT]` [Megaspeed now faces criminal charges in Singapore](https://finnhub.io/api/news?id=1f92b9efece9076aba7e9585ec93c720383173e3d0e8a31d3c08bdbca77bdcbd) — _Yahoo_ (Dec 29 05:24 HKT)
+- `[ANALYST]` [Nvidia's Biggest Threat: When Customers Become Competitors (Rating Upgrade) (NASDAQ:NVDA) - Seeking Alpha](https://news.google.com/rss/articles/CBMisAFBVV95cUxQSkFJUjRsSS10U1lUeEJGdTVCQm9Cb0hNNWwxbk00eXdxQ3dDLVQ1dEd2Sk1RbVNWOGVxRkdZekxtME9mSzVJNDItMlZDRXZ5NEJLZlR3SmhPcG8xMGVDejVRN3RPWGlQSTBFV0djRElHZzFfa3dJX2ZpNmhldHctekp5cXZuckJXRmRZWm1BaVpIMUVRUWtDWU1pSVN2WGU4cEI3eE05bWlKNnB2S214cw?oc=5) — _Seeking Alpha_ (Dec 29 04:16 HKT)
+- `[ANALYST]` [NVIDIA (NVDA): Underweight Stance Detracts as AI Infrastructure Demand Fuels Share Rally](https://finnhub.io/api/news?id=4b5e4311971abd02a7c2dc0d1908d0949e99dac86ef521a6691a332c110431a6) — _Yahoo_ (Dec 29 03:33 HKT)
+- `[REGULATORY / EXPORT]` [Singapore Charges Megaspeed Over 576 Servers After Jensen Huang Said Nvidia ‘Counted Every One’ of Its GPUs](https://finnhub.io/api/news?id=c40c4f2e1a3ff54ec55a1f348ab68798dcc019e41671d0a2ee3d6c7651c913f1) — _Yahoo_ (Dec 29 03:00 HKT)
 
 **Other Recent Headlines:**
-- [NVIDIA Corp. (NASDAQ: NVDA) INVESTIGATION ALERT: Portnoy - GlobeNewswire](https://news.google.com/rss/articles/CBMitgJBVV95cUxNQ3NWUmlWS0c4OGZGdmZtSW1pbmI2QTMxWDJoQUJEWTdINU5DX2RRNDJNbXcyWFAyVG4wR3RqSkhuWXV0R0tFME5nWVgxaGhrTktEb3BUOWZiUG9kQTFwZU9wQVFFOGpmZEliMzZ4V3RxQTluSEw4N3luSUs1Nm1aeGRXQjhsalljcDdadGhLc1FIbTBxNk56MXNMR0x3N2JyZVo3TTBKSnBNU0IxejVoSm9pRkdneGRvR2M2RG1YQWtndURxUWZRMDFCZnNzY1JsdGY3b3FDRjVpSEdubTk3ZGRkTV8zdXVTdzRhbXZjTFpFMzB4X3ROOXZGZVY4Z3hXWV9CVzBHdXBYYzJOS09CZk40c2UtdHNOTXdzMTJ3UHBoQ0ZlYlY5dnVheDcwZEJuWkRxQUhn?oc=5) — _GlobeNewswire_ (Dec 29 22:00 HKT)
-- [China's CXMT removed from Pentagon blacklist: What this means](https://finnhub.io/api/news?id=f39890bc97b5643028fd614e87bff6beb47f20a217c655d75dfba423ee6309cb) — _Yahoo_ (Dec 29 21:48 HKT)
+- [Musk pushes back on report of special treatment from Nvidia - Proactive financial news](https://news.google.com/rss/articles/CBMiygFBVV95cUxNOWRIbGR6Y2l2ZHpLZktGRmQ3TU9YMDJGMllqSDYtNnhYd3MtNk1BajJGTnl0Y1BfamJEMDNMWThGa0YzMmZCRFFWa245c1JSaFR0a0VaNUZsN01iS2ZDeVE0ZmZXU0JuZHpXYUdlT2VyUVZ6WkFkalBmLXRod2dvQkhvWVRlUzZsb2RSY1NLWmpYMHNTd1lxLXk3YnlvLWdfcS12bGk3NmJjaTRJd0NzSlJVcWp1RngtdTZxYXhpMDg0RWFUN3Q1dzJB?oc=5) — _Proactive financial news_ (Dec 29 22:29 HKT)
 - [Cathie Wood Bets $9 Million on Tech Stock as Nvidia Slumps](https://finnhub.io/api/news?id=2ec4ba6a9d751559b8e7f28f8df902e3017d1572f85c46f03bea2e6304c9c3a5) — _Yahoo_ (Dec 29 21:33 HKT)
-- `[PEER READ-THROUGH]` [Marvell Was One of 2026’s Biggest Winners. Our Bull Case Puts It at $340+](https://finnhub.io/api/news?id=42f38ac8ceea0b343ea626693f7e09846f77255fa1ecb44329f66e94d9be51b2) — _Yahoo_ (Dec 29 21:33 HKT)
 - [Nvidia Has “Become the Co-Signer for the AI Boom.” Its Holders Now Carry Its Customers’ Debts](https://finnhub.io/api/news?id=9fde6c20f96580d638e24fe165048196f98fad246af7d7d57585475950c1e279) — _Yahoo_ (Dec 29 21:32 HKT)
 - [Waiting On Nvidia Paid Off Only Half The Time](https://finnhub.io/api/news?id=a64105304a2fc44603937e87965badba1bafb3df8c4b3e3808e030d2b6e19f5c) — _Yahoo_ (Dec 29 21:05 HKT)
 - [EXCLUSIVE: ‘It’s Been All Nvidia’ — but AI Customers Are Starting to Ask for Alternatives, Cloud CEO Says](https://finnhub.io/api/news?id=b79c944075a48f4edebfec05a335794d756b69c7cccac392da27147185d3fadc) — _Yahoo_ (Dec 29 21:03 HKT)
 - [EXCLUSIVE: Why AI Customers Begin to Seek Nvidia Chip Alternatives - NVIDIA (NASDAQ:NVDA) - Benzinga](https://news.google.com/rss/articles/CBMinwFBVV95cUxPS1AtUXJNUGI5enVQZG8xOGdFVGhaMlRQYWJ4NThZMmxDU1duNnRnVDgzN1NXN3FDY1o0TnFwMTlYdnduMC01VG5TY3FDd19Fcnk3M1FUamt1M2tPa0Vnb3VIYnhaZjlSZk5zcEtXZFp1dUVBdlhiYnRpOEZ4NTVjNTc3MlVYeUNTbkFTTjBnbUg3dW9mZjJYSEp4X2h6RDA?oc=5) — _Benzinga_ (Dec 29 21:03 HKT)
+- [Elon Musk Says SpaceX Pays the Same Price for Nvidia Chips as Everyone Else, Yet a $10.48 Billion Rebate Bill Tests NVDA Stock - TipRanks](https://news.google.com/rss/articles/CBMizgFBVV95cUxNb2Z4dk1na1ZsaFpENlNMU2ptNXFtRDBnTkxUOXVER21qX1dOY3VNQnNVVHRIMFNrOGtvcl83N2V2aW1kajktU0E1UDN5cUl4bTJaSHU1dUlWejFnMmFPN0xnbHk3Q3I3M192elRxSlJvMThkVDJHSm96Q2dibEYwRERwcl9vZzBZVE96VVBCMHVGZV9QekY2VDBXTGpyZ3VOU2VnWTRhSUIwWDBmenQ1dWRqZzRkczZzbVA2RXliTEY5Y0RKX3AwQk1rZ1BoQQ?oc=5) — _TipRanks_ (Dec 29 20:51 HKT)
+- [Jim Cramer: Nvidia Is the Rare Stock Where “Everyone Has a Tax Loss.” That Selling Ends December 31st](https://finnhub.io/api/news?id=c836c18ff6a679e5eab1b54a4eae25224be5d4ec3eebad47c4b88eff0f17f4a5) — _Yahoo_ (Dec 29 20:50 HKT)
 
 ### Feed Provenance & Health
 | Feed | Status | As Of | Detail / Reason | Retryable |
 | :--- | :--- | :--- | :--- | :--- |
-| Finnhub (`Quote`) | `OK` | 2026-12-28 | last $141.85 | — |
+| Finnhub (`Quote`) | `OK` | 2026-12-29 | last $141.77 | — |
 | Finviz (`Valuation & Positioning`) | `OK` | session | 42 fields | — |
 | Tauric (`Daily OHLCV 260D`) | `OK` | 2026-12-28 | 260 bars · C2C 21D RV 66.1% | — |
 | Factor Benchmarks (`OLS Beta/R²`) | `OK` | 2026-12-28 | SMH, SPY | — |
-| OptionCharts (`IV & OI Flow`) | `OK` | 2026-12-28 | 11 metrics | — |
+| OptionCharts (`IV & OI Flow`) | `OK` | 2026-12-29 | 11 metrics | — |
 | Tauric (`Options Breakdown & Walls`) | `OK` | 2026-12-28 | CW $170 · PW $120 · MP $137 · 25Δ Skew +0.0pts · OI-GEX $336.2M/1% | — |
-| SEC EDGAR (`XBRL Financials`) | `OK` | 2026-10-25 | 10-Q 9M · Cash $29.09B · RPO $3.90B | — |
+| SEC EDGAR (`XBRL Financials`) | `OK` | 2026-10-25 | 10-Q 9M · Cash $53.51B · RPO $3.90B | — |
 | SEC EDGAR / Finnhub (`Filings`) | `OK` | 2026-12-28 | 20 filings via Finnhub | — |
 | Finnhub (`Analyst & Insider MSPR`) | `OK` | 2026-12 | MSPR 2026-12 | — |
 | Finviz Batch (`Peers & Benchmarks`) | `OK` | session | 4/4 peers · 3 benchmarks (QQQ, SMH, SPY) | — |
