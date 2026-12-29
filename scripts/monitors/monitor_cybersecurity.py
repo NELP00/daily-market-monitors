@@ -1618,12 +1618,13 @@ def build_markdown(
             or bool(positioning.get("stale"))
         )
         if cur_rk is not None:
-            band_cut = {3: 5.0, 2: 2.0, 1: -1.0}.get(cur_rk)
+            band_cutoffs = {3: 5.0, 2: 2.0, 1: -1.0}
             hy = evaluate_hysteresis(
                 hy_entries,
                 cur_rk,
                 float(score["total"]),
-                band_cutoff=band_cut,
+                band_cutoff=band_cutoffs.get(cur_rk),
+                band_cutoffs=band_cutoffs,
                 fast_derisk=fast_dr,
                 confirm_sessions=2,
             )

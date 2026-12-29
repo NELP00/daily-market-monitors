@@ -656,10 +656,17 @@ class TestCommonHelpers(unittest.TestCase):
         self.assertIn("PENDING DOWNGRADE (1/2", res_dg1["status"])
 
         res_dg2 = evaluate_hysteresis([("2026-12-27", 3, 2.0), ("2026-12-28", 1, -4.0)], 2, -1.0, confirm_sessions=2)
-        # Upgrade from 1->2 is pending 1/2
-        self.assertEqual(res_dg2["effective_rank"], 1)
-        self.assertFalse(res_dg2["confirmed"])
-        self.assertIn("PENDING UPGRADE (1/2", res_dg2["status"])
+        # Confirmed downgrade (2 consecutive sessions below rank 3)
+        self.assertEqual(res_dg2["effective_rank"], 2)
+        self.assertTrue(res_dg2["confirmed"])
+        self.assertTrue(res_dg2["freeze_adds"])
+        self.assertIn("CONFIRMED DOWNGRADE (2/2", res_dg2["status"])
+
+        res_dg_day2 = evaluate_hysteresis([("2026-12-27", 3, 2.0), ("2026-12-28", 2, -1.0)], 2, -1.0, confirm_sessions=2)
+        self.assertEqual(res_dg_day2["effective_rank"], 2)
+        self.assertTrue(res_dg_day2["confirmed"])
+        self.assertTrue(res_dg_day2["freeze_adds"])
+        self.assertIn("CONFIRMED DOWNGRADE (2/2", res_dg_day2["status"])
 
         # Confirmed downgrade via streak >= confirm_sessions (prior already <= current_rank)
         res_dg_conf = evaluate_hysteresis([("2026-12-28", 3, 2.0)], 2, 1.0, confirm_sessions=1)
@@ -676,10 +683,60 @@ class TestCommonHelpers(unittest.TestCase):
             band_cutoff=-2.0,
             confirm_sessions=2,
         )
-        # Same band (2 == 2) confirms 2 sessions
-        self.assertEqual(res_up_db_fail["effective_rank"], 2)
-        self.assertTrue(res_up_db_fail["confirmed"])
+        # Day 2 at band cutoff (0pt buffer) stays unconfirmed pending >=1pt deadband
+        self.assertEqual(res_up_db_fail["effective_rank"], 1)
+        self.assertFalse(res_up_db_fail["confirmed"])
         self.assertEqual(res_up_db_fail["streak"], 2)
+        self.assertIn("needs >=1pt buffer", res_up_db_fail["status"])
+
+        res_up_db_pass = evaluate_hysteresis(
+            [("2026-12-27", 1, -4.0), ("2026-12-28", 2, -1.5)],
+            2,
+            -1.0,
+            band_cutoff=-2.0,
+            confirm_sessions=2,
+        )
+        self.assertEqual(res_up_db_pass["effective_rank"], 2)
+        self.assertTrue(res_up_db_pass["confirmed"])
+        self.assertFalse(res_up_db_pass["freeze_adds"])
+        self.assertIn("CONFIRMED UPGRADE (2/2 sessions)", res_up_db_pass["status"])
+
+        # 1-day unconfirmed spike reverting to baseline stays CONFIRMED (no phantom downgrade)
+        res_revert = evaluate_hysteresis(
+            [("2026-12-27", 2, 0.0), ("2026-12-28", 3, 2.5)],
+            2,
+            0.0,
+            band_cutoffs={3: 2.0, 2: -2.0},
+            confirm_sessions=2,
+        )
+        self.assertEqual(res_revert["effective_rank"], 2)
+        self.assertTrue(res_revert["confirmed"])
+        self.assertFalse(res_revert["freeze_adds"])
+        self.assertEqual(res_revert["status"], "CONFIRMED (1 session)")
+
+        # Following reverted spike, next baseline session counts consecutive streak = 2 (not 3)
+        res_revert_streak = evaluate_hysteresis(
+            [("2026-12-26", 2, 0.0), ("2026-12-27", 3, 2.5), ("2026-12-28", 2, 0.0)],
+            2,
+            0.0,
+            band_cutoffs={3: 2.0, 2: -2.0},
+            confirm_sessions=2,
+        )
+        self.assertEqual(res_revert_streak["streak"], 2)
+        self.assertEqual(res_revert_streak["status"], "CONFIRMED (2 sessions)")
+
+        # fast_derisk blocks upgrades instead of accelerating them
+        res_fast_up = evaluate_hysteresis(
+            [("2026-12-28", 0, -8.0)],
+            1,
+            -5.0,
+            fast_derisk=True,
+            confirm_sessions=2,
+        )
+        self.assertEqual(res_fast_up["effective_rank"], 0)
+        self.assertFalse(res_fast_up["confirmed"])
+        self.assertTrue(res_fast_up["freeze_adds"])
+        self.assertIn("PENDING UPGRADE", res_fast_up["status"])
 
         res_up_needs_buf = evaluate_hysteresis(
             [("2026-12-28", 1, -4.0)],

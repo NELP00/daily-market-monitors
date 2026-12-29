@@ -750,7 +750,8 @@ def summarize_form144_xml(xml_bytes: bytes) -> str | None:
     return f"{actor} filed notice to sell{amt_str}{date_str}{plan_str}"
 
 
-def _decode_8k_items(items: list[str] | None, text: str = "") -> str:
+def _extract_all_8k_item_codes(items: list[str] | None, text: str = "") -> list[str]:
+    """Extract every unique SEC Form 8-K item code from metadata list and filing text (no truncation)."""
     codes: list[str] = []
     if items:
         for it in items:
@@ -758,14 +759,20 @@ def _decode_8k_items(items: list[str] | None, text: str = "") -> str:
                 c = part.strip()
                 if c and c not in codes:
                     codes.append(c)
-    if not codes and text:
+    if text:
         for m in re.finditer(r"\bItem\s+(\d\.\d\d)\b", text, re.IGNORECASE):
             c = m.group(1)
             if c not in codes:
                 codes.append(c)
-            if len(codes) >= 3:
-                break
-    labels = [f"Item {c} ({SEC_8K_ITEMS[c]})" if c in SEC_8K_ITEMS else f"Item {c}" for c in codes[:3]]
+    return codes
+
+
+def _decode_8k_items(items: list[str] | None, text: str = "") -> str:
+    codes = _extract_all_8k_item_codes(items, text)
+    display_codes = list(codes[:3])
+    if "2.04" in codes and "2.04" not in display_codes:
+        display_codes = ["2.04"] + [c for c in codes if c != "2.04"][:2]
+    labels = [f"Item {c} ({SEC_8K_ITEMS[c]})" if c in SEC_8K_ITEMS else f"Item {c}" for c in display_codes]
     return ", ".join(labels)
 
 
@@ -781,6 +788,7 @@ def summarize_html_filing(
     *,
     form: str = "",
     items: list[str] | None = None,
+    codes_out: list[str] | None = None,
 ) -> str | None:
     """Extract clean non-boilerplate summary from HTML/iXBRL SEC filings (spec: docs/specs/stock/sec-filings.md §4)."""
     text = html_bytes[:250_000].decode("utf-8", errors="replace")
@@ -794,6 +802,10 @@ def summarize_html_filing(
 
     item_prefix = ""
     if form.strip().upper().startswith("8-K") or items:
+        if codes_out is not None:
+            for c in _extract_all_8k_item_codes(items, text):
+                if c not in codes_out:
+                    codes_out.append(c)
         decoded = _decode_8k_items(items, text)
         if decoded:
             item_prefix = decoded
@@ -1333,12 +1345,14 @@ def summarize_sec_filing_detailed(
     """Download and extract (plain-English summary, structured metadata) for an SEC filing."""
     fallback = describe_sec_form(form)
     form_up = form.strip().upper()
+    all_codes = _extract_all_8k_item_codes(items) if form_up.startswith("8-K") else []
+    meta_8k: dict[str, Any] = {"items": all_codes} if all_codes else {}
     if form_up.startswith("8-K") and items:
         item_lbl = _decode_8k_items(items)
         if item_lbl:
             fallback = f"{fallback}: {item_lbl}"
     if not report_url:
-        return fallback, {}
+        return fallback, meta_8k
     fetch_url = _strip_sec_xsl_prefix(report_url)
     try:
         if pace_sec and "sec.gov" in fetch_url.lower():
@@ -1353,13 +1367,22 @@ def summarize_sec_filing_detailed(
             if form_up.startswith("144"):
                 return (summarize_form144_xml(raw) or fallback), {}
         elif fetch_url.lower().endswith((".htm", ".html")):
-            snippet = summarize_html_filing(raw, form=form_up, items=items)
+            html_codes: list[str] = []
+            snippet = summarize_html_filing(
+                raw,
+                form=form_up,
+                items=items,
+                codes_out=(html_codes if form_up.startswith("8-K") else None),
+            )
+            html_meta: dict[str, Any] = {"items": html_codes} if html_codes else meta_8k
             if snippet:
                 base_lbl = describe_sec_form(form)
-                return f"{base_lbl}: {snippet}", {}
+                return f"{base_lbl}: {snippet}", html_meta
+            if html_meta:
+                return fallback, html_meta
     except Exception as exc:
         print(f"[warn] Could not summarize SEC filing ({form}): {exc}", file=sys.stderr)
-    return fallback, {}
+    return fallback, meta_8k
 
 
 def summarize_sec_filing(form: str, report_url: str) -> str:
@@ -1520,7 +1543,9 @@ def fetch_sec_filings_edgar(
                 )
                 sec_fetches += 1
             else:
-                summary, meta = describe_sec_form(forms[idx], desc), {}
+                summary, meta = summarize_sec_filing_detailed(forms[idx], "", items=entry_items)
+                if not meta and desc:
+                    summary = describe_sec_form(forms[idx], desc)
             rec: dict[str, Any] = {
                 "form": forms[idx],
                 "date": filing_dates[idx],
@@ -4282,13 +4307,26 @@ def evaluate_stock_scorecard(
     if not (fw.get("_meta") or {}).get("stale"):
         us10y = _parse_float(fw.get("us10y", ""))
         real10 = _parse_float(fw.get("real_10y", ""))
-        if us10y is not None or real10 is not None:
+        fw_reg = str(fw.get("regime") or "").upper()
+        shock_reg = ("REAL-RATE SHOCK" in fw_reg) or ("INFLATION UNANCHORING" in fw_reg)
+        if us10y is not None or real10 is not None or fw_reg:
             has_any_signal = True
         rate_sens = eff_profile.get("rate_sensitivity", "real_10y")
-        if rate_sens == "nominal_10y_mortgage" and us10y is not None and us10y >= 4.75:
+        if rate_sens == "nominal_10y_mortgage" and (
+            (us10y is not None and us10y >= 4.75)
+            or (real10 is not None and real10 >= 2.50)
+            or shock_reg
+        ):
             score -= 2
             s7_deducted += 2
-            risk_flags.append(f"**REFI FREEZE HEADWIND (`10Y UST {us10y:.2f}%`)**")
+            cap_half = True
+            if us10y is not None and us10y >= 4.75:
+                reason_s = f"10Y UST {us10y:.2f}%"
+            elif real10 is not None and real10 >= 2.50:
+                reason_s = f"10Y Real {real10:.2f}%"
+            else:
+                reason_s = str(fw.get("regime") or fw_reg)
+            risk_flags.append(f"**REFI FREEZE HEADWIND (`{reason_s}`) — half-weight cap**")
         elif rate_sens == "real_10y" and real10 is not None and real10 >= 2.50:
             score -= 1
             s7_deducted += 1
@@ -4324,7 +4362,7 @@ def evaluate_stock_scorecard(
                 cred_ded = max(cred_ded, 1)
                 risk_flags.append(f"**OFFTAKER CREDIT OVERHANG (`ORCL CDS {orcl_cds:,.0f} bp`)**")
 
-        if (
+        if credit_exp != "none" and (
             (hyp5 is not None and hyp5 >= 85.0)
             or "SYSTEMIC HYPERSCALER CONTAGION" in trans_stage
             or st_reg == "HYPERSCALER CONTAGION"
@@ -5558,7 +5596,7 @@ def load_prior_stock_snapshot(
         return out
     rows.sort(key=lambda x: x[0])
     out["prev"] = rows[-1][1]
-    out["recent_rows"] = [r for _, r in rows[-5:]]
+    out["recent_rows"] = [r for _, r in rows[-15:]]
     wow_cands = [r for d_obj, r in rows if (cur_d - d_obj).days >= 5]
     if wow_cands:
         out["wow"] = wow_cands[-1]
@@ -6138,12 +6176,13 @@ def _compute_stock_analytics_bundle(
         entries.sort(key=lambda x: x[0])
         cur_rk = _stock_directive_rank(scorecard["sizing_directive"])
         if cur_rk is not None:
-            band_cut = {4: 3.0, 3: 0.0, 2: -3.0, 1: -6.0}.get(cur_rk)
+            band_cutoffs = {4: 3.0, 3: 0.0, 2: -3.0, 1: -6.0}
             hy = evaluate_hysteresis(
                 entries,
                 cur_rk,
                 float(scorecard["sizing_score"]),
-                band_cutoff=band_cut,
+                band_cutoff=band_cutoffs.get(cur_rk),
+                band_cutoffs=band_cutoffs,
                 fast_derisk=bool(scorecard.get("cap_veto") or scorecard.get("data_unavailable")),
                 confirm_sessions=2,
             )

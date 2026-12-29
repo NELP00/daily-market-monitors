@@ -4765,12 +4765,13 @@ def build_markdown(
             or scorecard.get("transmission_stage") == "SYSTEMIC HYPERSCALER CONTAGION"
         )
         if cur_rk is not None:
-            band_cut = {4: 3.0, 3: 1.0, 2: -2.0, 1: -5.0}.get(cur_rk)
+            band_cutoffs = {4: 3.0, 3: 1.0, 2: -2.0, 1: -5.0}
             hy = evaluate_hysteresis(
                 hy_entries,
                 cur_rk,
                 float(scorecard["score"]),
-                band_cutoff=band_cut,
+                band_cutoff=band_cutoffs.get(cur_rk),
+                band_cutoffs=band_cutoffs,
                 fast_derisk=fast_dr,
                 confirm_sessions=2,
             )

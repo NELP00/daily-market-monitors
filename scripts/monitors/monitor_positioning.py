@@ -3982,12 +3982,13 @@ def build_markdown(
             entries.append((rd, rk, _common_parse_float(r.get("pm_score"))))
         cur_rk = _positioning_directive_rank(pm_score["call"])
         if cur_rk is not None:
-            band_cut = {4: 5.0, 3: 2.0, 2: -2.0, 1: -9.0}.get(cur_rk)
+            band_cutoffs = {4: 5.0, 3: 2.0, 2: -2.0, 1: -9.0}
             hy = evaluate_hysteresis(
                 entries,
                 cur_rk,
                 float(pm_score["total"]),
-                band_cutoff=band_cut,
+                band_cutoff=band_cutoffs.get(cur_rk),
+                band_cutoffs=band_cutoffs,
                 fast_derisk=bool(pm_score["forced_unwind"] or pm_score["data_unavailable"]),
                 confirm_sessions=2,
             )

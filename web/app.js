@@ -694,9 +694,12 @@
 
       const isFlex = r.PositionValue !== undefined || r.FifoPnlUnrealized !== undefined;
       const ccy = (r.CurrencyPrimary || r.Currency || 'USD').trim().toUpperCase();
-      const rawFx = r.FXRateToBase !== undefined && String(r.FXRateToBase).trim() !== ''
-        ? Number(r.FXRateToBase)
-        : (r.FxRateToBase !== undefined && String(r.FxRateToBase).trim() !== '' ? Number(r.FxRateToBase) : null);
+      const rawFxCandidate = r.FXRateToBase !== undefined && String(r.FXRateToBase).trim() !== ''
+        ? r.FXRateToBase
+        : (r.FxRateToBase !== undefined && String(r.FxRateToBase).trim() !== ''
+          ? r.FxRateToBase
+          : (r.FxRateToUSD !== undefined && String(r.FxRateToUSD).trim() !== '' ? r.FxRateToUSD : null));
+      const rawFx = rawFxCandidate !== null ? Number(rawFxCandidate) : null;
       let fxRate = 1;
       if (isFlex && ccy && ccy !== 'USD') {
         if (rawFx !== null && Number.isFinite(rawFx) && rawFx > 0) {
@@ -707,13 +710,19 @@
       } else if (rawFx !== null && Number.isFinite(rawFx) && rawFx > 0) {
         fxRate = rawFx;
       }
+      // Non-Flex exports (ValueUSD / MarketValueUSD / C# CsvReportExporter) are already denominated in USD.
+      const multFx = isFlex ? fxRate : 1;
 
       const rawClass = (r.AssetClass || '').trim().toUpperCase();
-      const rawVal = Number(isFlex ? r.PositionValue : (r.ValueUSD !== undefined ? r.ValueUSD : 0));
-      const value = rawVal * fxRate;
+      const rawSecType = (r.SecType || '').trim().toUpperCase();
+      const nonFlexValRaw = r.ValueUSD !== undefined && String(r.ValueUSD).trim() !== ''
+        ? r.ValueUSD
+        : (r.MarketValueUSD !== undefined && String(r.MarketValueUSD).trim() !== '' ? r.MarketValueUSD : 0);
+      const rawVal = Number(isFlex ? r.PositionValue : nonFlexValRaw);
+      const value = rawVal * multFx;
       if (!Number.isFinite(value) || value === 0) continue;
 
-      if (rawClass === 'CASH') {
+      if (rawClass === 'CASH' || rawSecType === 'CASH') {
         csvCashUsd += value;
         csvCashByCcy[ccy] = (csvCashByCcy[ccy] || 0) + value;
         continue;
@@ -721,28 +730,36 @@
 
       const qty = Number(r.Quantity || 0);
       const rawPnl = Number(isFlex ? r.FifoPnlUnrealized : (r.UnrealizedPnlUSD !== undefined ? r.UnrealizedPnlUSD : 0));
-      const pnl = (Number.isFinite(rawPnl) ? rawPnl : 0) * fxRate;
+      const pnl = (Number.isFinite(rawPnl) ? rawPnl : 0) * multFx;
 
       const occ = parseOccOption(symbol);
-      const isOption = rawClass === 'OPT' || rawClass === 'FOP' || rawClass.includes('OPTION') || Boolean(occ);
+      const isOption = (
+        rawClass === 'OPT' || rawClass === 'FOP' || rawClass.includes('OPTION')
+        || rawSecType === 'OPT' || rawSecType === 'FOP' || Boolean(occ)
+      );
       const assetClass = isOption ? 'Options' : (rawClass === 'STK' ? 'Equities' : (rawClass || 'Equities'));
       const rawCostBasis = isFlex && r.CostBasisMoney !== undefined && String(r.CostBasisMoney).trim() !== ''
-        ? Number(r.CostBasisMoney) * fxRate
+        ? Number(r.CostBasisMoney) * multFx
         : value - pnl;
       const costBasis = Number.isFinite(rawCostBasis) ? rawCostBasis : value - pnl;
       const rawMult = Number(r.Multiplier || 0);
       const mult = Number.isFinite(rawMult) && rawMult > 0 ? rawMult : (isOption ? 100 : 1);
       const mark = isFlex && r.MarkPrice !== undefined && String(r.MarkPrice).trim() !== ''
         ? Number(r.MarkPrice)
-        : (qty ? rawVal / (qty * mult) : 0);
+        : (r.MarketPriceNative !== undefined && String(r.MarketPriceNative).trim() !== ''
+          ? Number(r.MarketPriceNative)
+          : (qty ? rawVal / (qty * mult) : 0));
       const avgCost = isFlex && r.CostBasisPrice !== undefined && String(r.CostBasisPrice).trim() !== ''
         ? Number(r.CostBasisPrice)
-        : (qty ? (costBasis / fxRate) / (qty * mult) : 0);
+        : (qty ? (costBasis / multFx) / (qty * mult) : 0);
       const retPct = Math.abs(costBasis) > 0 ? (pnl / Math.abs(costBasis)) * 100 : 0;
       const underlying = occ ? occ.underlying : (r.UnderlyingSymbol ? String(r.UnderlyingSymbol).trim().toUpperCase() : symbol.split(/\s+/)[0].toUpperCase());
 
       const rawDelta = r.Delta !== undefined && String(r.Delta).trim() !== '' ? Number(r.Delta) : null;
       const rawUndPx = r.UnderlyingPrice !== undefined && String(r.UnderlyingPrice).trim() !== '' ? Number(r.UnderlyingPrice) : null;
+      const rawPreDeltaExp = r.DeltaAdjustedExposureUSD !== undefined && String(r.DeltaAdjustedExposureUSD).trim() !== ''
+        ? Number(r.DeltaAdjustedExposureUSD)
+        : null;
       const rawRight = String(r.PutCall || r['Put/Call'] || r.OptionRight || '').trim().toUpperCase();
       const isPut = rawRight.startsWith('P') || Boolean(occ && occ.right === 'Put');
 
@@ -765,6 +782,7 @@
         retPct,
         delta: rawDelta !== null && Number.isFinite(rawDelta) ? rawDelta : null,
         underlyingPrice: rawUndPx !== null && Number.isFinite(rawUndPx) && rawUndPx > 0 ? rawUndPx : null,
+        precomputedDeltaExp: rawPreDeltaExp !== null && Number.isFinite(rawPreDeltaExp) ? rawPreDeltaExp : null,
       });
     }
     parsed.csvCashUsd = csvCashUsd;
@@ -776,7 +794,7 @@
   function _extractDirectiveText(mon, label) {
     if (!mon) return '';
     const md = String(mon.markdown || '');
-    const re = new RegExp(`${label}:\\s*(?:\\*\\*)?\`([^\`]+)\``, 'i');
+    const re = new RegExp(`${label}:\\s*(?:\\*\\*)?\\s*\`([^\`]+)\``, 'i');
     const m = md.match(re);
     return m ? m[1].trim() : '';
   }
@@ -844,10 +862,18 @@
 
     const curPct = u.pctOfNav;
     let rebalanceNote;
-    if (coreHoldCapPct !== null && curPct > 0) {
-      rebalanceNote = curPct > coreHoldCapPct
-        ? `Trim ${(curPct - coreHoldCapPct).toFixed(1)}pp (>core cap ${coreHoldCapPct.toFixed(1)}%)`
-        : `Hold ≤${coreHoldCapPct.toFixed(1)}% core cap (no adds)`;
+    if (coreHoldCapPct !== null) {
+      if (curPct > coreHoldCapPct) {
+        rebalanceNote = `Trim ${(curPct - coreHoldCapPct).toFixed(1)}pp (>core cap ${coreHoldCapPct.toFixed(1)}%)`;
+      } else if (curPct > 0) {
+        rebalanceNote = `Hold ≤${coreHoldCapPct.toFixed(1)}% core cap (no adds)`;
+      } else if (curPct < 0) {
+        rebalanceNote = `Net short (${curPct.toFixed(1)}%) — no long adds`;
+      } else {
+        rebalanceNote = 'Flat — no new adds';
+      }
+    } else if (curPct < 0) {
+      rebalanceNote = `Net short (${curPct.toFixed(1)}%) vs long target ${targetPctNav.toFixed(1)}%`;
     } else if (Math.abs(curPct - targetPctNav) <= deadbandPct) {
       rebalanceNote = `In band (±${deadbandPct.toFixed(1)}%)`;
     } else if (curPct > targetPctNav) {
@@ -874,19 +900,24 @@
       positions.filter((p) => !p.isOption && p.mark > 0).map((p) => [p.underlying, p.mark])
     );
 
+    let premiumFallbackOptCount = 0;
     const enriched = positions.map((p) => {
       let deltaExposure = p.value;
       let dte = null;
       let pinRisk = false;
       if (p.isOption) {
         const undPx = p.underlyingPrice || spotByUnd.get(p.underlying) || null;
-        if (p.delta !== null && undPx !== null && undPx > 0) {
+        if (p.precomputedDeltaExp !== null && p.precomputedDeltaExp !== undefined) {
+          deltaExposure = p.precomputedDeltaExp;
+        } else if (p.delta !== null && undPx !== null && undPx > 0) {
           deltaExposure = p.qty * p.mult * p.delta * undPx * (p.fxRate || 1);
         } else if (p.isPut || (p.occ && p.occ.right === 'Put')) {
           // Long put has positive market value but negative directional delta exposure.
           deltaExposure = -p.value;
+          premiumFallbackOptCount += 1;
         } else {
           deltaExposure = p.value;
+          premiumFallbackOptCount += 1;
         }
         if (p.occ && p.occ.expiry) {
           const parts = p.occ.expiry.split('-').map(Number);
@@ -899,6 +930,11 @@
       }
       return { ...p, deltaExposure, dte, pinRisk };
     });
+    if (premiumFallbackOptCount > 0) {
+      warnings.push(
+        `${premiumFallbackOptCount} option leg(s) missing Delta/UnderlyingPrice — using signed market value fallback (may substantially understate ATM delta notional).`
+      );
+    }
 
     const netMarketVal = enriched.reduce((a, p) => a + p.value, 0);
     const longMktVal = enriched.filter((p) => p.value > 0).reduce((a, p) => a + p.value, 0);
@@ -952,6 +988,8 @@
     const deltaGrossPctNav = navDenom > 0 ? (deltaGross / navDenom) * 100 : 0;
     const deltaNetPctNav = navDenom > 0 ? (deltaNet / navDenom) * 100 : 0;
     const cashPctNav = navDenom > 0 ? (effectiveCashUsd / navDenom) * 100 : 0;
+    const freeCashUsd = effectiveCashUsd - Math.abs(shortMktVal);
+    const freeCashPctNav = navDenom > 0 ? (freeCashUsd / navDenom) * 100 : 0;
 
     // PM Policy Compliance Checks against live loaded monitor reports
     const monitors = Array.isArray(options.monitors) ? options.monitors : [];
@@ -1034,13 +1072,16 @@
       });
     }
 
-    const l1Breach = deltaGrossPctNav > envMaxGross || deltaNetPctNav > envMaxNet || cashPctNav < envMinCash;
+    const l1CashText = shortMktVal < 0
+      ? `Free Cash ${freeCashPctNav.toFixed(1)}% (≥${envMinCash}%, total cash ${cashPctNav.toFixed(1)}%)`
+      : `Cash ${cashPctNav.toFixed(1)}% (≥${envMinCash}%)`;
+    const l1Breach = deltaGrossPctNav > envMaxGross || deltaNetPctNav > envMaxNet || freeCashPctNav < envMinCash;
     compliance.push({
       id: 'level1',
       title: 'Level 1 · Book Envelope',
       status: l1Breach ? 'breach' : 'ok',
       badge: l1Breach ? 'BREACH' : 'PASS',
-      detail: `Δ-Gross ${deltaGrossPctNav.toFixed(1)}% (≤${envMaxGross}%) · Δ-Net ${deltaNetPctNav.toFixed(1)}% (≤${envMaxNet}%${fwTight ? ' incl. -10pp rates' : ''}${ddNote}) · Cash ${cashPctNav.toFixed(1)}% (≥${envMinCash}%) — ${envLabel}`,
+      detail: `Δ-Gross ${deltaGrossPctNav.toFixed(1)}% (≤${envMaxGross}%) · Δ-Net ${deltaNetPctNav.toFixed(1)}% (≤${envMaxNet}%${fwTight ? ' incl. -10pp rates' : ''}${ddNote}) · ${l1CashText} — ${envLabel}`,
     });
 
     // Level 2: Single-name concentration (10% entry / 12% MTM trim cap)
@@ -1054,19 +1095,23 @@
       detail: maxSingle ? `Top: ${maxSingle.sym} ${maxSingle.pctOfNav.toFixed(1)}% NAV (10% entry / 12% trim)` : 'No positions',
     });
 
-    // Level 3: AI Infra/Power cluster cap & sub-caps (§4.1)
+    const _fmtCluster = (netAbs, gross) => (
+      gross > netAbs + 0.05 ? `net Δ ${netAbs.toFixed(1)}% (gross ${gross.toFixed(1)}%)` : `net Δ ${netAbs.toFixed(1)}%`
+    );
+
+    // Level 3: AI Infra/Power cluster cap & credit-scaled sub-caps (§4.1, net signed so OLS pair hedges offset)
     const aiSet = new Set(['NBIS', 'BE', 'EROC', 'CRWV', 'ORCL', 'NVDA', 'AVGO', 'SMH', 'GRID']);
-    const aiClusterAbs = underlyings
-      .filter((u) => aiSet.has(u.sym))
-      .reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
+    const aiUnds = underlyings.filter((u) => aiSet.has(u.sym));
+    const aiNetAbs = Math.abs(aiUnds.reduce((a, u) => a + u.pctOfNav, 0));
+    const aiGross = aiUnds.reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
     const neocloudSet = new Set(['NBIS', 'CRWV']);
-    const powerSet = new Set(['BE', 'EROC']);
-    const neocloudAbs = underlyings.filter((u) => neocloudSet.has(u.sym)).reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
-    const powerAbs = underlyings.filter((u) => powerSet.has(u.sym)).reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
+    const powerSet = new Set(['BE', 'EROC', 'GRID']);
+    const neocloudUnds = underlyings.filter((u) => neocloudSet.has(u.sym));
+    const powerUnds = underlyings.filter((u) => powerSet.has(u.sym));
+    const neocloudNetAbs = Math.abs(neocloudUnds.reduce((a, u) => a + u.pctOfNav, 0));
+    const powerNetAbs = Math.abs(powerUnds.reduce((a, u) => a + u.pctOfNav, 0));
     const gpuMon = monById.get('gpu-rent');
     const gpuImpaired = /Collateral Regime:\s*`IMPAIRED/i.test(String(gpuMon?.markdown || ''));
-    const neocloudCap = gpuImpaired ? 11.25 : 15.0;
-    const powerCap = 20.0;
 
     const credMon = monById.get('ai-credit');
     const credDir = _extractDirectiveText(credMon, 'PM Directive') || _extractDirectiveText(credMon, 'Desk Directive');
@@ -1081,18 +1126,23 @@
     } else if (/SELECTIVE/i.test(credDir)) {
       clusterCap = 22.5; credNote = ' (credit SELECTIVE)';
     }
-    const l3Breach = aiClusterAbs > clusterCap || neocloudAbs > neocloudCap || powerAbs > powerCap;
+    const creditMult = clusterCap / 30.0;
+    const neocloudCap = Number(((gpuImpaired ? 11.25 : 15.0) * creditMult).toFixed(2));
+    const powerCap = Number((20.0 * creditMult).toFixed(2));
+    const l3Breach = aiNetAbs > clusterCap || neocloudNetAbs > neocloudCap || powerNetAbs > powerCap;
     compliance.push({
       id: 'level3',
       title: 'Level 3 · AI/Power Cluster Cap',
       status: l3Breach ? 'breach' : 'ok',
       badge: l3Breach ? 'BREACH' : 'PASS',
-      detail: `AI/Power Δ-abs ${aiClusterAbs.toFixed(1)}% vs max ${clusterCap.toFixed(1)}% NAV${credNote} · Neocloud ${neocloudAbs.toFixed(1)}% (≤${neocloudCap.toFixed(2)}%${gpuImpaired ? ' GPU impaired' : ''}) · Power ${powerAbs.toFixed(1)}% (≤${powerCap.toFixed(1)}%)`,
+      detail: `AI/Power ${_fmtCluster(aiNetAbs, aiGross)} vs max ${clusterCap.toFixed(1)}% NAV${credNote} · Neocloud ${neocloudNetAbs.toFixed(1)}% (≤${neocloudCap.toFixed(2)}%${gpuImpaired ? ' GPU impaired' : ''}) · Power ${powerNetAbs.toFixed(1)}% (≤${powerCap.toFixed(2)}%)`,
     });
 
-    // Level 3: Cybersecurity cluster cap (§4.2)
+    // Level 3: Cybersecurity cluster cap (§4.2, net signed)
     const cyberSet = new Set(['CRWD', 'PANW', 'FTNT', 'CHKP', 'ZS', 'NET', 'NTSK', 'OKTA', 'SAIL', 'RBRK', 'VRNS', 'S', 'QLYS', 'TENB', 'CIBR', 'HACK', 'BUG']);
-    const cyberAbs = underlyings.filter((u) => cyberSet.has(u.sym)).reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
+    const cyberUnds = underlyings.filter((u) => cyberSet.has(u.sym));
+    const cyberNetAbs = Math.abs(cyberUnds.reduce((a, u) => a + u.pctOfNav, 0));
+    const cyberGross = cyberUnds.reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
     const cyberMon = monById.get('cybersecurity');
     const cyberCall = _extractDirectiveText(cyberMon, 'PM Sizing Call');
     let cyberCap = 10.0;
@@ -1102,14 +1152,16 @@
     compliance.push({
       id: 'level3_cyber',
       title: 'Level 3 · Cyber Cluster Cap',
-      status: cyberAbs > cyberCap ? 'breach' : 'ok',
-      badge: cyberAbs > cyberCap ? 'BREACH' : 'PASS',
-      detail: `Cyber Δ-abs ${cyberAbs.toFixed(1)}% vs max ${cyberCap.toFixed(1)}% NAV${cyberCall ? ` (${cyberCall})` : ' (default NEUTRAL)'}`,
+      status: cyberNetAbs > cyberCap ? 'breach' : 'ok',
+      badge: cyberNetAbs > cyberCap ? 'BREACH' : 'PASS',
+      detail: `Cyber ${_fmtCluster(cyberNetAbs, cyberGross)} vs max ${cyberCap.toFixed(1)}% NAV${cyberCall ? ` (${cyberCall})` : ' (default NEUTRAL)'}`,
     });
 
-    // Level 3: Rates & Housing cluster cap (§4.3)
+    // Level 3: Rates & Housing cluster cap (§4.3, net signed)
     const ratesSet = new Set(['RKT', 'UWMC', 'COOP', 'PFSI', 'ITB', 'XHB', 'MBB']);
-    const ratesAbs = underlyings.filter((u) => ratesSet.has(u.sym)).reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
+    const ratesUnds = underlyings.filter((u) => ratesSet.has(u.sym));
+    const ratesNetAbs = Math.abs(ratesUnds.reduce((a, u) => a + u.pctOfNav, 0));
+    const ratesGross = ratesUnds.reduce((a, u) => a + Math.abs(u.pctOfNav), 0);
     let ratesCap = 11.25;
     if (/GOLDILOCKS|EASING \/ CUT CYCLE/i.test(fwRegime)) {
       ratesCap = 15.0;
@@ -1121,9 +1173,9 @@
     compliance.push({
       id: 'level3_rates',
       title: 'Level 3 · Rates & Housing Cap',
-      status: ratesAbs > ratesCap ? 'breach' : 'ok',
-      badge: ratesAbs > ratesCap ? 'BREACH' : 'PASS',
-      detail: `Rates/Housing Δ-abs ${ratesAbs.toFixed(1)}% vs max ${ratesCap.toFixed(2)}% NAV${fwRegime ? ` (${fwRegime})` : ' (default)'}`,
+      status: ratesNetAbs > ratesCap ? 'breach' : 'ok',
+      badge: ratesNetAbs > ratesCap ? 'BREACH' : 'PASS',
+      detail: `Rates/Housing ${_fmtCluster(ratesNetAbs, ratesGross)} vs max ${ratesCap.toFixed(2)}% NAV${fwRegime ? ` (${fwRegime})` : ' (default)'}`,
     });
 
     // FX: Non-Base Currency Exposure Cap (§8)
@@ -1188,6 +1240,7 @@
       positions: enriched,
       warnings,
       effectiveCashUsd,
+      freeCashUsd,
       csvCash,
       drawdownPct,
       netMarketVal,
@@ -1205,6 +1258,7 @@
       deltaGrossPctNav,
       deltaNetPctNav,
       cashPctNav,
+      freeCashPctNav,
       totalCost,
       totalPnl,
       totalRet,

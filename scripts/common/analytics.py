@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from scripts.common.parsing import clean_text, parse_float
@@ -175,24 +175,28 @@ def evaluate_hysteresis(
     current_score: float | None = None,
     *,
     band_cutoff: float | None = None,
+    band_cutoffs: Mapping[int, float] | None = None,
     fast_derisk: bool = False,
     confirm_sessions: int = 2,
 ) -> dict[str, Any]:
     """Evaluate asymmetric hysteresis confirmation & 1-pt score deadband (INV-PM-5).
 
     `prior_entries` must be chronological `(date_iso, rank_int, score_or_none)` tuples
-    where higher `rank_int` denotes a more risk-on directive band.
+    where higher `rank_int` denotes a more risk-on directive band. Replays forward from
+    the first session to track `confirmed_rank` so unconfirmed spikes never corrupt
+    baseline state, upgrades require `confirm_sessions` + deadband buffer, and
+    `fast_derisk` only accelerates de-risking (never upgrades).
     """
-    if fast_derisk:
-        return {
-            "effective_rank": current_rank,
-            "raw_rank": current_rank,
-            "status": "FAST DE-RISK (T+0)",
-            "confirmed": True,
-            "freeze_adds": True,
-            "streak": 1,
-        }
     if not prior_entries:
+        if fast_derisk:
+            return {
+                "effective_rank": current_rank,
+                "raw_rank": current_rank,
+                "status": "FAST DE-RISK (T+0)",
+                "confirmed": True,
+                "freeze_adds": True,
+                "streak": 1,
+            }
         return {
             "effective_rank": current_rank,
             "raw_rank": current_rank,
@@ -203,15 +207,70 @@ def evaluate_hysteresis(
         }
 
     req = max(1, confirm_sessions)
-    prev_rank = prior_entries[-1][1]
 
-    if current_rank < prev_rank:
-        streak = 1
-        for _d, rk, _sc in reversed(prior_entries):
-            if rk <= current_rank:
-                streak += 1
-            else:
-                break
+    def _resolve_cutoff(rk: int) -> float | None:
+        if band_cutoffs is not None and rk in band_cutoffs:
+            return band_cutoffs[rk]
+        if rk == current_rank:
+            return band_cutoff
+        return None
+
+    def _deadband_ok(rk: int, sc: float | None) -> bool:
+        cut = _resolve_cutoff(rk)
+        return True if (cut is None or sc is None) else (sc >= cut + 1.0)
+
+    confirmed_rank = prior_entries[0][1]
+    confirmed_streak = 1
+    pending_down_streak = 0
+    pending_up_ranks: list[int] = []
+
+    for _d, rk, sc in prior_entries[1:]:
+        if rk == confirmed_rank:
+            confirmed_streak = (confirmed_streak + 1) if (pending_down_streak == 0 and not pending_up_ranks) else 1
+            pending_down_streak = 0
+            pending_up_ranks = []
+        elif rk < confirmed_rank:
+            pending_up_ranks = []
+            pending_down_streak += 1
+            if pending_down_streak >= req:
+                confirmed_rank = rk
+                confirmed_streak = pending_down_streak
+                pending_down_streak = 0
+        else:
+            pending_down_streak = 0
+            pending_up_ranks.append(rk)
+            up_streak = 0
+            for prev_up in reversed(pending_up_ranks):
+                if prev_up >= rk:
+                    up_streak += 1
+                else:
+                    break
+            if up_streak >= req and _deadband_ok(rk, sc):
+                confirmed_rank = rk
+                confirmed_streak = up_streak
+                pending_up_ranks = []
+
+    if fast_derisk:
+        if current_rank <= confirmed_rank:
+            return {
+                "effective_rank": current_rank,
+                "raw_rank": current_rank,
+                "status": "FAST DE-RISK (T+0)",
+                "confirmed": True,
+                "freeze_adds": True,
+                "streak": 1,
+            }
+        return {
+            "effective_rank": confirmed_rank,
+            "raw_rank": current_rank,
+            "status": "PENDING UPGRADE (de-risk blocker active — hold prior cap)",
+            "confirmed": False,
+            "freeze_adds": True,
+            "streak": 1,
+        }
+
+    if current_rank < confirmed_rank:
+        streak = pending_down_streak + 1
         if streak >= req:
             return {
                 "effective_rank": current_rank,
@@ -222,7 +281,7 @@ def evaluate_hysteresis(
                 "streak": streak,
             }
         return {
-            "effective_rank": prev_rank,
+            "effective_rank": confirmed_rank,
             "raw_rank": current_rank,
             "status": f"PENDING DOWNGRADE ({streak}/{req} — freeze adds T+0)",
             "confirmed": False,
@@ -230,43 +289,34 @@ def evaluate_hysteresis(
             "streak": streak,
         }
 
-    if current_rank > prev_rank:
-        streak = 1
-        for _d, rk, _sc in reversed(prior_entries):
-            if rk >= current_rank:
-                streak += 1
+    if current_rank > confirmed_rank:
+        up_streak = 1
+        for prev_up in reversed(pending_up_ranks):
+            if prev_up >= current_rank:
+                up_streak += 1
             else:
                 break
-        deadband_ok = (
-            True
-            if (band_cutoff is None or current_score is None)
-            else (current_score >= band_cutoff + 1.0)
-        )
-        if streak >= req and deadband_ok:
+        deadband_ok = _deadband_ok(current_rank, current_score)
+        if up_streak >= req and deadband_ok:
             return {
                 "effective_rank": current_rank,
                 "raw_rank": current_rank,
-                "status": f"CONFIRMED UPGRADE ({streak}/{req} sessions)",
+                "status": f"CONFIRMED UPGRADE ({up_streak}/{req} sessions)",
                 "confirmed": True,
                 "freeze_adds": False,
-                "streak": streak,
+                "streak": up_streak,
             }
-        reason = "needs >=1pt buffer" if (streak >= req and not deadband_ok) else f"{streak}/{req} sessions"
+        reason = "needs >=1pt buffer" if (up_streak >= req and not deadband_ok) else f"{up_streak}/{req} sessions"
         return {
-            "effective_rank": prev_rank,
+            "effective_rank": confirmed_rank,
             "raw_rank": current_rank,
             "status": f"PENDING UPGRADE ({reason} — hold prior cap)",
             "confirmed": False,
             "freeze_adds": False,
-            "streak": streak,
+            "streak": up_streak,
         }
 
-    streak = 1
-    for _d, rk, _sc in reversed(prior_entries):
-        if rk == current_rank:
-            streak += 1
-        else:
-            break
+    streak = (confirmed_streak + 1) if (pending_down_streak == 0 and not pending_up_ranks) else 1
     plural = "s" if streak != 1 else ""
     return {
         "effective_rank": current_rank,

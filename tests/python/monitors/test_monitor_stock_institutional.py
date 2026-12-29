@@ -2341,6 +2341,90 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         md_wh = ms.format_webhook_summary("## BE\n> **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **8.0%**\n")
         self.assertIn("Vol-Budget Weight Guide", md_wh)
 
+    def test_audit_fixes_8k_item_204_rkt_cap_half_and_credit_scope(self) -> None:
+        today = dt.date(2026, 12, 28)
+
+        # 1. 4+-item HTML 8-K preserves Item 2.04 in meta["items"], summary, and triggers debt_default_8k_30d + NO NEW ADDS veto
+        html_8k = b"""<html><body>
+          <p>Item 1.01 Entry into a Material Definitive Agreement.</p>
+          <p>Item 2.02 Results of Operations and Financial Condition.</p>
+          <p>Item 5.02 Departure of Directors or Certain Officers.</p>
+          <p>Item 2.04 Triggering Events That Accelerate or Increase a Direct Financial Obligation.</p>
+          <p>Company received an acceleration notice under its senior credit facility exceeding $150 million.</p>
+        </body></html>"""
+        with mock.patch.object(ms, "http_get", return_value=html_8k):
+            summary, meta = ms.summarize_sec_filing_detailed(
+                "8-K",
+                "https://www.sec.gov/Archives/edgar/data/1664703/0001/d8k.htm",
+                items=["1.01", "2.02", "5.02", "2.04"],
+            )
+        self.assertIn("2.04", meta.get("items", []))
+        self.assertIn("1.01", meta.get("items", []))
+        self.assertIn("5.02", meta.get("items", []))
+        self.assertIn("Item 2.04", summary)
+
+        # Also works when Item 2.04 only appears in HTML body (not in items metadata)
+        with mock.patch.object(ms, "http_get", return_value=html_8k):
+            summary_body, meta_body = ms.summarize_sec_filing_detailed(
+                "8-K",
+                "https://www.sec.gov/Archives/edgar/data/1664703/0001/d8k.htm",
+                items=None,
+            )
+        self.assertIn("2.04", meta_body.get("items", []))
+        self.assertIn("Item 2.04", summary_body)
+
+        filing_rec = [{"form": "8-K", "date": "2026-12-20", "description": summary_body, "meta": meta_body}]
+        ins = ms.extract_insider_signals(filing_rec, today)
+        self.assertTrue(ins["debt_default_8k_30d"])
+        sc_8k = ms.evaluate_stock_scorecard("BE", {"SMA50": "5.0%", "SMA200": "10.0%"}, {}, filing_rec, {}, today)
+        self.assertTrue(sc_8k["cap_veto"])
+        self.assertEqual(sc_8k["sizing_directive"], "NO NEW ADDS / MACRO & EVENT VETO")
+
+        # Empty report_url preserves 8-K items metadata (no truncation)
+        sum_empty, meta_empty = ms.summarize_sec_filing_detailed("8-K", "", items=["1.01", "2.02", "5.02", "2.04"])
+        self.assertIn("2.04", meta_empty.get("items", []))
+        self.assertIn("Item 2.04", sum_empty)
+
+        # 2. RKT (nominal_10y_mortgage) enforces hard cap_half under 10Y >= 4.75% even with strong bullish stack (+7)
+        bull_filings = [{"form": "4", "date": today.isoformat(), "description": "CEO bought 10,000 shares"}]
+        sc_rkt_10y = ms.evaluate_stock_scorecard(
+            "RKT",
+            {"SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            bull_filings,
+            {"fedwatch": {"us10y": "5.04"}, "positioning": {"regime": "ASYMMETRIC LONG"}},
+            today,
+            exec_m={"vrp": -8.0, "iv_30d": 45.0},
+            sec_xbrl={"fpi_annual_lag": False, "rpo_yoy_pct": 50.0, "gm_yoy_bps": 400, "rev_yoy_pct": 30.0},
+            consensus={"revisions": {"1m": {"tgt_pct": 12.0, "fwd_eps_pct": 8.0}}},
+        )
+        self.assertEqual(sc_rkt_10y["sizing_directive"], "HALF WEIGHT / TACTICAL ONLY (0.5x)")
+        self.assertTrue(any("REFI FREEZE HEADWIND" in fl and "half-weight cap" in fl for fl in sc_rkt_10y["risk_flags"]))
+
+        sc_rkt_reg = ms.evaluate_stock_scorecard(
+            "RKT",
+            {"SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            bull_filings,
+            {"fedwatch": {"regime": "INFLATION UNANCHORING"}, "positioning": {"regime": "ASYMMETRIC LONG"}},
+            today,
+        )
+        self.assertEqual(sc_rkt_reg["sizing_directive"], "HALF WEIGHT / TACTICAL ONLY (0.5x)")
+        self.assertTrue(any("INFLATION UNANCHORING" in fl for fl in sc_rkt_reg["risk_flags"]))
+
+        # 3. Non-AI ticker (credit_exp == "none", e.g., RKT) is immune to AI-credit DEFENSIVE / CUT cap_quarter
+        sc_rkt_cred = ms.evaluate_stock_scorecard(
+            "RKT",
+            {"SMA50": "5.0%", "SMA200": "10.0%"},
+            {},
+            [],
+            {"credit": {"hyperscaler_bond_5y_bp": "95.0", "transmission_stage": "SYSTEMIC HYPERSCALER CONTAGION", "desk_directive": "DEFENSIVE / CUT LEVERAGED AI BETA"}},
+            today,
+        )
+        self.assertEqual(sc_rkt_cred["sizing_score"], 2)
+        self.assertEqual(sc_rkt_cred["sizing_directive"], "STANDARD WEIGHT (0.75x–1.0x)")
+        self.assertFalse(any("CONTAGION" in fl for fl in sc_rkt_cred["risk_flags"]))
+
 
 if __name__ == "__main__":
     unittest.main()

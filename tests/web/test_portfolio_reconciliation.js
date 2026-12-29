@@ -285,4 +285,147 @@ assert.ok(helpers, 'Expected __ibkrPortfolioHelpers exported from web/app.js');
   assert.ok(inv7.detail.includes('pin risk'));
 }
 
-console.log('PASS  test_portfolio_reconciliation: all 7 reconciliation & compliance suites passed');
+// 8. Transmission Stage alone tightens Level 3 to 7.5% & credit-scales AI sub-caps (incl. GPU impaired)
+{
+  const csv = [
+    'Symbol,AssetClass,Quantity,MarkPrice,PositionValue,CostBasisPrice,CostBasisMoney,FifoPnlUnrealized,CurrencyPrimary,FXRateToBase',
+    'NBIS,STK,100,100,10000,100,10000,0,USD,1',
+  ].join('\n');
+  const pos = helpers.normalizePositions(helpers.parseCsv(csv));
+
+  // SELECTIVE directive overridden by Transmission Stage: `SYSTEMIC HYPERSCALER CONTAGION` -> 0.25x (7.5% / 3.75% / 5.00%)
+  const monitorsContagion = [
+    {
+      id: 'ai-credit',
+      markdown: '> **PM Directive: `SELECTIVE / HEDGE SPV & DURATION`**\n> **Transmission Stage:** `SYSTEMIC HYPERSCALER CONTAGION`',
+    },
+  ];
+  const aCont = helpers.computePortfolioAnalytics(pos, { cashUsd: 90000, monitors: monitorsContagion });
+  const l3Cont = aCont.compliance.find((c) => c.id === 'level3');
+  assert.equal(l3Cont.status, 'breach');
+  assert.ok(l3Cont.detail.includes('max 7.5%'), l3Cont.detail);
+  assert.ok(l3Cont.detail.includes('≤3.75%'), l3Cont.detail);
+  assert.ok(l3Cont.detail.includes('≤5.00%'), l3Cont.detail);
+
+  // SELECTIVE (0.75x) + GPU impaired (11.25%) -> neocloudCap 8.44%
+  const monitorsSelGpu = [
+    { id: 'ai-credit', markdown: '> **PM Directive: `SELECTIVE / HEDGE SPV & DURATION`**' },
+    { id: 'gpu-rent', markdown: '> **Collateral Regime: `IMPAIRED — 0.75x NEOCLOUD HAIRCUT`**' },
+  ];
+  const aSelGpu = helpers.computePortfolioAnalytics(pos, { cashUsd: 90000, monitors: monitorsSelGpu });
+  const l3SelGpu = aSelGpu.compliance.find((c) => c.id === 'level3');
+  assert.equal(l3SelGpu.status, 'breach'); // NBIS 10% > 8.44%
+  assert.ok(l3SelGpu.detail.includes('≤8.44%'), l3SelGpu.detail);
+  assert.ok(l3SelGpu.detail.includes('GPU impaired'), l3SelGpu.detail);
+}
+
+// 9. Pair-hedged net signed cluster exposure offsets & short-proceeds free-cash illusion check
+{
+  const csv = [
+    'Symbol,AssetClass,Quantity,MarkPrice,PositionValue,CostBasisPrice,CostBasisMoney,FifoPnlUnrealized,CurrencyPrimary,FXRateToBase',
+    'BE,STK,100,100,10000,100,10000,0,USD,1',
+    'GRID,STK,-100,100,-10000,100,-10000,0,USD,1',
+  ].join('\n');
+  const pos = helpers.normalizePositions(helpers.parseCsv(csv));
+  const monitors = [
+    { id: 'ai-credit', markdown: '> **Transmission Stage:** `SYSTEMIC HYPERSCALER CONTAGION`' },
+  ];
+  const aPair = helpers.computePortfolioAnalytics(pos, { cashUsd: 100000, monitors });
+  const l3Pair = aPair.compliance.find((c) => c.id === 'level3');
+  assert.equal(l3Pair.status, 'ok');
+  assert.ok(l3Pair.detail.includes('net Δ 0.0% (gross 20.0%)'), l3Pair.detail);
+  assert.ok(l3Pair.detail.includes('Power 0.0% (≤5.00%)'), l3Pair.detail);
+
+  // Unhedged +6% BE breaches credit-scaled Power sub-cap (≤5.00%) even below 7.5% cluster cap
+  const csvBeUnhedged = [
+    'Symbol,AssetClass,Quantity,MarkPrice,PositionValue,CostBasisPrice,CostBasisMoney,FifoPnlUnrealized,CurrencyPrimary,FXRateToBase',
+    'BE,STK,60,100,6000,100,6000,0,USD,1',
+  ].join('\n');
+  const aBeUn = helpers.computePortfolioAnalytics(helpers.normalizePositions(helpers.parseCsv(csvBeUnhedged)), { cashUsd: 94000, monitors });
+  const l3BeUn = aBeUn.compliance.find((c) => c.id === 'level3');
+  assert.equal(l3BeUn.status, 'breach');
+  assert.ok(l3BeUn.detail.includes('Power 6.0% (≤5.00%)'), l3BeUn.detail);
+
+  // Cluster-hedged +10% NVDA / -10% SMH passes max 7.5% cleanly
+  const csvNvda = [
+    'Symbol,AssetClass,Quantity,MarkPrice,PositionValue,CostBasisPrice,CostBasisMoney,FifoPnlUnrealized,CurrencyPrimary,FXRateToBase',
+    'NVDA,STK,100,100,10000,100,10000,0,USD,1',
+    'SMH,STK,-100,100,-10000,100,-10000,0,USD,1',
+  ].join('\n');
+  const aNvda = helpers.computePortfolioAnalytics(helpers.normalizePositions(helpers.parseCsv(csvNvda)), { cashUsd: 100000, monitors });
+  const l3Nvda = aNvda.compliance.find((c) => c.id === 'level3');
+  assert.equal(l3Nvda.status, 'ok');
+  assert.ok(l3Nvda.detail.includes('net Δ 0.0% (gross 20.0%)'), l3Nvda.detail);
+
+  // Short-proceeds cash illusion: +100k BE, -80k GRID, $80k total cash => NAV 100k, freeCash 0%
+  const csvShort = [
+    'Symbol,AssetClass,Quantity,MarkPrice,PositionValue,CostBasisPrice,CostBasisMoney,FifoPnlUnrealized,CurrencyPrimary,FXRateToBase',
+    'BE,STK,1000,100,100000,100,100000,0,USD,1',
+    'GRID,STK,-800,100,-80000,100,-80000,0,USD,1',
+  ].join('\n');
+  const posShort = helpers.normalizePositions(helpers.parseCsv(csvShort));
+  const monitorsDef = [
+    { id: 'positioning', markdown: '> **PM Book Directive: `MAX DEFENSIVE / DE-GROSS — FORCED LIQUIDATION GUARD`**' },
+  ];
+  const aShort = helpers.computePortfolioAnalytics(posShort, { cashUsd: 80000, monitors: monitorsDef });
+  assert.equal(aShort.nav, 100000);
+  assert.equal(aShort.cashPctNav, 80);
+  assert.equal(aShort.freeCashUsd, 0);
+  assert.equal(aShort.freeCashPctNav, 0);
+  const l1Short = aShort.compliance.find((c) => c.id === 'level1');
+  assert.equal(l1Short.status, 'breach'); // free cash 0% < 35%
+  assert.ok(l1Short.detail.includes('Free Cash 0.0%'), l1Short.detail);
+  assert.ok(l1Short.detail.includes('total cash 80.0%'), l1Short.detail);
+}
+
+// 10. C# CsvReportExporter & non-Flex CSV compatibility (no FX double-conversion, preserves DeltaAdjustedExposureUSD)
+{
+  const csharpCsv = [
+    'Symbol,SecType,Quantity,MarketPriceNative,MarketValueUSD,UnrealizedPnlUSD,CurrencyPrimary,FxRateToUSD,DeltaAdjustedExposureUSD,UnderlyingSymbol',
+    'ASML,STK,10,800,12000,1000,EUR,1.2,12000,ASML',
+    'SPY   270319P00500000,OPT,1,10,1000,-100,USD,1,-25000,SPY',
+    'USD,CASH,1,1,87000,0,USD,1,87000,USD',
+  ].join('\n');
+  const csharpPos = helpers.normalizePositions(helpers.parseCsv(csharpCsv));
+  assert.equal(csharpPos.length, 2);
+  assert.equal(csharpPos.csvCashUsd, 87000);
+  const asml = csharpPos.find((p) => p.symbol === 'ASML');
+  assert.equal(asml.value, 12000); // NOT 12000 * 1.2 = 14400
+  assert.equal(asml.mark, 800);
+  const aCsharp = helpers.computePortfolioAnalytics(csharpPos, { cashUsd: 0, monitors: [] });
+  assert.equal(aCsharp.nav, 100000);
+  assert.equal(aCsharp.deltaNet, -13000); // +12000 ASML + (-25000) precomputed SPY put delta
+  assert.ok(!aCsharp.warnings.some((w) => w.includes('missing Delta')));
+
+  // Non-Flex ValueUSD + FxRateToBase=1.2 does NOT double-convert
+  const nonFlexCsv = [
+    'Symbol,AssetClass,Quantity,ValueUSD,UnrealizedPnlUSD,CurrencyPrimary,FxRateToBase',
+    'ASML,STK,10,9600,1200,EUR,1.2',
+  ].join('\n');
+  const nonFlexPos = helpers.normalizePositions(helpers.parseCsv(nonFlexCsv));
+  assert.equal(nonFlexPos[0].value, 9600);
+  assert.equal(nonFlexPos[0].pnl, 1200);
+}
+
+// 11. Net-short underlying under NO NEW ADDS + missing-Delta option fallback warning
+{
+  const csv = [
+    'Symbol,AssetClass,Quantity,MarkPrice,PositionValue,CostBasisPrice,CostBasisMoney,FifoPnlUnrealized,CurrencyPrimary,FXRateToBase',
+    'NBIS,STK,-50,100,-5000,100,-5000,0,USD,1',
+    'QQQ   270319C00500000,OPT,1,10,1000,10,1000,0,USD,1',
+  ].join('\n');
+  const pos = helpers.normalizePositions(helpers.parseCsv(csv));
+  const monitors = [
+    {
+      id: 'nbis',
+      markdown: '**PM Sizing Directive: `NO NEW ADDS / MACRO & EVENT VETO`**\n> **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **8.0%** (1σ 1W 12.5%) · Target **0.0%** (0.00x; core hold cap **2.0%**) · Starter ≤**0.0%** · Drift band ±**1.0%**',
+    },
+  ];
+  const a = helpers.computePortfolioAnalytics(pos, { cashUsd: 104000, monitors });
+  const nbisU = a.underlyings.find((u) => u.sym === 'NBIS');
+  assert.ok(nbisU.sizingGuide.rebalanceNote.includes('no long adds'), nbisU.sizingGuide.rebalanceNote);
+  assert.ok(!nbisU.sizingGuide.rebalanceNote.includes('Room +'), nbisU.sizingGuide.rebalanceNote);
+  assert.ok(a.warnings.some((w) => w.includes('missing Delta/UnderlyingPrice') && w.includes('signed market value fallback')), JSON.stringify(a.warnings));
+}
+
+console.log('PASS  test_portfolio_reconciliation: all 11 reconciliation & compliance suites passed');
