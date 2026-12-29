@@ -186,6 +186,37 @@ class TestMonitorAiCredit(unittest.TestCase):
         self.assertIn("Tauric (`Corporate OAS Ladder`) | `OK` | 2026-12-23", md)
         self.assertIn("Tauric (`CRWV Thesis`) | `OK` | 2026-12-28", md)
 
+    def test_gloom_jsonld_fallback_history_hydration_and_bond_regime_guard(self) -> None:
+        html = """<html><head><script type="application/ld+json">
+        {"@context":"https://schema.org","@graph":[{"@type":"Dataset","name":"CoreWeave 5-year CDS spread",
+        "dateModified":"2026-12-28","variableMeasured":{"@type":"PropertyValue","value":1155.4,"unitText":"basis points"}}]}
+        </script></head><body><table><tr><th>Company</th><th>Reference entity</th><th>Latest 5Y level</th></tr>
+        <tr><td>CoreWeave</td><td>CoreWeave Inc.</td><td>28 Dec 2026</td></tr></table></body></html>"""
+        parsed = mac._parse_gloom_jsonld_cds(html)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["date"], "2026-12-28")
+        self.assertAlmostEqual(parsed["spread_bp"], 1155.4, places=1)
+
+        # Hydrate 1D / 1W / 1M deltas from accumulated CSV history when Gloom omits daily table
+        series_map = {
+            "CRWV": {"ticker": "CRWV", "url": "", "daily": {"2026-12-28": dict(parsed)}, "sorted_dates": ["2026-12-28"], "latest": dict(parsed), "peers": []}
+        }
+        rows = {
+            "2026-11-30": {"date": "2026-11-30", "crwv_5y_bp": "1328.4"},
+            "2026-12-21": {"date": "2026-12-21", "crwv_5y_bp": "1164.4"},
+            "2026-12-24": {"date": "2026-12-24", "crwv_5y_bp": "1154.4"},
+            "2026-12-28": {"date": "2026-12-28", "crwv_5y_bp": "1155.4"},
+        }
+        peers = mac.hydrate_series_from_history(series_map, [], rows, {"CRWV": "crwv_5y_bp"})
+        self.assertAlmostEqual(series_map["CRWV"]["latest"]["change_bp"], 1.0, places=1)
+        crwv_p = next(p for p in peers if p["ticker"] == "CRWV")
+        self.assertAlmostEqual(crwv_p["chg_1w"], -9.0, places=1)
+        self.assertAlmostEqual(crwv_p["chg_1m"], -173.0, places=1)
+
+        # Regime guard: when CDS is unavailable, fall back to 5Y cash bond G-spreads instead of NORMALIZING
+        reg, _ = mac.classify_regime(None, None, orcl_bond_5y_bp=313.7, crwv_bond_5y_bp=1031.7)
+        self.assertEqual(reg, "ELEVATED")
+
 
 if __name__ == "__main__":
     unittest.main()

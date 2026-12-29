@@ -3525,7 +3525,7 @@ def load_cross_monitor_context(
         "gpu": ("gpu-rent-history.csv", (), ("nebius_b300", "settle_b300", "settle_b200", "settle_h200")),
         "credit": (
             "ai-credit-history.csv",
-            ("crwv_bond_5y_bp", "hyperscaler_bond_5y_bp"),
+            ("crwv_5y_bp", "orcl_5y_bp", "crwv_bond_5y_bp", "hyperscaler_bond_5y_bp"),
             ("crwv_5y_bp", "orcl_5y_bp", "crwv_bond_5y_bp"),
         ),
         "fedwatch": ("fedwatch-history.csv", (), ("us10y", "real_10y")),

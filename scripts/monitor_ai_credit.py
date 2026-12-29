@@ -303,8 +303,120 @@ def svg_escape(text: str) -> str:
     )
 
 
+def _parse_gloom_jsonld_cds(raw_html: str) -> Optional[Dict[str, Any]]:
+    """Extract latest 5Y CDS spread & ISO date from Gloom's Schema.org JSON-LD Dataset block."""
+    for match in re.finditer(
+        r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+        raw_html,
+        flags=re.IGNORECASE | re.DOTALL,
+    ):
+        try:
+            obj = json.loads(match.group(1))
+        except Exception:
+            continue
+        nodes = obj.get("@graph", [obj]) if isinstance(obj, dict) else (obj if isinstance(obj, list) else [])
+        for node in nodes:
+            if not isinstance(node, dict) or node.get("@type") != "Dataset":
+                continue
+            vm = node.get("variableMeasured") if isinstance(node.get("variableMeasured"), dict) else {}
+            spread = parse_float(str(vm.get("value", "")))
+            raw_dt = str(node.get("dateModified") or "").strip()[:10]
+            if spread is not None and re.match(r"^\d{4}-\d{2}-\d{2}$", raw_dt):
+                return {"date": raw_dt, "spread_bp": spread, "change_bp": None, "trades": 0}
+    # Regex fallback if JSON-LD wrapper changes
+    m = re.search(
+        r"Latest:\s*([\d,.]+)\s*bp\s+on\s+(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})",
+        raw_html,
+        flags=re.IGNORECASE,
+    )
+    if m:
+        spread = parse_float(m.group(1))
+        iso = parse_gloom_date(m.group(2))
+        if spread is not None and iso:
+            return {"date": iso, "spread_bp": spread, "change_bp": None, "trades": 0}
+    return None
+
+
+def hydrate_series_from_history(
+    series_map: Dict[str, Dict],
+    peers: List[Dict],
+    rows: Dict[str, Dict[str, str]],
+    cds_field_map: Dict[str, str],
+) -> List[Dict]:
+    """Backfill historical CDS dates from data/ai-credit-history.csv and compute 1D/1W/1M deltas when Gloom omits history tables."""
+    peer_by_tkr = {p["ticker"]: p for p in peers}
+
+    def _find_prior(dates: List[str], daily: Dict[str, Dict], latest_d: str, min_days: int, max_days: int) -> Optional[float]:
+        try:
+            lat_dt = dt.date.fromisoformat(latest_d)
+        except ValueError:
+            return None
+        best: Optional[Tuple[int, float]] = None
+        target = (min_days + max_days) // 2
+        for d in dates:
+            if d >= latest_d:
+                continue
+            try:
+                gap = (lat_dt - dt.date.fromisoformat(d)).days
+            except ValueError:
+                continue
+            if min_days <= gap <= max_days:
+                sp = daily[d].get("spread_bp")
+                if sp is not None:
+                    dist = abs(gap - target)
+                    if best is None or dist < best[0]:
+                        best = (dist, sp)
+        return best[1] if best is not None else None
+
+    for tkr, col in cds_field_map.items():
+        ds = series_map.get(tkr)
+        if not ds:
+            continue
+        daily = ds["daily"]
+        for d, rec in rows.items():
+            if d in daily:
+                continue
+            sp = parse_float(rec.get(col, ""))
+            if sp is not None:
+                daily[d] = {"date": d, "spread_bp": sp, "change_bp": None, "trades": 0}
+        sorted_dates = sorted(daily.keys())
+        ds["sorted_dates"] = sorted_dates
+        ds["latest"] = daily[sorted_dates[-1]] if sorted_dates else None
+        if not ds["latest"]:
+            continue
+        lat_d = ds["latest"]["date"]
+        lat_sp = ds["latest"]["spread_bp"]
+        if ds["latest"].get("change_bp") is None and len(sorted_dates) >= 2:
+            prev_sp = daily[sorted_dates[-2]].get("spread_bp")
+            if prev_sp is not None:
+                ds["latest"]["change_bp"] = round(lat_sp - prev_sp, 1)
+        p_entry = peer_by_tkr.get(tkr)
+        if p_entry is None:
+            p_entry = {
+                "ticker": tkr,
+                "name": tkr,
+                "sector": "",
+                "spread_bp": lat_sp,
+                "chg_1w": None,
+                "chg_1m": None,
+            }
+            peers.append(p_entry)
+            peer_by_tkr[tkr] = p_entry
+        if p_entry.get("spread_bp") is None:
+            p_entry["spread_bp"] = lat_sp
+        if p_entry.get("chg_1w") is None:
+            sp_1w = _find_prior(sorted_dates, daily, lat_d, 4, 11)
+            if sp_1w is not None:
+                p_entry["chg_1w"] = round(lat_sp - sp_1w, 1)
+        if p_entry.get("chg_1m") is None:
+            sp_1m = _find_prior(sorted_dates, daily, lat_d, 20, 38)
+            if sp_1m is not None:
+                p_entry["chg_1m"] = round(lat_sp - sp_1m, 1)
+    return peers
+
+
 def fetch_gloom_cds(ticker: str) -> Dict:
-    """Fetch and parse daily history and peer comparison table from Gloom."""
+    """Fetch and parse daily history and peer comparison table from Gloom (with JSON-LD Dataset fallback)."""
     url = GLOOM_URLS[ticker]
     raw_html = http_get(url)
     parser = SimpleTableParser()
@@ -352,6 +464,11 @@ def fetch_gloom_cds(ticker: str) -> Dict:
                         "chg_1m": parse_float(row[3]),
                     }
                 )
+
+    if not daily:
+        ld_row = _parse_gloom_jsonld_cds(raw_html)
+        if ld_row:
+            daily[ld_row["date"]] = ld_row
 
     sorted_dates = sorted(daily.keys())
     latest = daily[sorted_dates[-1]] if sorted_dates else None
@@ -1129,9 +1246,11 @@ def classify_regime(
     crwv_1w: Optional[float] = None,
     hyp_5y_bp: Optional[float] = None,
     orcl_5s10s: Optional[float] = None,
+    orcl_bond_5y_bp: Optional[float] = None,
+    crwv_bond_5y_bp: Optional[float] = None,
 ) -> Tuple[str, str]:
-    o = orcl_bp or 0.0
-    c = crwv_bp or 0.0
+    o = orcl_bp if orcl_bp is not None else (orcl_bond_5y_bp or 0.0)
+    c = crwv_bp if crwv_bp is not None else (crwv_bond_5y_bp or 0.0)
     if hyp_5y_bp is not None and hyp_5y_bp >= 85.0:
         return (
             "HYPERSCALER CONTAGION",
@@ -1682,6 +1801,11 @@ def build_markdown(
     )
     orcl_5s10s = (orcl_10y_sp - orcl_5y_sp) if (orcl_10y_sp is not None and orcl_5y_sp is not None) else None
 
+    crwv_5y_sp = (
+        bond_data["bonds_5y"]["CRWV"]["latest"]["g_spread_bp"]
+        if (bond_data and bond_data.get("bonds_5y", {}).get("CRWV", {}).get("latest"))
+        else None
+    )
     regime, regime_note = classify_regime(
         o_bp,
         c_bp,
@@ -1689,6 +1813,8 @@ def build_markdown(
         crwv_1w=c_peer.get("chg_1w"),
         hyp_5y_bp=hyp5_bp,
         orcl_5s10s=orcl_5s10s,
+        orcl_bond_5y_bp=orcl_5y_sp,
+        crwv_bond_5y_bp=crwv_5y_sp,
     )
 
     o_pd = f"{implied_5y_default_prob(o_bp):.1f}%" if o_bp is not None else "—"
@@ -2230,6 +2356,7 @@ def main() -> int:
             rows[d] = rec
 
     ordered_history = save_history(history_path, rows)
+    peers = hydrate_series_from_history(series_map, peers, rows, cds_field_map)
     generate_svg_chart(ordered_history, Path(args.chart))
 
     news = fetch_credit_news(limit=6)
