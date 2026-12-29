@@ -226,8 +226,10 @@
               : 'pill-neu';
         primaryHtml = `<span>${escapeHtml(s.orclCds || '—')}</span><span class="${pillClass}">${escapeHtml(regime)}</span>`;
         const parts = [];
-        if (s.orclCds) parts.push(`ORCL ${s.orclCds}`);
+        if (s.creditScore) parts.push(`Score ${s.creditScore}`);
         if (s.crwvCds) parts.push(`CRWV ${s.crwvCds}`);
+        if (s.orclFordPrem) parts.push(`vs F ${s.orclFordPrem}`);
+        else if (s.orclCds) parts.push(`ORCL ${s.orclCds}`);
         footHtml = parts.length ? escapeHtml(parts.join(' · ')) : footHtml;
       } else if (m.id === 'positioning') {
         const regime = s.regime || 'FLOWS';

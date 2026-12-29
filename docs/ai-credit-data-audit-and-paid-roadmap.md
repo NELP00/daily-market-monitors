@@ -1,0 +1,42 @@
+# AI Credit Stress Monitor — Data Audit, Dynamic Coverage Boundary & Paid-Data Roadmap (`v3`)
+
+> **Single Purpose:** Document the complete 11-feed data audit (`$0` public vs. optional `TAURIC_API_KEY`), define the mode-aware `build_coverage_boundary(...)` disclosure invariant in [`scripts/monitor_ai_credit.py`](../scripts/monitor_ai_credit.py), and provide a ranked buy-side ROI roadmap for institutional credit data upgrades.
+
+## 1. Complete 11-Feed Provenance Audit (`v3`)
+
+| # | Feed Key | Source | Cost / Auth | Cadence & Latency | Role in `v3` | Failure Mode & Guard |
+| :-: | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | `gloom_cds` | Gloom Data public credit pages (`ORCL`, `CRWV`, `F`, `META`, `GOOG`, `AMZN`, `MSFT` — HTML tables or Schema.org `Dataset` JSON-LD EOD settlement) | `$0` public | Daily EOD (T+0/T+1) | Core 5Y CDS barometers, rolling `1D`/`1W`/`1M`/`60D Pctl` overlaid on `ai-credit-history.csv`, DTCC liquidity tiers (or `UNREPORTED` when omitted on free pages), analytical ISDA `500c` upfront points | Per-issuer fault isolation (`fetch_all_gloom_cds`); explicit `0`-trade core dealer marks degrade provenance; total outage triggers fail-closed `DATA UNAVAILABLE`. |
+| 2 | `finra_trace` | FINRA TRACE Public API (`corporateAndAgencySecurities` + `endOfDayPriceYield`) | `$0` public (XSRF cookie) | Daily EOD | `2Y`/`3.5Y`/`5Y`/`10Y` & `CRWV` Conv cash bond prices, YTMs, Winsorized G-spreads, `5s10s`, `2s5s`/`3.5s5s`, `Excess Basis` | All-tenor 3D-median odd-lot Winsorization (`20 bp` IG / `75 bp` HY); `>5d` print staleness & `<1.5Y` roll-down flags; strict `<=2d` CDS–bond alignment. |
+| 3 | `ust_curve` | U.S. Treasury Daily Par Yield Curve CSV (`home.treasury.gov`) | `$0` public | Daily EOD | Linearly interpolated exact-maturity Treasury benchmark for cash bond G-spreads | Direct provenance tracking inside `fetch_finra_bond_spreads`; exact-or-prior date alignment. |
+| 4 | `finviz_proxies` | Finviz screener batch (`v=131`, `v=141`, `v=171`; stocks & ETFs separated) | `$0` public | Live / EOD | Equity 1W/1M/YTD/200D, `Short Float`, `Rel Vol` (`CRWV`, `ORCL`, `NBIS`, `BE`, `OWL`, `EQIX`, `DLR`) + credit ETFs (`LQD`, `HYG`, `BKLN`, `BIZD`) | Short-squeeze verification (`SI >= 15%`), dual YTD+200D ETF guard (`<= -10%` YTD or `<= -3%` vs 200D), `html.unescape`, group fault isolation. |
+| 5 | `sec_edgar_debt` | SEC EDGAR Submissions JSON (`data.sec.gov`, `ORCL` `0001341439` / `CRWV` `0001769628`) | `$0` public (email `User-Agent`) | **T+0 intraday** | Real-time `8-K` Items `1.01`/`2.03`/`2.04`/`3.02` & `424B2`/`424B5`/`S-3` debt supply, credit facilities, and distress triggers | Per-issuer fault isolation, `0.15s` pacing, `30d` window filter. |
+| 6 | `fedwatch_csv` | Local repo CSV `data/fedwatch-history.csv` (written `06:25 HKT`) | `$0` local | Daily | All-in funding rate decomposition (`5Y`/`10Y` UST, `10Y` real yield, 1W rate delta, `real_rate_squeeze`) | Row-coherent read + strict `<= 7d` TTL (stale rows excluded from active score). |
+| 7 | `gpu_rent_csv` | Local repo CSV `data/gpu-rent-history.csv` (written `06:20 HKT`) | `$0` local | Daily | Neocloud GPU collateral health (`settle_h100`/`b200` `<=30d` drift, `CRWV` pricing premium, `collateral_impairment <= -8%`) | Row-coherent read + strict `<= 7d` TTL (stale rows excluded from active score). |
+| 8 | `tauric_credit_oas` | Tauric API `/v1/markets/credit/spreads` | Optional (`TAURIC_API_KEY`) | Daily EOD | Broad US Corp ICE BofA OAS ladder (`AAA`–`CCC`), `CCC − BB`, `ORCL − BBB`, `CRWV − B/CCC`, plus WoW OAS deltas | Graceful `not_configured` degrade when key unset; `> 7d` staleness guard degrades provenance. |
+| 9 | `tauric_thesis_crwv` | Tauric API `/v1/securities/CRWV/thesis` | Optional (`TAURIC_API_KEY`) | Periodic | Issuer narrative, financing risks, and near-term balance-sheet catalysts for CoreWeave | Graceful degrade when unset; `> 30d` staleness guard. |
+| 10 | `tauric_thesis_orcl` | Tauric API `/v1/securities/ORCL/thesis` | Optional (`TAURIC_API_KEY`) | Periodic | Issuer narrative, AI CapEx leverage risks, and rating-agency catalysts for Oracle | Graceful degrade when unset; `> 30d` staleness guard. |
+| 11 | `news_rss` | Google News RSS (`Oracle`/`CoreWeave`/`Blue Owl`/`hyperscaler` credit query) | `$0` public | Live (7d window) | Catalyst-tagged credit headlines (`[RATING]`, `[ISSUANCE]`, `[SPV / PRIVATE CREDIT]`, `[CDS / SPREADS]`, `[REFI / COVENANT]`) | Noise filter (drops wealth/quote spam), Jaccard (`>= 0.75`) deduplication, `html.unescape`. |
+
+## 2. Normative Invariant — Dynamic Mode-Aware Coverage Boundary (`INV-AC-AUDIT-1`)
+- `build_coverage_boundary(*, tauric_oas_active: bool, tauric_thesis_active: bool, sec_debt_active: bool) -> List[str]` ALWAYS emits the mandatory section header `### Coverage Boundary — What Free Public Data Cannot Observe` (enforced by `scripts/verify_gates.py`), and dynamically adapts its disclosures to active feeds:
+  - Always discloses true structural blind spots that neither free feeds nor Tauric observe:
+    1. **Bilateral Private-Credit / GPU-Backed SPV Debt & Covenants (Invisible):** Direct-lending pricing, LTV collateral triggers, GPU residual-value covenants, and private lender waivers never print on FINRA TRACE or public CDS tapes.
+    2. **Single-Name CDS Dealer Depth, Executable Upfront Points & DTCC Net Notional (Proxied):** Gloom 5Y CDS marks are indicative composites; `CRWV` upfront points shown here are an analytical ISDA `500 bp`-coupon approximation rather than executable dealer quotes, and DTCC net notional / dealer depth require Markit/S&P Global or Bloomberg.
+    3. **TRACE Trade Direction, Block-Size Caps & Odd-Lot Noise (Partial):** Public TRACE caps reported trade sizes (`$5M+` IG / `$1M+` HY) and omits dealer-vs-customer direction on many prints (mitigated here via all-tenor 3D-median Winsorization, not eliminated).
+  - Dynamically reflects active T+0/paid feeds:
+    - When `sec_debt_active=True`: notes that T+0 `8-K` (Items `1.01`/`2.03`/`2.04`/`3.02`) and `424B2`/`424B5` debt filings ARE actively monitored, while off-balance-sheet lease footnotes, revolver draw cadence, and private rating-agency downgrade triggers still carry quarterly `10-Q`/`10-K` lags.
+    - When `tauric_oas_active=True` / `tauric_thesis_active=True`: notes that broad US Corporate OAS (`AAA`–`CCC`) and/or Tauric issuer risk radars are active in this run; when inactive, notes that broad rating-tier OAS decomposition requires `TAURIC_API_KEY` (or ICE BofA/FRED feed).
+
+## 3. Ranked Buy-Side Paid-Data ROI Roadmap (If Upgrading Beyond `$0` + Tauric)
+
+| Priority | Institutional Feed | Primary Blind Spot Closed | Estimated Cost Tier | Buy-Side Decision Edge |
+| :-: | :--- | :--- | :--- | :--- |
+| **1 (Highest ROI)** | **S&P Global / IHS Markit CDS + DTCC Trade Information Warehouse** | Executable single-name CDS bid/ask, true ISDA `500c` upfront points (`CRWV`), full term structure (`1Y`/`3Y`/`5Y`/`10Y` CDS), and weekly DTCC net notional positioning | Institutional (`$$$`) | Separates genuine institutional hedging surges from `0`-trade holiday dealer marks and captures front-end CDS inversions before cash bonds trade. |
+| **2** | **Bloomberg Terminal / BVAL + Enhanced TRACE Institutional / CreditSights** | Uncapped institutional block-size TRACE prints, BVAL evaluated curves across the entire `ORCL`/`CRWV` capital structure, dealer buy/sell axes, and rating-agency covenant models | Institutional (`$$$`) | Eliminates retail odd-lot distortion completely and surfaces exact `ORCL` fallen-angel downgrade headroom (`Debt/EBITDA` vs. Moody's/S&P thresholds). |
+| **3** | **PitchBook LCD / Leveraged Loan & Private-Credit SPV Telemetry** | Secondary quotes for private/syndicated term loans, GPU-SPV warehouse pricing, BDC mark-to-market fair-value marks (`OWL`/`ARES`/`BXSL` schedules of investments) | Institutional (`$$`) | Exposes private-credit funding stress on GPU-collateralized SPVs weeks before public `CRWV` HoldCo bonds or `OWL` equity fully reprice. |
+
+## 4. Verification
+- Unit test `test_wave4_coverage_boundary_modes` in [`tests/test_monitor_ai_credit.py`](../tests/test_monitor_ai_credit.py) asserts:
+  1. Mandatory heading `### Coverage Boundary — What Free Public Data Cannot Observe` is present in both Free-only and Tauric+SEC modes.
+  2. Free-only mode discloses missing `TAURIC_API_KEY` OAS coverage while active Tauric+SEC mode reflects live OAS/thesis and T+0 SEC EDGAR `8-K`/`424B` monitoring without claiming private SPV/DTCC visibility.

@@ -343,6 +343,16 @@ function extractSummaryMetrics(monitor, markdown) {
       summary.crwvCds = crwvMatch[1].trim();
       summary.crwvWow = crwvMatch[2].trim();
     }
+    const scoreMatch = markdown.match(/\*\*Credit Scorecard:\s*`([+-]?\d+)`/);
+    if (scoreMatch) summary.creditScore = scoreMatch[1].trim();
+    const dirMatch = markdown.match(/PM Directive:\s*`([^`]+)`/);
+    if (dirMatch) summary.deskDirective = dirMatch[1].trim();
+    const fordPremMatch = markdown.match(/`ORCL\s*[−-]\s*Ford`\s*\*\*([+-]?[\d.,]+\s*bp)\*\*/);
+    if (fordPremMatch) summary.orclFordPrem = fordPremMatch[1].trim();
+    const crwvBondMatch = markdown.match(
+      /\|\s*\*\*CoreWeave\*\*\s*\(`CRWV`\)\s*\|[^|]+\|[^|]+\|\s*([\d.]+)\s*\|/
+    );
+    if (crwvBondMatch) summary.crwvBondPx = crwvBondMatch[1].trim();
   } else if (monitor.id === 'positioning') {
     const regimeMatch = markdown.match(/\*\*Positioning Regime:\s*`([^`]+)`\*\*/);
     if (regimeMatch) summary.regime = regimeMatch[1].trim();

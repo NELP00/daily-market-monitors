@@ -1,4 +1,13 @@
+import csv
+import datetime as dt
+import json
+import os
+import tempfile
 import unittest
+import urllib.error
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest import mock
 
 from scripts import monitor_ai_credit as mac
 
@@ -186,36 +195,582 @@ class TestMonitorAiCredit(unittest.TestCase):
         self.assertIn("Tauric (`Corporate OAS Ladder`) | `OK` | 2026-12-23", md)
         self.assertIn("Tauric (`CRWV Thesis`) | `OK` | 2026-12-28", md)
 
-    def test_gloom_jsonld_fallback_history_hydration_and_bond_regime_guard(self) -> None:
-        html = """<html><head><script type="application/ld+json">
-        {"@context":"https://schema.org","@graph":[{"@type":"Dataset","name":"CoreWeave 5-year CDS spread",
-        "dateModified":"2026-12-28","variableMeasured":{"@type":"PropertyValue","value":1155.4,"unitText":"basis points"}}]}
-        </script></head><body><table><tr><th>Company</th><th>Reference entity</th><th>Latest 5Y level</th></tr>
-        <tr><td>CoreWeave</td><td>CoreWeave Inc.</td><td>28 Dec 2026</td></tr></table></body></html>"""
-        parsed = mac._parse_gloom_jsonld_cds(html)
-        self.assertIsNotNone(parsed)
-        self.assertEqual(parsed["date"], "2026-12-28")
-        self.assertAlmostEqual(parsed["spread_bp"], 1155.4, places=1)
+    def test_wave1_config_resilient_fetch_provenance_csv_and_svg(self):
+        # 1. Dynamic env config & deterministic US market date (06:30 HKT = 22:30 UTC -> same US session date)
+        with mock.patch.dict(os.environ, {"TAURIC_API_KEY": "live-key-test", "SEC_USER_AGENT": "TestDesk/2.0 (a@b.com)"}, clear=False):
+            cfg = mac.config_from_env()
+            self.assertEqual(cfg.tauric_api_key, "live-key-test")
+            self.assertEqual(cfg.sec_user_agent, "TestDesk/2.0 (a@b.com)")
+        cfg_override = mac.config_from_env(tauric_api_key="")
+        self.assertEqual(cfg_override.tauric_api_key, "")
+        self.assertEqual(mac.us_market_date(dt.datetime(2026, 12, 28, 22, 30, tzinfo=dt.timezone.utc)), dt.date(2026, 12, 28))
+        self.assertEqual(mac.us_market_date(dt.datetime(2026, 12, 29, 2, 0, tzinfo=dt.timezone.utc)), dt.date(2026, 12, 28))
 
-        # Hydrate 1D / 1W / 1M deltas from accumulated CSV history when Gloom omits daily table
+        # 2. Resilient per-issuer Gloom CDS fetch (no single-issuer crash; records HTTP reason + 0-trade degradation)
+        def _fake_fetch(tkr: str):
+            if tkr == "ORCL":
+                raise urllib.error.HTTPError("https://gloom.sh/credit/oracle-cds", 503, "Service Unavailable", {}, None)
+            if tkr == "CRWV":
+                return {
+                    "ticker": "CRWV",
+                    "url": mac.GLOOM_URLS["CRWV"],
+                    "daily": {"2026-12-28": {"date": "2026-12-28", "spread_bp": 1150.0, "change_bp": -5.0, "trades": 0}},
+                    "sorted_dates": ["2026-12-28"],
+                    "latest": {"date": "2026-12-28", "spread_bp": 1150.0, "change_bp": -5.0, "trades": 0},
+                    "peers": [],
+                }
+            return {
+                "ticker": tkr,
+                "url": mac.GLOOM_URLS[tkr],
+                "daily": {"2026-12-28": {"date": "2026-12-28", "spread_bp": 90.0, "change_bp": 0.0, "trades": 2}},
+                "sorted_dates": ["2026-12-28"],
+                "latest": {"date": "2026-12-28", "spread_bp": 90.0, "change_bp": 0.0, "trades": 2},
+                "peers": [],
+            }
+
+        states = {}
+        with mock.patch.object(mac, "fetch_gloom_cds", side_effect=_fake_fetch):
+            smap = mac.fetch_all_gloom_cds(("ORCL", "CRWV", "F"), feed_states=states, pace_sec=0.0)
+        self.assertIsNone(smap["ORCL"]["latest"])
+        self.assertEqual(smap["ORCL"]["error"], "http_503")
+        self.assertAlmostEqual(smap["CRWV"]["latest"]["spread_bp"], 1150.0)
+        self.assertEqual(states["gloom_cds"]["status"], "degraded")
+        self.assertTrue(states["gloom_cds"]["retryable"])
+        self.assertIn("http_503", states["gloom_cds"]["reason"])
+        self.assertIn("0-trade dealer mark (CRWV)", states["gloom_cds"]["reason"])
+
+        # 3. Backward-compatible 38-col CSV (legacy 26 columns preserved in exact positions)
+        legacy_26 = [
+            "date", "orcl_5y_bp", "crwv_5y_bp", "sftby_5y_bp", "nvda_5y_bp", "avgo_5y_bp",
+            "meta_5y_bp", "goog_5y_bp", "msft_5y_bp", "amzn_5y_bp",
+            "crwv_bond_5y_bp", "orcl_bond_5y_bp", "meta_bond_5y_bp", "amzn_bond_5y_bp",
+            "goog_bond_5y_bp", "msft_bond_5y_bp", "hyperscaler_bond_5y_bp",
+            "orcl_bond_10y_bp", "meta_bond_10y_bp", "amzn_bond_10y_bp",
+            "goog_bond_10y_bp", "msft_bond_10y_bp", "hyperscaler_bond_10y_bp",
+            "ford_5y_bp", "orcl_bond_2y_bp", "crwv_bond_3y_bp",
+        ]
+        self.assertEqual(mac.HISTORY_FIELDS[:26], legacy_26)
+        self.assertEqual(len(mac.HISTORY_FIELDS), 38)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            csv_path = Path(tmpdir) / "hist.csv"
+            with csv_path.open("w", encoding="utf-8", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=legacy_26)
+                w.writeheader()
+                w.writerow({"date": "2026-12-23", "orcl_5y_bp": "356.5", "crwv_5y_bp": "1154.4", "ford_5y_bp": "173.8"})
+            loaded = mac.load_history(csv_path)
+            self.assertEqual(loaded["2026-12-23"]["orcl_5y_bp"], "356.5")
+            self.assertEqual(loaded["2026-12-23"]["credit_stress_score"], "")
+            loaded["2026-12-23"]["orcl_ford_prem_bp"] = "182.7"
+            ordered = mac.save_history(csv_path, loaded)
+            self.assertEqual(len(ordered), 1)
+            reloaded = mac.load_history(csv_path)
+            self.assertEqual(reloaded["2026-12-23"]["orcl_ford_prem_bp"], "182.7")
+
+            # 4. SVG chart: Ford benchmark + 300/400 guides + valid XML, and bond-only compact mode
+            svg_dual = Path(tmpdir) / "dual.svg"
+            dual_rows = [
+                {"date": "2026-12-22", "orcl_5y_bp": "350.0", "crwv_5y_bp": "1160.0", "ford_5y_bp": "172.0", "orcl_bond_5y_bp": "310.0", "crwv_bond_5y_bp": "1070.0", "hyperscaler_bond_5y_bp": "55.0"},
+                {"date": "2026-12-23", "orcl_5y_bp": "356.5", "crwv_5y_bp": "1154.4", "ford_5y_bp": "173.8", "orcl_bond_5y_bp": "314.1", "crwv_bond_5y_bp": "1065.1", "hyperscaler_bond_5y_bp": "54.4"},
+            ]
+            mac.generate_svg_chart(dual_rows, svg_dual)
+            dual_txt = svg_dual.read_text(encoding="utf-8")
+            ET.fromstring(dual_txt)
+            self.assertIn("FORD", dual_txt)
+            self.assertIn("ORCL 300bp Elevated", dual_txt)
+            self.assertIn("ORCL 400bp Stress", dual_txt)
+            self.assertIn('height="770"', dual_txt)
+
+            svg_bond_only = Path(tmpdir) / "bond_only.svg"
+            bond_only_rows = [
+                {"date": "2026-12-22", "orcl_bond_5y_bp": "310.0", "crwv_bond_5y_bp": "1070.0", "hyperscaler_bond_5y_bp": "55.0"},
+                {"date": "2026-12-23", "orcl_bond_5y_bp": "314.1", "crwv_bond_5y_bp": "1065.1", "hyperscaler_bond_5y_bp": "54.4"},
+            ]
+            mac.generate_svg_chart(bond_only_rows, svg_bond_only)
+            bond_txt = svg_bond_only.read_text(encoding="utf-8")
+            ET.fromstring(bond_txt)
+            self.assertIn('height="405"', bond_txt)
+            self.assertIn("5-Year Cash Corporate Bond G-Spread", bond_txt)
+
+        # 5. Deterministic HKT heading from now_utc
+        fixed_utc = dt.datetime(2026, 12, 28, 22, 30, tzinfo=dt.timezone.utc)
+        md = mac.build_markdown({}, [], None, [], "", now_utc=fixed_utc, config=cfg_override)
+        self.assertIn("## AI Credit Stress Daily Monitor — 2026-12-29 06:30 HKT", md)
+        self.assertIn("Generated at 2026-12-28 22:30 UTC", md)
+
+    def test_wave1_cross_monitor_fedwatch_gpu_coherence_and_ttl(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fw_path = Path(tmpdir) / "fedwatch-history.csv"
+            gpu_path = Path(tmpdir) / "gpu-rent-history.csv"
+
+            # Fresh rows (<= 7d): 1W UST jump + real_10y >= 2.50% -> real_rate_squeeze; GPU H100 drop <= -8% -> collateral_impairment
+            fw_path.write_text(
+                "date,effr,sofr,us2y,us5y,us10y,real_10y,be_10y,regime\n"
+                "2026-12-21,3.64,3.65,3.70,3.95,4.35,2.20,2.15,HIGHER_FOR_LONGER\n"
+                "2026-12-28,3.64,3.66,3.85,4.15,4.60,2.55,2.05,REFLATION_PRESSURE\n",
+                encoding="utf-8",
+            )
+            gpu_path.write_text(
+                "date,settle_h100,settle_b200,settle_b300,coreweave_h100,coreweave_b200,nebius_h100,nebius_b200\n"
+                "2026-12-01,2.20,3.10,4.50,4.25,8.60,2.95,5.50\n"
+                "2026-12-28,1.98,2.95,4.40,4.25,8.60,2.95,5.50\n",
+                encoding="utf-8",
+            )
+            states = {}
+            ctx = mac.load_upstream_macro_context(
+                fw_path,
+                gpu_path,
+                ref_date=dt.date(2026, 12, 28),
+                feed_states=states,
+            )
+            self.assertFalse(ctx["fedwatch"]["_meta"]["stale"])
+            self.assertAlmostEqual(ctx["fedwatch"]["us5y_1w_bp"], 20.0)
+            self.assertAlmostEqual(ctx["fedwatch"]["us10y_1w_bp"], 25.0)
+            self.assertTrue(ctx["fedwatch"]["real_rate_squeeze"])
+            self.assertEqual(states["fedwatch_csv"]["status"], "ok")
+
+            self.assertFalse(ctx["gpu"]["_meta"]["stale"])
+            self.assertAlmostEqual(ctx["gpu"]["settle_h100_drift_pct"], -10.0)
+            self.assertTrue(ctx["gpu"]["collateral_impairment"])
+            self.assertGreater(ctx["gpu"]["crwv_h100_prem_pct"], 100.0)
+            self.assertEqual(states["gpu_rent_csv"]["status"], "ok")
+
+            md_fresh = mac.build_markdown({}, [], None, [], "", upstream_context=ctx, feed_states=states)
+            self.assertIn("### Cross-Monitor Macro & Collateral Backdrop", md_fresh)
+            self.assertIn("REAL-RATE REFI SQUEEZE", md_fresh)
+            self.assertIn("COLLATERAL IMPAIRMENT RISK", md_fresh)
+
+            # Stale rows (> 7d): excluded from active values & degraded in provenance
+            stale_states = {}
+            ctx_stale = mac.load_upstream_macro_context(
+                fw_path,
+                gpu_path,
+                ref_date=dt.date(2027, 1, 12),
+                feed_states=stale_states,
+            )
+            self.assertTrue(ctx_stale["fedwatch"]["_meta"]["stale"])
+            self.assertNotIn("us10y", ctx_stale["fedwatch"])
+            self.assertTrue(ctx_stale["gpu"]["_meta"]["stale"])
+            self.assertNotIn("settle_h100", ctx_stale["gpu"])
+            self.assertEqual(stale_states["fedwatch_csv"]["status"], "degraded")
+            self.assertEqual(stale_states["gpu_rent_csv"]["status"], "degraded")
+            md_stale = mac.build_markdown({}, [], None, [], "", upstream_context=ctx_stale, feed_states=stale_states)
+            self.assertIn("Stale (>7d, last 2026-12-28) — excluded from active score", md_stale)
+
+    def test_wave2_cds_series_math_upfront_and_liquidity_gating(self):
+        # 1. Deterministic 1D/1W/1M/60D percentile from daily + historical CSV (even with empty peers list)
+        base = dt.date(2026, 11, 20)
+        hist_series = {}
+        for i in range(35):
+            d = (base + dt.timedelta(days=i)).isoformat()
+            hist_series[d] = 150.0 + i * 1.0  # 150 .. 184
+        # Live Gloom has latest 3 sessions pushing to 190.0 (100th percentile!)
+        daily_f = {
+            "2026-12-26": {"date": "2026-12-26", "spread_bp": 185.0, "change_bp": 1.0, "trades": 0},
+            "2026-12-27": {"date": "2026-12-27", "spread_bp": 187.0, "change_bp": 2.0, "trades": 0},
+            "2026-12-28": {"date": "2026-12-28", "spread_bp": 190.0, "change_bp": 3.0, "trades": 0},
+        }
+        ds_f = {"daily": daily_f, "sorted_dates": sorted(daily_f.keys()), "latest": daily_f["2026-12-28"]}
+        m_f = mac.compute_cds_series_metrics(ds_f, history_series=hist_series, peer_fallback={})
+        self.assertAlmostEqual(m_f["chg_1d"], 3.0)
+        self.assertAlmostEqual(m_f["chg_1w"], 9.0)  # 2026-12-21 was day 31 -> 181.0 -> +9.0
+        self.assertAlmostEqual(m_f["chg_1m"], 32.0)  # 2026-11-28 was day 8 -> 158.0 -> +32.0
+        self.assertAlmostEqual(m_f["pct_60d"], 100.0)
+        self.assertEqual(m_f["liquidity_tier"], "ILLIQUID")
+        self.assertTrue(m_f["is_dealer_mark"])
+        self.assertIsNone(m_f["upfront_500c_pts"])
+
+        # 2. Liquidity tiers (LIQUID vs THIN) and ISDA 500c HY upfront points
+        ds_liquid = {
+            "daily": {
+                "2026-12-24": {"date": "2026-12-24", "spread_bp": 1180.0, "change_bp": 0.0, "trades": 6},
+                "2026-12-28": {"date": "2026-12-28", "spread_bp": 1154.4, "change_bp": -25.6, "trades": 5},
+            },
+            "sorted_dates": ["2026-12-24", "2026-12-28"],
+            "latest": {"date": "2026-12-28", "spread_bp": 1154.4, "change_bp": -25.6, "trades": 5},
+        }
+        m_c = mac.compute_cds_series_metrics(ds_liquid)
+        self.assertEqual(m_c["liquidity_tier"], "LIQUID")
+        self.assertFalse(m_c["is_dealer_mark"])
+        self.assertIsNotNone(m_c["upfront_500c_pts"])
+        self.assertGreater(m_c["upfront_500c_pts"], 15.0)
+        self.assertLess(m_c["upfront_500c_pts"], 30.0)
+        self.assertIsNone(mac.implied_hy_upfront_points(450.0))
+        self.assertGreater(mac.implied_hy_upfront_points(1500.0), mac.implied_hy_upfront_points(900.0))
+
+        # 3. Markdown renders upfront points, 60D pctl, ORCL-Ford & CRWV-ORCL decomposition, and preserves web regex columns
         series_map = {
-            "CRWV": {"ticker": "CRWV", "url": "", "daily": {"2026-12-28": dict(parsed)}, "sorted_dates": ["2026-12-28"], "latest": dict(parsed), "peers": []}
+            "ORCL": {
+                "daily": {
+                    "2026-12-21": {"date": "2026-12-21", "spread_bp": 363.5, "change_bp": 0.0, "trades": 2},
+                    "2026-12-28": {"date": "2026-12-28", "spread_bp": 356.5, "change_bp": -2.0, "trades": 2},
+                },
+                "sorted_dates": ["2026-12-21", "2026-12-28"],
+                "latest": {"date": "2026-12-28", "spread_bp": 356.5, "change_bp": -2.0, "trades": 2},
+            },
+            "CRWV": ds_liquid,
+            "F": ds_f,
         }
-        rows = {
-            "2026-11-30": {"date": "2026-11-30", "crwv_5y_bp": "1328.4"},
-            "2026-12-21": {"date": "2026-12-21", "crwv_5y_bp": "1164.4"},
-            "2026-12-24": {"date": "2026-12-24", "crwv_5y_bp": "1154.4"},
-            "2026-12-28": {"date": "2026-12-28", "crwv_5y_bp": "1155.4"},
-        }
-        peers = mac.hydrate_series_from_history(series_map, [], rows, {"CRWV": "crwv_5y_bp"})
-        self.assertAlmostEqual(series_map["CRWV"]["latest"]["change_bp"], 1.0, places=1)
-        crwv_p = next(p for p in peers if p["ticker"] == "CRWV")
-        self.assertAlmostEqual(crwv_p["chg_1w"], -9.0, places=1)
-        self.assertAlmostEqual(crwv_p["chg_1m"], -173.0, places=1)
+        md = mac.build_markdown(series_map, [], None, [], "", history_rows=[{"date": d, "ford_5y_bp": str(v)} for d, v in hist_series.items()])
+        self.assertIn("`ORCL − Ford` **+166.5 bp**", md)
+        self.assertIn("`CRWV − ORCL` **+797.9 bp**", md)
+        self.assertIn("pts upf)", md)
+        self.assertIn("(100%ile)", md)
+        self.assertIn("LIQUID", md)
+        self.assertIn("ILLIQUID", md)
+        # Verify web/server.js regex still parses Oracle and CoreWeave from updated barometer table
+        self.assertRegex(md, r"\|\s*\*\*Oracle\s*\(`ORCL`\)\*\*\s*\|\s*\*\*356\.5 bp\*\*\|?[^|]*\|[^|]*\|\s*\*\*-7\.0 bp\*\*")
+        self.assertRegex(md, r"\|\s*\*\*CoreWeave\s*\(`CRWV`\)\*\*\s*\|\s*\*\*1,154\.4 bp\*\*\|?[^|]*\|[^|]*\|\s*\*\*([+-]?[\d.,]+\s*bp|—)\*\*")
 
-        # Regime guard: when CDS is unavailable, fall back to 5Y cash bond G-spreads instead of NORMALIZING
-        reg, _ = mac.classify_regime(None, None, orcl_bond_5y_bp=313.7, crwv_bond_5y_bp=1031.7)
-        self.assertEqual(reg, "ELEVATED")
+    def test_wave2_trace_all_tenor_winsorize_basis_date_align_and_convert(self):
+        # 1. All-tenor odd-lot spike on ORCL 10Y (plummets from 350 -> 280 -> raw 5s10s would falsely invert -34bp!)
+        # Winsorized effective spread restores 350 bp -> 5s10s stays +36 bp -> regime stays ELEVATED, NOT ACUTE STRESS
+        orcl_5y = mac.annotate_bond_hygiene(
+            {
+                "ticker": "ORCL", "name": "Oracle", "rating": "Baa2 / BBB-", "label": "7.45% Nov '31", "note": "Sr Unsec",
+                "maturity": "2031-11-04",
+                "daily": {
+                    "2026-12-21": {"date": "2026-12-21", "price": 97.5, "ytm_pct": 8.0, "g_spread_bp": 312.0},
+                    "2026-12-22": {"date": "2026-12-22", "price": 97.6, "ytm_pct": 8.0, "g_spread_bp": 315.0},
+                    "2026-12-23": {"date": "2026-12-23", "price": 97.75, "ytm_pct": 8.01, "g_spread_bp": 314.0},
+                },
+                "latest": {"date": "2026-12-23", "price": 97.75, "ytm_pct": 8.01, "g_spread_bp": 314.0},
+                "chg_1w": -10.0,
+            },
+            ref_date=dt.date(2026, 12, 23),
+            is_hy=False,
+        )
+        orcl_10y = mac.annotate_bond_hygiene(
+            {
+                "ticker": "ORCL", "name": "Oracle", "label": "8.00% Feb '37", "maturity": "2037-02-04",
+                "daily": {
+                    "2026-12-21": {"date": "2026-12-21", "price": 99.0, "ytm_pct": 8.1, "g_spread_bp": 350.0},
+                    "2026-12-22": {"date": "2026-12-22", "price": 99.1, "ytm_pct": 8.1, "g_spread_bp": 352.0},
+                    "2026-12-23": {"date": "2026-12-23", "price": 103.5, "ytm_pct": 7.4, "g_spread_bp": 280.0},  # retail odd-lot!
+                },
+                "latest": {"date": "2026-12-23", "price": 103.5, "ytm_pct": 7.4, "g_spread_bp": 280.0},
+            },
+            ref_date=dt.date(2026, 12, 23),
+            is_hy=False,
+        )
+        self.assertTrue(orcl_10y["odd_lot_flag"])
+        self.assertAlmostEqual(orcl_10y["med_3d_bp"], 350.0)
+        self.assertAlmostEqual(mac.bond_effective_spread(orcl_10y), 350.0)
+
+        # 2. Stale (>5d) and short-tenor (<1.5Y) guards
+        stale_short = mac.annotate_bond_hygiene(
+            {
+                "ticker": "ORCL", "name": "Oracle", "label": "4.80% Aug '28", "note": "~2Y", "maturity": "2028-02-01",
+                "daily": {"2026-12-10": {"date": "2026-12-10", "price": 97.0, "ytm_pct": 6.8, "g_spread_bp": 215.0}},
+                "latest": {"date": "2026-12-10", "price": 97.0, "ytm_pct": 6.8, "g_spread_bp": 215.0},
+            },
+            ref_date=dt.date(2026, 12, 23),
+            is_hy=False,
+        )
+        self.assertTrue(stale_short["stale_bond"])
+        self.assertTrue(stale_short["short_tenor_flag"])
+
+        # 3. Strict CDS-bond date alignment: <= 2d allowed, > 2d suppressed (returns None)
+        smap = {
+            "ORCL": {
+                "daily": {"2026-12-23": {"date": "2026-12-23", "spread_bp": 356.5, "change_bp": 0.0, "trades": 2}},
+                "sorted_dates": ["2026-12-23"],
+                "latest": {"date": "2026-12-23", "spread_bp": 356.5, "change_bp": 0.0, "trades": 2},
+            },
+            "CRWV": {
+                "daily": {"2026-12-15": {"date": "2026-12-15", "spread_bp": 1154.4, "change_bp": 0.0, "trades": 2}},
+                "sorted_dates": ["2026-12-15"],
+                "latest": {"date": "2026-12-15", "spread_bp": 1154.4, "change_bp": 0.0, "trades": 2},
+            },
+        }
+        sp_ok, d_ok, lag_ok = mac._lookup_cds_for_date_strict(smap, "ORCL", "2026-12-24", max_lag_days=2)
+        self.assertAlmostEqual(sp_ok, 356.5)
+        self.assertEqual(d_ok, "2026-12-23")
+        self.assertEqual(lag_ok, 1)
+        sp_miss, _dm, lag_miss = mac._lookup_cds_for_date_strict(smap, "CRWV", "2026-12-23", max_lag_days=2)
+        self.assertIsNone(sp_miss)
+        self.assertEqual(lag_miss, 8)
+
+        # 4. Full markdown check: Winsorized 5s10s prevents false ACUTE STRESS, mismatched CRWV basis suppressed, convert shows Option-adj*
+        crwv_5y = mac.annotate_bond_hygiene(
+            {
+                "ticker": "CRWV", "name": "CoreWeave", "rating": "B1 / B", "label": "9.75% Oct '31", "note": "144A",
+                "maturity": "2031-10-01",
+                "daily": {"2026-12-23": {"date": "2026-12-23", "price": 81.0, "ytm_pct": 15.52, "g_spread_bp": 1065.1}},
+                "latest": {"date": "2026-12-23", "price": 81.0, "ytm_pct": 15.52, "g_spread_bp": 1065.1},
+            },
+            ref_date=dt.date(2026, 12, 23),
+            is_hy=True,
+        )
+        bond_data = {
+            "latest_date": "2026-12-23",
+            "ust_latest_date": "2026-12-23",
+            "all_dates": ["2026-12-23"],
+            "bonds_5y": {"ORCL": orcl_5y, "CRWV": crwv_5y},
+            "bonds_10y": {"ORCL": orcl_10y},
+            "bonds_front": {"ORCL": stale_short},
+            "bonds_convert": {
+                "CRWV_CV": {
+                    "label": "1.75% Dec '31 Conv",
+                    "latest": {"date": "2026-12-23", "price": 76.55, "ytm_pct": 7.52, "g_spread_bp": 270.0},
+                }
+            },
+            "hyp_5y_latest": {"date": "2026-12-23", "g_spread_bp": 54.4, "ytm_pct": 5.41},
+            "hyp_10y_latest": {"date": "2026-12-23", "g_spread_bp": 87.4},
+            "hyp_5y_daily": {"2026-12-23": {"g_spread_bp": 54.4}},
+        }
+        md = mac.build_markdown(smap, [], bond_data, [], "")
+        self.assertNotIn("ACUTE STRESS", md)
+        self.assertIn("**Stress Regime: `ELEVATED`**", md)
+        self.assertIn("+36.0 bp", md)  # Winsorized ORCL 5s10s = 350.0 - 314.0
+        self.assertIn("280.0 bp (350) ⚠️", md)
+        self.assertIn("[STALE 13d]", md)
+        self.assertIn("[ROLL <1.5Y]", md)
+        self.assertIn("CRWV(8d)", md)
+        self.assertIn("Option-adj*", md)
+        self.assertIn("-4.45 pts vs 9.75% straight", md)
+
+    def test_wave3_equity_spv_sec_debt_tauric_staleness_and_news(self):
+        # 1. CRWV short-squeeze verification vs plain divergence
+        sq = mac.evaluate_credit_equity_divergence("CRWV", 33.9, 1154.4, 81.0, -39.8, short_float=28.4, rel_vol=2.1)
+        self.assertIn("SHORT-SQUEEZE DIVERGENCE", sq)
+        self.assertIn("SI `28.4%`", sq)
+        self.assertIn("RV 2.1x", sq)
+        no_sq = mac.evaluate_credit_equity_divergence("CRWV", 33.9, 1154.4, 81.0, -39.8, short_float=6.2)
+        self.assertNotIn("SHORT-SQUEEZE", no_sq)
+        self.assertIn("**DIVERGENCE:**", no_sq)
+
+        # 2. SEC EDGAR debt/financing parser (filters 8-K 2.03/2.04/1.01 and 424B5 within 30d; drops stale & non-debt forms)
+        sec_payload = {
+            "filings": {
+                "recent": {
+                    "form": ["8-K", "424B5", "8-K", "4", "424B2"],
+                    "filingDate": ["2026-12-20", "2026-12-15", "2026-12-18", "2026-12-22", "2026-10-01"],
+                    "accessionNumber": [
+                        "0001193125-26-000101",
+                        "0001193125-26-000102",
+                        "0001193125-26-000103",
+                        "0001193125-26-000104",
+                        "0001193125-26-000105",
+                    ],
+                    "items": [["2.03", "9.01"], [], ["5.02"], [], []],
+                    "primaryDocDescription": ["8-K", "Senior Notes Supplement", "Director Change", "Form 4", "Old Notes"],
+                }
+            }
+        }
+        filings = mac.parse_sec_debt_filings(
+            "ORCL", "Oracle", "0001341439", sec_payload, ref_date=dt.date(2026, 12, 28), window_days=30
+        )
+        self.assertEqual(len(filings), 2)
+        self.assertEqual(filings[0]["form"], "8-K")
+        self.assertEqual(filings[0]["severity"], "HIGH")
+        self.assertTrue(filings[0]["is_supply_or_distress"])
+        self.assertEqual(filings[1]["form"], "424B5")
+        self.assertIn("sec.gov/Archives/edgar/data/1341439/", filings[0]["url"])
+
+        # 3. Tauric OAS (>7d) and Thesis (>30d) staleness guards
+        old_oas = {"data": [{"label": "BBB", "latest": {"value": 1.25, "period": {"end": "2026-12-10"}}}]}
+        old_th = {"generated_at": "2026-11-01T00:00:00Z", "content": {"narrative": "Old thesis", "risks": ["Refi risk"]}}
+        states = {}
+        with mock.patch.object(mac, "tauric_http_get", return_value=json.dumps(old_oas).encode("utf-8")):
+            res_oas = mac.fetch_tauric_credit_spreads("k", ref_date=dt.date(2026, 12, 28), feed_states=states)
+        self.assertTrue(res_oas["stale"])
+        self.assertEqual(states["tauric_credit_oas"]["status"], "degraded")
+        with mock.patch.object(mac, "tauric_http_get", return_value=json.dumps(old_th).encode("utf-8")):
+            res_th = mac.fetch_tauric_credit_thesis("CRWV", "k", ref_date=dt.date(2026, 12, 28), feed_states=states)
+        self.assertTrue(res_th["stale"])
+        self.assertEqual(states["tauric_thesis_crwv"]["status"], "degraded")
+
+        # 4. Credit news noise rejection, Jaccard deduplication & catalyst tags
+        self.assertTrue(mac.is_credit_news_noise("Larry Ellison Net Worth Hits Record High", "Forbes"))
+        self.assertFalse(mac.is_credit_news_noise("Moody's warns on Oracle AI data-center debt load", "Reuters"))
+        self.assertEqual(mac.classify_credit_news_tag("Fitch reviews CoreWeave credit rating outlook"), "[RATING]")
+        self.assertEqual(mac.classify_credit_news_tag("Blue Owl private credit AI SPV loan facility expands"), "[SPV / PRIVATE CREDIT]")
+        self.assertEqual(mac.classify_credit_news_tag("Oracle prices $15 billion senior bond offering"), "[ISSUANCE]")
+
+        rss_xml = """<rss><channel>
+          <item><title>Larry Ellison Net Worth Surges - Forbes</title><link>https://x/1</link><source>Forbes</source></item>
+          <item><title>Moody's warns on Oracle AI debt issuance - Reuters</title><link>https://x/2</link><source>Reuters</source></item>
+          <item><title>Moody's warns on Oracle AI debt issuance today - Yahoo</title><link>https://x/3</link><source>Yahoo</source></item>
+          <item><title>Blue Owl private credit SPV pauses data center loan - Bloomberg</title><link>https://x/4</link><source>Bloomberg</source></item>
+        </channel></rss>"""
+        news_states = {}
+        with mock.patch.object(mac, "http_get", return_value=rss_xml):
+            news_items = mac.fetch_credit_news(limit=6, feed_states=news_states)
+        self.assertEqual(len(news_items), 2)
+        self.assertEqual(news_items[0]["tag"], "[RATING]")
+        self.assertEqual(news_items[1]["tag"], "[SPV / PRIVATE CREDIT]")
+
+        # 5. Dual YTD+200D guard on BIZD (-13.7% YTD even when sma200 is -1.5%) + dynamic NBIS/EQIX + SEC table + OAS WoW
+        proxies = {
+            "CRWV": {"price": "57.05", "perf1w": "10.5%", "perf4w": "33.9%", "perfYtd": "-20.3%", "sma200": "-10.0%", "shortInterestShare": "24.5%", "relativeVolume": "1.8"},
+            "NBIS": {"price": "95.00", "perf1w": "5.0%", "perf4w": "22.0%", "perfYtd": "15.0%", "sma200": "12.0%", "shortInterestShare": "23.6%", "relativeVolume": "1.2"},
+            "EQIX": {"price": "800.00", "perf1w": "-1.0%", "perf4w": "-4.0%", "perfYtd": "-11.5%", "sma200": "-6.0%"},
+            "BIZD": {"price": "12.24", "perf1w": "1.0%", "perf4w": "0.2%", "perfYtd": "-13.68%", "sma200": "-1.5%"},
+        }
+        hist_rows = [{"date": "2026-12-03", "tauric_bbb_oas_bp": "115.0"}]
+        md = mac.build_markdown(
+            {}, [], None, news_items, "",
+            market_proxies=proxies,
+            history_rows=hist_rows,
+            sec_filings=filings,
+            tauric_credit=res_oas,
+            tauric_theses={"CRWV": res_th},
+        )
+        self.assertIn("SPV/Direct-Lending Stress (YTD -13.7%)", md)
+        self.assertIn("IG DC-REIT rate/funding drag", md)
+        self.assertIn("### Recent SEC Debt & Financing Filings (ORCL / CRWV — 30d)", md)
+        self.assertIn("Item 2.03", md)
+        self.assertIn("`[STALE 18d]`", md)
+        self.assertIn("(1W: +10.0 bp)", md)
+        self.assertIn("`[RATING]`", md)
+
+    def test_wave3_regime_safety_scorecard_directives_and_web_contract(self):
+        # 1. Fail-closed classify_regime: missing ORCL & CRWV MUST return DATA UNAVAILABLE, never NORMALIZING
+        r_missing, _ = mac.classify_regime(None, None)
+        self.assertEqual(r_missing, "DATA UNAVAILABLE")
+
+        # Conflicting 1W moves break by normalized velocity (ORCL +30bp vs CRWV -25bp -> +3.0 - 0.5 = +2.5 -> WIDENING)
+        r_wide, _ = mac.classify_regime(350.0, 1100.0, orcl_1w=30.0, crwv_1w=-25.0)
+        self.assertEqual(r_wide, "ELEVATED (WIDENING)")
+        # Conflicting 1W moves (ORCL +6bp vs CRWV -100bp -> +0.6 - 2.0 = -1.4 -> TIGHTENING)
+        r_tight, _ = mac.classify_regime(350.0, 1100.0, orcl_1w=6.0, crwv_1w=-100.0)
+        self.assertEqual(r_tight, "ELEVATED (TIGHTENING)")
+
+        # 2. Bounded 8-signal scorecard across extreme stress, constructive, stale upstream, and data-unavailable states
+        sc_unavail = mac.evaluate_credit_scorecard(regime="DATA UNAVAILABLE")
+        self.assertEqual(sc_unavail["directive"], "HOLD / VERIFY CREDIT FEEDS")
+
+        sc_crisis = mac.evaluate_credit_scorecard(
+            regime="ACUTE STRESS",
+            orcl_bp=430.0,
+            crwv_bp=1450.0,
+            hyp_5y_bp=92.0,
+            orcl_ford_prem=250.0,
+            orcl_5s10s=-12.0,
+            crwv_excess_basis=140.0,
+            crwv_eq_1m=25.0,
+            crwv_bond_px=78.0,
+            owl_ytd=-35.0,
+            bizd_stressed=True,
+            upstream_context={
+                "fedwatch": {"us10y": 5.0, "real_10y": 2.7, "real_rate_squeeze": True, "_meta": {"stale": False}},
+                "gpu": {"settle_h100": 1.8, "collateral_impairment": True, "_meta": {"stale": False}},
+            },
+            sec_filings=[{"ticker": "ORCL", "form": "424B5", "date": "2026-12-20", "signal": "Debt", "is_supply_or_distress": True}],
+        )
+        self.assertGreaterEqual(sc_crisis["score"], -10)
+        self.assertLessEqual(sc_crisis["score"], 5)
+        self.assertEqual(sc_crisis["score"], -10)
+        self.assertEqual(sc_crisis["active_signals"], 8)
+        self.assertEqual(sc_crisis["directive"], "DEFENSIVE / CUT LEVERAGED AI BETA")
+        self.assertGreaterEqual(len(sc_crisis["alerts"]), 4)
+
+        sc_calm = mac.evaluate_credit_scorecard(
+            regime="NORMALIZING",
+            orcl_bp=210.0,
+            crwv_bp=750.0,
+            hyp_5y_bp=48.0,
+            orcl_ford_prem=50.0,
+            orcl_5s10s=35.0,
+            orcl_front_slope=55.0,
+            crwv_excess_basis=10.0,
+            owl_ytd=5.0,
+            upstream_context={
+                "fedwatch": {"us10y": 4.1, "real_10y": 1.8, "real_rate_squeeze": False, "_meta": {"stale": False}},
+                "gpu": {"settle_h100": 2.3, "collateral_impairment": False, "_meta": {"stale": False}},
+            },
+            sec_filings=[],
+        )
+        self.assertGreaterEqual(sc_calm["score"], 3)
+        self.assertLessEqual(sc_calm["score"], 5)
+        self.assertEqual(sc_calm["directive"], "RISK-ON / FUNDING NORMALIZING")
+
+        # Stale upstream (>7d) MUST contribute 0 active signals to scorecard
+        sc_stale = mac.evaluate_credit_scorecard(
+            regime="ELEVATED",
+            orcl_bp=340.0,
+            crwv_bp=1100.0,
+            upstream_context={
+                "fedwatch": {"_meta": {"stale": True}},
+                "gpu": {"_meta": {"stale": True}},
+            },
+        )
+        self.assertEqual(sc_stale["active_signals"], 1)
+
+        # 3. Verify web/server.js regexes parse all required + v3 optional keys from generated Markdown
+        smap = {
+            "ORCL": {"daily": {"2026-12-23": {"date": "2026-12-23", "spread_bp": 356.5, "change_bp": -1.5, "trades": 4}}, "sorted_dates": ["2026-12-23"], "latest": {"date": "2026-12-23", "spread_bp": 356.5, "change_bp": -1.5, "trades": 4}},
+            "CRWV": {"daily": {"2026-12-23": {"date": "2026-12-23", "spread_bp": 1154.4, "change_bp": -10.0, "trades": 3}}, "sorted_dates": ["2026-12-23"], "latest": {"date": "2026-12-23", "spread_bp": 1154.4, "change_bp": -10.0, "trades": 3}},
+            "F": {"daily": {"2026-12-23": {"date": "2026-12-23", "spread_bp": 173.8, "change_bp": 0.0, "trades": 1}}, "sorted_dates": ["2026-12-23"], "latest": {"date": "2026-12-23", "spread_bp": 173.8, "change_bp": 0.0, "trades": 1}},
+        }
+        peers = [
+            {"ticker": "ORCL", "name": "Oracle", "sector": "AI Cloud", "spread_bp": 356.5, "chg_1w": -7.0, "chg_1m": -4.7},
+            {"ticker": "CRWV", "name": "CoreWeave", "sector": "Neocloud", "spread_bp": 1154.4, "chg_1w": -39.8, "chg_1m": -178.0},
+        ]
+        bond_data = {
+            "latest_date": "2026-12-23",
+            "ust_latest_date": "2026-12-23",
+            "all_dates": ["2026-12-23"],
+            "bonds_5y": {
+                "CRWV": {"name": "CoreWeave", "rating": "B1 / B", "label": "9.75% Oct '31", "note": "144A", "latest": {"date": "2026-12-23", "price": 81.0, "ytm_pct": 15.52, "g_spread_bp": 1065.1}, "daily": {"2026-12-23": {"g_spread_bp": 1065.1}}},
+                "ORCL": {"name": "Oracle", "rating": "Baa2 / BBB-", "label": "7.45% Nov '31", "note": "Sr Unsec", "latest": {"date": "2026-12-23", "price": 97.75, "ytm_pct": 8.01, "g_spread_bp": 314.1}, "daily": {"2026-12-23": {"g_spread_bp": 314.1}}},
+            },
+            "bonds_10y": {"ORCL": {"latest": {"date": "2026-12-23", "g_spread_bp": 351.5}}},
+            "hyp_5y_latest": {"date": "2026-12-23", "g_spread_bp": 54.4, "ytm_pct": 5.41},
+            "hyp_5y_daily": {"2026-12-23": {"g_spread_bp": 54.4}},
+        }
+        summary_out = {}
+        md = mac.build_markdown(smap, peers, bond_data, [], "", summary_out=summary_out)
+        self.assertIn("**Credit Scorecard:", md)
+        self.assertIn("PM Directive: `", md)
+        self.assertEqual(summary_out["regime"], "ELEVATED (TIGHTENING)")
+        # Verify v3 regexes matching web/server.js
+        self.assertRegex(md, r"\*\*Credit Scorecard:\s*`([+-]?\d+)`")
+        self.assertRegex(md, r"PM Directive:\s*`([^`]+)`")
+        self.assertRegex(md, r"`ORCL\s*[−-]\s*Ford`\s*\*\*([+-]?[\d.,]+\s*bp)\*\*")
+        self.assertRegex(md, r"\|\s*\*\*CoreWeave\*\*\s*\(`CRWV`\)\s*\|[^|]+\|[^|]+\|\s*81\.00\s*\|")
+
+    def test_wave4_coverage_boundary_modes(self):
+        free_lines = "\n".join(
+            mac.build_coverage_boundary(tauric_oas_active=False, tauric_thesis_active=False, sec_debt_active=False)
+        )
+        self.assertIn("### Coverage Boundary — What Free Public Data Cannot Observe", free_lines)
+        self.assertIn("Optional Feed Unconfigured", free_lines)
+        self.assertIn("T+0 SEC EDGAR debt scan unavailable", free_lines)
+        self.assertIn("Bilateral Private-Credit / GPU-Backed SPV Debt", free_lines)
+
+        active_lines = "\n".join(
+            mac.build_coverage_boundary(tauric_oas_active=True, tauric_thesis_active=True, sec_debt_active=True)
+        )
+        self.assertIn("### Coverage Boundary — What Free Public Data Cannot Observe", active_lines)
+        self.assertIn("T+0 SEC EDGAR `8-K`", active_lines)
+        self.assertIn("Active Optional Enrichment (`TAURIC_API_KEY`)", active_lines)
+        self.assertIn("broad US Corporate OAS (`AAA`–`CCC`) & `CRWV`/`ORCL` issuer risk radars", active_lines)
+        self.assertNotIn("Optional Feed Unconfigured", active_lines)
+
+        # Gloom Schema.org JSON-LD single-day snapshot parsing + unreported trades vs live outage refusal
+        jsonld_html = (
+            '<html><head><script type="application/ld+json">'
+            '{"@graph":[{"@type":"Dataset","dateModified":"2026-12-28","variableMeasured":{"value":356.6}}]}'
+            '</script></head><body></body></html>'
+        )
+        snap = mac.parse_gloom_jsonld_latest(jsonld_html)
+        self.assertEqual(snap["date"], "2026-12-28")
+        self.assertAlmostEqual(snap["spread_bp"], 356.6)
+        self.assertIsNone(snap["trades"])
+        ds_jld = {"daily": {"2026-12-28": snap}, "sorted_dates": ["2026-12-28"], "latest": snap}
+        m_jld = mac.compute_cds_series_metrics(ds_jld, history_series={"2026-12-21": 363.6, "2026-12-24": 356.5})
+        self.assertEqual(m_jld["liquidity_tier"], "UNREPORTED")
+        self.assertFalse(m_jld["is_dealer_mark"])
+        self.assertAlmostEqual(m_jld["chg_1w"], -7.0)
+        # Missing live CDS refuses to emit stale CSV deltas
+        m_miss = mac.compute_cds_series_metrics(mac._empty_cds_entry("ORCL"), history_series={"2026-12-24": 356.5})
+        self.assertIsNone(m_miss["chg_1d"])
+        self.assertIsNone(m_miss["chg_1w"])
+        self.assertIsNone(m_miss["pct_60d"])
+        # Forbes fortune fluff filtered
+        self.assertTrue(mac.is_credit_news_noise("Oracle's Debt-Fueled AI Bets Have Wiped $86 Billion From Larry Ellison's Fortune In 2026", "Forbes"))
 
 
 if __name__ == "__main__":
