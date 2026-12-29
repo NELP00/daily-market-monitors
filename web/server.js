@@ -1027,7 +1027,7 @@ const server = http.createServer(async (req, res) => {
       const hubDefs = {
         'ai-infra': {
           title: 'AI Infra & Neocloud Hub Briefing',
-          ids: ['nbis', 'gpu-rent', 'ai-credit', 'positioning'],
+          ids: ['nbis', 'nvda', 'avgo', 'gpu-rent', 'ai-credit', 'positioning'],
           includeCsvs: ['gpu', 'ai-credit'],
         },
         'power-grid': {

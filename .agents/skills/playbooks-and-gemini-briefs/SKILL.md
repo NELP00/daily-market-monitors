@@ -14,7 +14,7 @@ Always verify every playbook, prompt, and doc uses the current canonical coordin
 - **Hosted Dashboard:** `https://daily-market-monitors.cloud.run`
 - **Raw Artifact Base:** `https://raw.githubusercontent.com/NELP00/daily-market-monitors/main/data/`
 - **Server-Rendered Gemini Brief Hubs:**
-  - `/brief/ai-infra` (`nbis`, `gpu-rent`, `ai-credit`, `positioning` + GPU & AI Credit CSVs)
+  - `/brief/ai-infra` (`nbis`, `nvda`, `avgo`, `gpu-rent`, `ai-credit`, `positioning` + GPU & AI Credit CSVs)
   - `/brief/power-grid` (`be`, `eroc`, `fedwatch`, `ai-credit`, `positioning`)
   - `/brief/rates-housing` (`rkt`, `fedwatch`, `positioning`)
   - `/brief/positioning` (`positioning`, `fedwatch`, `ai-credit`)
