@@ -1,4 +1,4 @@
-## FedWatch & US Rates Daily Briefing — 2026-12-30 06:49 HKT
+## FedWatch & US Rates Daily Briefing — 2026-12-30 19:12 HKT
 
 **Rates Regime: `REAL-RATE SHOCK (5%+ UST)`**
 > **Desk Stance:** 10Y nominal >= 5.0% and/or 10Y real yield >= 2.50% creates acute discount-rate compression on long-duration AI (`NBIS`, `BE`) and freezes `RKT` mortgage refis; wait for real yields to roll over before pressing duration.
@@ -6,26 +6,26 @@
 ### Executive Rates & Liquidity Snapshot
 | Pillar | Live Signal | Institutional Read |
 | :--- | :--- | :--- |
-| **Policy & Terminal Path** | EFFR **4.14%** (Target **4.00%–4.25%**) · Kalshi Peak **4.62%** (+48 bps by Jun 2027) | 2Y UST (4.85%) prices **+23 bps** vs. Kalshi peak (bond market more hawkish / term premium) |
+| **Policy & Terminal Path** | EFFR **4.14%** (Target **4.00%–4.25%**) · Kalshi Peak **4.63%** (+49 bps by Jun 2027) | 2Y UST (4.85%) prices **+22 bps** vs. Kalshi peak (bond market more hawkish / term premium) |
 | **10Y Decomposition** | Nominal **5.07%** = Real **2.89%** + BE **2.18%** · 5Y5Y Fwd **2.20%** | **Real-yield / term-premium driven** (inflation anchored) |
 | **Curve Shape & Regime** | 2s10s **+22 bps** · 3M10Y **+60 bps** · 5s30s **+57 bps** | 1M: **Parallel Bear Selloff** (1W: Twist Steepener) |
 | **NY Fed Funding Plumbing** | SOFR **4.22%** (+8 bps vs EFFR), p99 4.30% · ON RRP **$0.72B** | Mild quarter/year-end repo pressure · **RRP buffer drained (<$50B)** — issuance drains bank reserves directly |
-| **Rates Volatility (`ICE BofA MOVE`)** | MOVE **88.69** (+1.6 1W, -8.8 1M, P19 60D) _(as of 2026-12-28)_ | Moderate rates volatility (`MOVE 85–100`) — manageable MBS spread backdrop |
+| **Rates Volatility (`ICE BofA MOVE`)** | MOVE **89.14** (+2.2 1W, -6.2 1M, P22 60D) _(as of 2026-12-29)_ | Moderate rates volatility (`MOVE 85–100`) — manageable MBS spread backdrop |
 
 ![US Treasury Nominal, Real Yield & Breakeven Trend](https://raw.githubusercontent.com/NELP00/daily-market-monitors/main/data/fedwatch-trend.svg)
 
 ### 1. FOMC Meeting Rate Probabilities _(Kalshi CFTC-Regulated Exchange + Polymarket Cross-Check)_
 | Meeting | Cut >25bp | Cut 25bp | Hold | Hike 25bp | Hike >25bp | Base Case | Cum. Move (Implied) | Book Liquidity | Polymarket Cross-Check |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- | ---: | :--- | :--- |
-| **Jan 2027** | 0.5% | 0.5% | 13.2% | 84.4% | 1.5% | **Hike 25bp (84%)** | +21 bps (4.35%) | Liquid (4575k OI) | Hike 25bp (87%) · $29.9M vol (+2.7pp) |
-| **Mar 2027** | 0.5% | 3.4% | 34.0% | 61.1% | 1.0% | **Hike 25bp (61%)** | +36 bps (4.50%) | Liquid (239k OI) | Hike 25bp (62%) · $1.7M vol (+1.3pp) |
-| **Apr 2027** | 2.5% | 6.6% | 52.8% | 36.5% | 1.5% | **Hold (53%)** | +43 bps (4.57%) | Liquid (290k OI) | Hold (52%) · $473k vol (-0.6pp) |
-| **Jun 2027** | 2.0% | 6.9% | 60.6% | 29.6% | 1.0% | **Hold (61%)** | +48 bps (4.62%) | Mod (37k OI) | Hold (62%) · $195k vol (+1.9pp) |
-| **Jul 2027** | 2.4% | 14.8% | 77.6% | 4.8% | 0.5% | **Hold (78%)** | +45 bps (4.59%) | Liquid (176k OI) | — |
-| **Sep 2027** | 1.0% | 13.7% | 79.4% | 5.4% | 0.5% | **Hold (79%)** | +42 bps (4.56%) | Mod (49k OI) | — |
-| **Oct 2027** | 1.0% | 8.7% | 88.4% | 1.4% | 0.5% | **Hold (88%)** | +40 bps (4.54%) | Liquid (189k OI) | — |
-| **Dec 2027** | 1.0% | 6.4% | 90.6% | 1.5% | 0.5% | **Hold (91%)** | +39 bps (4.53%) | Liquid (123k OI) | — |
-> **Cross-Venue Check (Kalshi vs. Polymarket):** Aligned across 4 overlapping meeting(s) — next meeting **Jan 2027** delta +2.7pp (+0.3 bps exp, Polymarket $29.9M vol).
+| **Jan 2027** | 0.5% | 0.5% | 13.2% | 84.4% | 1.5% | **Hike 25bp (84%)** | +21 bps (4.35%) | Liquid (4705k OI) | Hike 25bp (86%) · $30.6M vol (+2.0pp) |
+| **Mar 2027** | 0.5% | 3.3% | 33.0% | 61.7% | 1.4% | **Hike 25bp (62%)** | +37 bps (4.51%) | Liquid (242k OI) | Hike 25bp (62%) · $1.7M vol (+0.1pp) |
+| **Apr 2027** | 2.6% | 6.8% | 52.4% | 37.2% | 1.0% | **Hold (52%)** | +43 bps (4.57%) | Liquid (290k OI) | Hold (52%) · $476k vol (-0.8pp) |
+| **Jun 2027** | 2.0% | 7.0% | 61.2% | 27.9% | 2.0% | **Hold (61%)** | +49 bps (4.63%) | Mod (37k OI) | Hold (63%) · $213k vol (+1.9pp) |
+| **Jul 2027** | 1.9% | 14.8% | 78.0% | 4.8% | 0.5% | **Hold (78%)** | +45 bps (4.59%) | Liquid (176k OI) | — |
+| **Sep 2027** | 1.0% | 13.3% | 79.8% | 5.4% | 0.5% | **Hold (80%)** | +43 bps (4.57%) | Mod (49k OI) | — |
+| **Oct 2027** | 1.0% | 6.4% | 90.7% | 1.5% | 0.5% | **Hold (91%)** | +42 bps (4.56%) | Liquid (189k OI) | — |
+| **Dec 2027** | 1.0% | 6.3% | 90.3% | 1.9% | 0.5% | **Hold (90%)** | +40 bps (4.54%) | Liquid (124k OI) | — |
+> **Cross-Venue Check (Kalshi vs. Polymarket):** Aligned across 4 overlapping meeting(s) — next meeting **Jan 2027** delta +2.0pp (+0.2 bps exp, Polymarket $30.6M vol).
 
 ### 2. US Treasury Nominal, Real (TIPS) & Breakeven Curve _(as of 12/29/2026)_
 | Tenor | Yield | 1-Week Change | 1-Month Change | Real Yield (TIPS) | Breakeven Inflation |
@@ -43,21 +43,21 @@
 | Ticker | Instrument | Price | 1W | 1M | YTD | vs 200-DMA | Est. 1M RV | Desk Signal |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
 | **`MBB`** | Agency MBS ETF | $90.63 | -0.03% | **-1.24%** | -4.82% | -2.40% | 3.0% | Est. 30Y Mortgage ~**6.82%–7.22%** — **refi freeze zone** (`10Y > 4.75%`) |
-| **`TLT`** | 20Y+ Treasury ETF | $79.45 | -0.66% | **-2.24%** | -8.85% | -4.40% | 6.0% | Bond vol contained (6.0% RV) · duration trend -4.40% vs 200D |
-| **`TIP`** | TIPS Bond ETF | $104.04 | -0.04% | **-1.54%** | -5.34% | -3.38% | 2.4% | Real-Yield / Inflation Demand |
-| **`ITB`** | US Homebuilders | $84.06 | 0.92% | **-14.84%** | -12.18% | -9.60% | 20.1% | Housing under rate pressure (<200D) |
-| **`UUP`** | US Dollar Index | $29.92 | 0.77% | **3.08%** | 13.34% | 7.63% | 2.8% | FX / Global Financial Conditions |
-| **`RKT`** | Rocket Companies | $15.22 | -3.61% | **1.06%** | -21.38% | 9.34% | 35.7% | Refi engine gated while 10Y = 5.07% (needs 10Y < 4.25% for refi surge) |
-| **`NBIS`** | Nebius Group | $91.11 | -8.31% | **1.84%** | 8.85% | -49.22% | 76.3% | High-duration multiple headwind (`10Y Real 2.89%`) |
-| **`BE`** | Bloom Energy | $208.51 | -1.05% | **27.90%** | 139.97% | -8.97% | 64.4% | High-duration multiple headwind (`10Y Real 2.89%`) |
+| **`TLT`** | 20Y+ Treasury ETF | $79.18 | -0.88% | **-2.86%** | -9.16% | -4.68% | 5.7% | Bond vol contained (5.7% RV) · duration trend -4.68% vs 200D |
+| **`TIP`** | TIPS Bond ETF | $104.04 | -0.04% | **-1.54%** | -5.34% | -3.38% | 2.3% | Real-Yield / Inflation Demand |
+| **`ITB`** | US Homebuilders | $84.06 | 0.92% | **-14.84%** | -12.18% | -9.60% | 20.0% | Housing under rate pressure (<200D) |
+| **`UUP`** | US Dollar Index | $29.92 | 0.77% | **3.08%** | 13.34% | 7.63% | 2.9% | FX / Global Financial Conditions |
+| **`RKT`** | Rocket Companies | $15.25 | -2.75% | **4.37%** | -21.24% | 9.53% | 36.2% | Refi engine gated while 10Y = 5.07% (needs 10Y < 4.25% for refi surge) |
+| **`NBIS`** | Nebius Group | $91.79 | -1.33% | **-3.71%** | 9.66% | -48.79% | 76.0% | High-duration multiple headwind (`10Y Real 2.89%`) |
+| **`BE`** | Bloom Energy | $210.91 | 1.88% | **9.61%** | 142.73% | -8.04% | 63.9% | High-duration multiple headwind (`10Y Real 2.89%`) |
 
 ### 4. Top Fed & Rates Headlines (Last 7 Days)
-- [Key rate behind mortgages set for highest year-end level in 25 years - The Washington Post](https://news.google.com/rss/articles/CBMipgFBVV95cUxNSm1VVXNFY25fVk5fZXBJamFoSDllRUVONkFNZUpVX0RvTzBhRnoyNGtiSTk1eHUwc0R5eUxrMlBjOURQdWREbWR3elBkQ3pDLUpJVzRGYlg2Q19Hdi0zOU1QWnRLU0JRQlpDUmk4SS1aZmozLU8yU1V4d2wzRkVqMHVqYjZpOU05LVBaNVNBYllWUXpMSXBDcUI3dkR3NEJZUEItX2t3?oc=5) — _The Washington Post_ (Dec 30 05:59 HKT)
-- [10-Year Treasury Yield Nears 5.1% as Stocks Slip After Cuba Strike - immigration-analytics.com](https://news.google.com/rss/articles/CBMikwFBVV95cUxQd2hhWWpheEcwQ2IxeXJ0U3JRS3dVZVVlOUdxQ3NmMGpDZEpvOXZNRzY1SW9NN0dnUjU1anI0Z3lqdU1PTWdkRWEwR1ZvdnBpdEdqcl9DVkt0X0FHaXdQNjhtUGhfRVAtb0QzUHhnc1ZQWTdzb0NxZlNpcUw5bFBSYWVxcjkwcnJWYVJPeWVjV3ctb0U?oc=5) — _immigration-analytics.com_ (Dec 30 05:47 HKT)
-- [Mortgage Rates May Edge Up as 10-Year Treasury Yield Rises | Today, December 29, 2026 - The Mortgage Reports](https://news.google.com/rss/articles/CBMikAFBVV95cUxOVkhrcUNFZHNxODJRUnJpNGV5Sjh5cVRJU0RsSDh4RU82MVNNVk56SFJoZmY4SE4yY1NPTVp6bXpuOFFUalhoWkh5ckxUalc0TlFFWEVyT19nZkNadkpHaExsMjl2V2JwWVludUZwS1EwNnFqVV8zcHRKVWpNeEJpV3FuZC1BMmdsZ0JJem4wbng?oc=5) — _The Mortgage Reports_ (Dec 30 05:25 HKT)
-- [Key questions facing the Federal Reserve in 2027, from inflation to interest rates - CBS News](https://news.google.com/rss/articles/CBMickFVX3lxTFBSSFlVamRIbDZtN29oNFlQWWY2Y2xMNXRtZmUyc1liYU5XRmVQRzNTX3ZBdHN1V0RjeFRidGh1ZDZGUm5DSkQ4VV9MTDgwM2dpQTAtMjhNZUYwN1lFVGtzdnhSNl9iSk1TZ1dRNmN0Wjl3Zw?oc=5) — _CBS News_ (Dec 30 03:29 HKT)
-- [Federal Reserve independence remains a key market consideration heading into 2027 - Oil & Gas 360](https://news.google.com/rss/articles/CBMisAFBVV95cUxQNnZJazAtRndzbzE1cnBJNm9LNGtvejR3X2dKenNPVkE1cEdnZXhpUkYxY24wRkl5aXl1NVc1aDlmNkd5VkktS3phek00cnB5RHpCM1pQNlB5X0EyM3R2TWtodmx0b3ZjUlBVdDBlZWhybmNLN2VnM2JPTVR5czk0YnZuNFRWdm03VDhsRE1kblhnZkhzRmxyYjJrOGRXMHptSmpZd2NYYTg0ZnBiWW1sag?oc=5) — _Oil & Gas 360_ (Dec 30 02:49 HKT)
-- [FOMC Minutes Preview: How Many Fed Members Back a January Hike? - Forex.com](https://news.google.com/rss/articles/CBMirAFBVV95cUxONTZtemI3bE9zcFhNSlRJUWtKdUIwV3F2dWJyd2QxQmlCY21aTWhrWFU0c3dMdWtDSVQtY0JNMU5IZjlvSGx4SGJqNUNkYlJsVkRsZTl6VzBIYXEyTm5wVTI1QlRvUndzVF92dlVJYi16Wlp6U1N5ZGt0U0x1N3FDOUNhQ3lRNXNBQUNGY3RSNDZmM3V0cUhnZkxSZmZfUXJXRHd5UFhDenN1dGt2?oc=5) — _Forex.com_ (Dec 30 00:38 HKT)
+- [World stocks, dollar steady ahead of Fed minutes - Reuters](https://news.google.com/rss/articles/CBMigwFBVV95cUxOX2ZFRTRnSWEybC1qbFg4bnlIa25fTmFJQTNLa2dobUlSRjBZay1JOTNJYVpCM2dMNE1QME9QLUxtNnNITzhoV2JScVZOV0RuMURhTk5UUVZoZjJ2NWJ3Z3d4TWJ5QjRFQkZzcHdUMWtwQzdhaTFzUm1Xby1ENVJUcG52OA?oc=5) — _Reuters_ (Dec 30 18:28 HKT)
+- [Buckle Up! Here's How Many Fed Rate Hikes the FOMC, Investors, and Polymarket Are Forecasting in 2027. - The Motley Fool](https://news.google.com/rss/articles/CBMiwwFBVV95cUxPV3I5V3o4MERHRTZEenlRRl9kbDhub0J4T2xJWmhNbVZWUWJCYUtJb3A4ZjllRDUwZGNmYk13Q3hrdWlvOXBMRHdfdnpVWkR6MjFHZE5CcWtfX0hKNmNtUkRpUXo5NnhzSWdHMlFjYklwNmdnRTdPOFgzQXRxYk55NWdvcWhsaTFxS1l0S0dQcGVNcXhRd0ZTQUZxTHVRQVIzQzF1akNpUTZkbFBtcnpxcHJJLWFseUd6Sk9nYXhNTnhfV2s?oc=5) — _The Motley Fool_ (Dec 30 17:06 HKT)
+- [USD/CAD Price Forecast: Bullish bias holds above 1.4400 as traders await FOMC Minutes - FXStreet](https://news.google.com/rss/articles/CBMixAFBVV95cUxQai1fVndTdUNBR3NXZ1k1eVFBSEZEUFF3NUtENTBGV0ZIZk50VHR6RFZIQ0s1THAwN2E3YW5nWEl5eTJ0QnhYX0xkVEZlZGpsMEJIcWhEQTloV2FvRjdKNHhiUU5MaDE0dXh5VXE3VnVwY0E3TVdYOENNaUw4M2lRVTRUZ1BYcThMWWk5ZVFfWS1EN1ZPZVR2bGozVTVrMDJ0S3Q4aE5YWm5UYl9LUWNvR2xtQmdHOWtFdkJ1XzFBeEt4NG40?oc=5) — _FXStreet_ (Dec 30 17:00 HKT)
+- [Dow Jones futures steady as traders await FOMC Meeting Minutes - FXStreet](https://news.google.com/rss/articles/CBMiqAFBVV95cUxObEt6R3hqaXNxWjhRM0RWRTlHR3VrQ01JaVVzMDdVYy1fYW9DSWt5SUNzU1daWkNUX1NsQzFGeUNMcVpqTllGdGNsbmJ4YlMzenFHNWtSZ09Ra0puMDdyZUtjRGlOZ0w5UmVSSGFDU0lvSnJ6bEQ0UFplNUs4TFdZN002bnBmY1lMTGhJb1V2djhRclpERU5VdnlRTVp3Z2k0SW9EMENJNk0?oc=5) — _FXStreet_ (Dec 30 16:32 HKT)
+- [Key rate behind mortgages set for highest year-end level in 25 years - The Washington Post](https://news.google.com/rss/articles/CBMipgFBVV95cUxNSm1VVXNFY25fVk5fZXBJamFoSDllRUVONkFNZUpVX0RvTzBhRnoyNGtiSTk1eHUwc0R5eUxrMlBjOURQdWREbWR3elBkQ3pDLUpJVzRGYlg2Q19Hdi0zOU1QWnRLU0JRQlpDUmk4SS1aZmozLU8yU1V4d2wzRkVqMHVqYjZpOU05LVBaNVNBYllWUXpMSXBDcUI3dkR3NEJZUEItX2t3?oc=5) — _The Washington Post_ (Dec 30 15:29 HKT)
+- [Swiss Franc holds gains as US Dollar steadies ahead of FOMC Meeting Minutes - FXStreet](https://news.google.com/rss/articles/CBMiugFBVV95cUxOZXNmbDNLc1Jfa0lHa1BoSmNQLW9WZ1RLRHJ1SEd5LWtoRmR4Qm5JZmsyUXhxX1VrVGotVDY5M3VsTUl3QzBTbU40LVFqN05JQV9mX2hRaEZ1Y0FGd1lZS1dNV2llR0dMeHJ4ekVMWXBoLTV3ZWZ3R2RZRnlxZ3ZCaGo3dzdLdVpjSnBrTVViRmYtaFY4M1hOeW5SR29zUENWUE8xX3laR3psNUt3a2xVaXpXaXBHTDdwUXc?oc=5) — _FXStreet_ (Dec 30 13:48 HKT)
 
 ### 5. Feed Provenance & Health
 | Feed | Status | As Of | Detail / Reason | Retryable |
@@ -66,7 +66,7 @@
 | Polymarket (`gamma-api`) | `OK` | live | 4 open meetings (live-only) | — |
 | U.S. Treasury (`Nominal + TIPS`) | `OK` | 2026-12-29 | nominal + TIPS (60d series) | — |
 | NY Fed (`EFFR/SOFR/RRP`) | `OK` | 2026-12-28 | 3/3 sub-feeds ok | — |
-| Tauric (`ICE BofA MOVE`) | `OK` | 2026-12-28 | MOVE 88.69 (58d bars) | — |
+| Tauric (`ICE BofA MOVE`) | `OK` | 2026-12-29 | MOVE 89.14 (58d bars) | — |
 | Finviz (`Rates ETF + Stock Batch`) | `OK` | live | 8/8 tickers | — |
 | Google News RSS (`Fed/FOMC`) | `OK` | 7d rolling | 6 filtered headlines | — |
 
