@@ -1,8 +1,7 @@
-"""Layer 0 pure quantitative, OHLCV, and credit-ladder analytics (stdlib only)."""
+"""Layer 0 pure quantitative hysteresis policy analytics (stdlib only)."""
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -10,73 +9,6 @@ from scripts.common.core_analysis.stats import compute_percentile as compute_per
 from scripts.common.core_analysis.stats import rms_annualized_vol as rms_annualized_vol
 from scripts.common.parsing import parse_float
 from scripts.common.protocols import HysteresisPolicy
-
-
-def compute_ohlcv_core(
-    bars: Sequence[dict[str, Any]],
-    *,
-    rv_decimals: int = 2,
-) -> dict[str, Any]:
-    """Normalize OHLCV bars and compute log returns, RMS realized vols, and overnight gap share."""
-    cleaned: list[tuple[str, float, float | None, float | None, float | None, int]] = []
-    seen: set[str] = set()
-    valid_raw = [b for b in bars if isinstance(b, dict) and str(b.get("date") or "").strip()]
-    valid_raw.sort(key=lambda b: str(b.get("date") or "")[:10])
-    for b in valid_raw:
-        d = str(b.get("date") or "")[:10]
-        c = parse_float(b.get("close"), strip_tokens=(",", "$", "%"))
-        if not d or d in seen or c is None or c <= 0:
-            continue
-        seen.add(d)
-        o = parse_float(b.get("open"), strip_tokens=(",", "$", "%"))
-        h = parse_float(b.get("high"), strip_tokens=(",", "$", "%"))
-        lo = parse_float(b.get("low"), strip_tokens=(",", "$", "%"))
-        vol = int(parse_float(b.get("volume"), strip_tokens=(",", "$", "%")) or 0)
-        cleaned.append((d, c, o, h, lo, vol))
-
-    if len(cleaned) < 2:
-        return {}
-
-    closes = [x[1] for x in cleaned]
-    log_rets: list[tuple[str, float, float]] = []  # (date, pct_ret, log_ret)
-    gap_lrs: list[float] = []
-    for i in range(1, len(cleaned)):
-        d, c1, o1, _, _, _ = cleaned[i]
-        c0 = cleaned[i - 1][1]
-        lr = math.log(c1 / c0)
-        pct = ((c1 / c0) - 1.0) * 100.0
-        log_rets.append((d, pct, lr))
-        if o1 is not None and o1 > 0:
-            gap_lrs.append(math.log(o1 / c0))
-
-    def _rms_ann(window_lrs: Sequence[float]) -> float | None:
-        return rms_annualized_vol(window_lrs, decimals=rv_decimals)
-
-    all_lrs = [x[2] for x in log_rets]
-    rv_5d = _rms_ann(all_lrs[-5:]) if len(all_lrs) >= 5 else None
-    rv_10d = _rms_ann(all_lrs[-10:]) if len(all_lrs) >= 10 else None
-    rv_21d = _rms_ann(all_lrs[-21:]) if len(all_lrs) >= 21 else None
-    rv_63d = _rms_ann(all_lrs[-63:]) if len(all_lrs) >= 63 else None
-
-    gap_vol_ratio: float | None = None
-    if len(gap_lrs) >= 21 and rv_21d and rv_21d > 0:
-        gap_rv_21d = _rms_ann(gap_lrs[-21:])
-        if gap_rv_21d is not None:
-            gap_vol_ratio = round(gap_rv_21d / rv_21d, 2)
-
-    return {
-        "cleaned": cleaned,
-        "closes": closes,
-        "log_rets": log_rets,
-        "all_lrs": all_lrs,
-        "gap_lrs": gap_lrs,
-        "rv_5d": rv_5d,
-        "rv_10d": rv_10d,
-        "rv_21d": rv_21d,
-        "rv_63d": rv_63d,
-        "gap_vol_ratio": gap_vol_ratio,
-        "rms_ann": _rms_ann,
-    }
 
 
 def evaluate_hysteresis(

@@ -55,11 +55,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.analytics import (
-    compute_ohlcv_core,
-    replay_hysteresis_note,
-)
 from scripts.common.analytics import compute_percentile as _common_compute_percentile
+from scripts.common.analytics import replay_hysteresis_note
 from scripts.common.concurrency import collect_feeds_parallel, run_parallel
 from scripts.common.core_analysis.credit_oas import (
     CreditRegime,
@@ -67,6 +64,7 @@ from scripts.common.core_analysis.credit_oas import (
     compute_ladder_spreads,
 )
 from scripts.common.core_analysis.move import MoveRegime, classify_move_regime
+from scripts.common.core_analysis.ohlcv import compute_ohlcv_core
 from scripts.common.csv_history import load_csv_by_date, upsert_csv_rows
 from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
@@ -75,6 +73,7 @@ from scripts.common.html_parsers import extract_finviz_snapshot_cells as _common
 from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
 from scripts.common.monitor_io import emit_report_output
+from scripts.common.ohlcv_adapters import coerce_ohlcv_bars
 from scripts.common.parsing import fmt_num
 from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.protocols import HysteresisPolicy
@@ -979,7 +978,7 @@ def compute_ohlcv_analytics(bars: list[dict[str, Any]]) -> dict[str, Any]:
     Expects chronological or unordered OHLCV bar dicts containing `date` and positive `close` (optional `open`, `high`, `low`, `volume`).
     Normative specs: docs/specs/positioning/vol-control.md and docs/specs/positioning/cta-shock.md.
     """
-    core = compute_ohlcv_core(bars, rv_decimals=2)
+    core = compute_ohlcv_core(coerce_ohlcv_bars(bars), rv_decimals=2)
     if not core:
         return {}
 

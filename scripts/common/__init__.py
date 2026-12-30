@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from scripts.common.analytics import (
-    compute_ohlcv_core,
     compute_percentile,
     evaluate_hysteresis,
     replay_hysteresis_note,
@@ -30,6 +29,7 @@ from scripts.common.core_analysis.move import (
     classify_move_regime,
     summarize_move,
 )
+from scripts.common.core_analysis.ohlcv import OhlcvBar, compute_ohlcv_core
 from scripts.common.core_analysis.stats import calendar_delta, history_has_recent_values
 from scripts.common.csv_history import (
     find_prior_csv_value,
@@ -74,6 +74,7 @@ from scripts.common.models import (
     WatchlistItem,
 )
 from scripts.common.monitor_io import dispatch_webhook_safe, emit_report_output
+from scripts.common.ohlcv_adapters import coerce_ohlcv_bars
 from scripts.common.parsing import clean_text, fmt_num, safe_median
 from scripts.common.protocols import (
     HysteresisPolicy,
@@ -169,6 +170,7 @@ __all__ = [
     "MoveObservation",
     "MoveRegime",
     "MoveSummary",
+    "OhlcvBar",
     "ReportIndexEntry",
     "ReportPublisher",
     "RssEntry",
@@ -188,6 +190,7 @@ __all__ = [
     "classify_move_regime",
     "clean_text",
     "close_http_client",
+    "coerce_ohlcv_bars",
     "collect_feeds_parallel",
     "compute_ladder_spreads",
     "compute_ohlcv_core",

@@ -14,8 +14,9 @@ from unittest import mock
 
 from pydantic import ValidationError
 
-from scripts.common.analytics import compute_ohlcv_core
+from scripts.common.core_analysis.ohlcv import compute_ohlcv_core
 from scripts.common.models import GloomCdsSnapshot
+from scripts.common.ohlcv_adapters import coerce_ohlcv_bars
 from scripts.monitors import monitor_ai_credit, monitor_fedwatch, monitor_positioning
 
 
@@ -386,8 +387,8 @@ class TestOhlcvParity(unittest.TestCase):
 
     def test_ohlcv_core_exact_parity_rv_decimals_2_and_1(self) -> None:
         bars = _ohlcv_fixture_bars()
-        core2 = compute_ohlcv_core(bars, rv_decimals=2)
-        core1 = compute_ohlcv_core(bars, rv_decimals=1)
+        core2 = compute_ohlcv_core(coerce_ohlcv_bars(bars), rv_decimals=2)
+        core1 = compute_ohlcv_core(coerce_ohlcv_bars(bars), rv_decimals=1)
 
         summary2 = {
             "bars": len(core2["cleaned"]),
@@ -451,7 +452,7 @@ class TestOhlcvParity(unittest.TestCase):
                 "last_log_ret": ("2026-11-25", 1.500044, 0.01488904),
             },
         )
-        self.assertEqual(compute_ohlcv_core([bars[0]]), {})
+        self.assertEqual(compute_ohlcv_core(coerce_ohlcv_bars([bars[0]])), {})
 
 
 class TestGloomCdsSnapshotParity(unittest.TestCase):

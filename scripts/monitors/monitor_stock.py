@@ -33,8 +33,9 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.analytics import compute_ohlcv_core, compute_percentile, replay_hysteresis_note
+from scripts.common.analytics import compute_percentile, replay_hysteresis_note
 from scripts.common.concurrency import collect_feeds_parallel
+from scripts.common.core_analysis.ohlcv import compute_ohlcv_core
 from scripts.common.csv_history import load_latest_csv_snapshot, write_csv_rows
 from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
@@ -44,6 +45,7 @@ from scripts.common.html_parsers import parse_finviz_screener_html as _common_pa
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
 from scripts.common.http import send_webhook as _common_send_webhook
 from scripts.common.monitor_io import dispatch_webhook_safe, emit_report_output
+from scripts.common.ohlcv_adapters import coerce_ohlcv_bars
 from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.parsing import safe_median
 from scripts.common.protocols import HysteresisPolicy
@@ -832,7 +834,7 @@ def compute_ohlcv_analytics(bars: list[dict[str, Any]]) -> dict[str, Any]:
 
     Normative spec: docs/specs/stock/execution-vol-options.md §2.
     """
-    core = compute_ohlcv_core(bars, rv_decimals=1)
+    core = compute_ohlcv_core(coerce_ohlcv_bars(bars), rv_decimals=1)
     if not core:
         return {}
 

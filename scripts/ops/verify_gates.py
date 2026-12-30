@@ -398,6 +398,7 @@ LAYER1_ADAPTER_MODULES = frozenset(
         "rss",
         "finviz",
         "monitor_io",
+        "ohlcv_adapters",
     }
 )
 FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
