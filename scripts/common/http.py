@@ -87,7 +87,8 @@ def _run_with_retry(
     raise RuntimeError("unreachable retry termination")
 
 
-def _read_bounded(resp: httpx.Response, max_bytes: int | None) -> bytes:
+def read_bounded(resp: httpx.Response, max_bytes: int | None) -> bytes:
+    """Read an httpx streaming response body while enforcing an optional byte limit."""
     if max_bytes is None:
         return resp.read()
     chunks: list[bytes] = []
@@ -98,6 +99,9 @@ def _read_bounded(resp: httpx.Response, max_bytes: int | None) -> bytes:
             raise ValueError(f"response exceeded {max_bytes} bytes")
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+_read_bounded = read_bounded
 
 
 def http_request(
@@ -128,8 +132,10 @@ def http_request(
             headers=hdrs,
             timeout=float(timeout),
         ) as resp:
-            resp.raise_for_status()
-            return _read_bounded(resp, max_bytes)
+            if resp.is_error:
+                resp.read()
+                resp.raise_for_status()
+            return read_bounded(resp, max_bytes)
 
     return _run_with_retry(_do, retries=retries, wait_min=wait_min, wait_max=wait_max)
 

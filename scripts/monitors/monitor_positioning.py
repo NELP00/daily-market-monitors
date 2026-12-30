@@ -72,7 +72,7 @@ from scripts.common.http import run_parallel
 from scripts.common.parsing import fmt_num
 from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.svg import render_svg_document
-from scripts.common.tauric import TAURIC_MAX_BYTES, fetch_tauric_move_series
+from scripts.common.tauric import TAURIC_MAX_BYTES, fetch_tauric_move_series, parse_tauric_http_error
 from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
 from scripts.common.time_utils import HKT, iso_date_age_days
 from scripts.common.time_utils import us_market_date as _common_us_market_date
@@ -1726,7 +1726,7 @@ def fetch_tauric_move(
         api_key,
         parse_fn=parse_tauric_move_history,
         tauric_get=tauric_http_get,
-        classify_error=_classify_fetch_error,
+        classify_error=parse_tauric_http_error,
         feed_states=feed_states,
     )
 
@@ -1788,7 +1788,7 @@ def fetch_tauric_credit_spreads(
             )
         return cs
     except Exception as exc:
-        reason, retryable = _classify_fetch_error(exc)
+        reason, retryable = parse_tauric_http_error(exc)
         print(f"[warn] Tauric credit spreads unavailable: {exc}", file=sys.stderr)
         if feed_states is not None:
             feed_states["tauric_credit_oas"] = make_feed_state(
@@ -1853,7 +1853,7 @@ def fetch_tauric_vts(
             )
         return vts
     except Exception as exc:
-        reason, retryable = _classify_fetch_error(exc)
+        reason, retryable = parse_tauric_http_error(exc)
         print(f"[warn] Tauric VTS unavailable: {exc}", file=sys.stderr)
         if feed_states is not None:
             feed_states["tauric_vts"] = make_feed_state(
@@ -1955,7 +1955,7 @@ def fetch_tauric_etf_history(
             return parse_tauric_ohlcv_bars(payload), (payload.get("data") or []), None
         except Exception as exc:
             print(f"[warn] Tauric OHLCV unavailable ({tk}): {exc}", file=sys.stderr)
-            return None, [], _classify_fetch_error(exc)
+            return None, [], parse_tauric_http_error(exc)
 
     results = run_parallel({tk: (lambda t=tk: _fetch_one(t)) for tk in tickers}, max_workers=4)
     for tk in tickers:
@@ -2140,7 +2140,7 @@ def fetch_tauric_options_positioning(
             if parsed.get("date") and str(parsed["date"]) > latest_date:
                 latest_date = str(parsed["date"])
         except Exception as exc:
-            last_err = _classify_fetch_error(exc)
+            last_err = parse_tauric_http_error(exc)
             print(f"[warn] Tauric options breakdown unavailable ({sym}): {exc}", file=sys.stderr)
 
     if feed_states is not None:

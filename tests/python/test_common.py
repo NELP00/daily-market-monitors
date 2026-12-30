@@ -45,7 +45,12 @@ from scripts.common.http import close_http_client, get_http_client, http_get_byt
 from scripts.common.models import FeedState, GloomCdsSnapshot, ReportIndexEntry, WatchlistItem
 from scripts.common.parsing import fmt_num, safe_median
 from scripts.common.svg import render_svg_document, svg_escape
-from scripts.common.tauric import fetch_tauric_move_series, parse_tauric_http_error
+from scripts.common.tauric import (
+    fetch_tauric_move_series,
+    parse_tauric_http_error,
+    reset_tauric_rate_state,
+    tauric_http_get,
+)
 from scripts.common.time_utils import HKT, format_hkt_timestamp, iso_date_age_days, us_market_date
 from scripts.monitors import monitor_gpu_rent as mgr
 from scripts.ops.publish_report import publish_report
@@ -759,6 +764,160 @@ class TestCommonHelpers(unittest.TestCase):
         res_same = evaluate_hysteresis([("2026-12-26", 3, 2.0), ("2026-12-27", 2, 0.0), ("2026-12-28", 2, 0.5)], 2, 0.2)
         self.assertEqual(res_same["streak"], 3)
         self.assertEqual(res_same["status"], "CONFIRMED (3 sessions)")
+
+    def test_tauric_rate_limit_429_cache_and_streamed_error(self) -> None:
+        # 1. Streamed httpx error reads body before raise_for_status (no ResponseNotRead) and does not retry 404
+        calls_404 = 0
+
+        def _handler_404(request: httpx.Request) -> httpx.Response:
+            nonlocal calls_404
+            calls_404 += 1
+            return httpx.Response(
+                404,
+                headers={"X-Ratelimit-Limit": "60", "X-Ratelimit-Remaining": "59", "X-Ratelimit-Reset": "60"},
+                stream=httpx.ByteStream(b'{"error":{"code":"not_published","retry":"never"}}'),
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            rate_path = Path(td) / "rate.json"
+            cache_dir = Path(td) / "cache"
+            with httpx.Client(transport=httpx.MockTransport(_handler_404)) as client:
+                with self.assertRaises(httpx.HTTPStatusError) as cm_http:
+                    http_get_bytes("https://api.tauric.ai/v1/securities/EROC/digest", retries=2, wait_max=0.0, client=client)
+                self.assertEqual(parse_tauric_http_error(cm_http.exception), ("not_published", False))
+
+                with self.assertRaises(httpx.HTTPStatusError) as cm_tauric:
+                    tauric_http_get(
+                        "/v1/securities/EROC/digest",
+                        "dummy-key",
+                        retries=3,
+                        client=client,
+                        rate_state_path=rate_path,
+                        cache_dir=cache_dir,
+                        cache_ttl_sec=900.0,
+                    )
+                self.assertEqual(parse_tauric_http_error(cm_tauric.exception), ("not_published", False))
+            self.assertEqual(calls_404, 2)
+            # 404 responses must never be cached
+            self.assertEqual(list(cache_dir.glob("*.bin")), [])
+
+            # 2. Sliding-window rate limiter paces once max_calls reached and sleeps until oldest expiry
+            reset_tauric_rate_state(rate_path)
+            clock = [1000.0]
+            sleeps: list[float] = []
+
+            def _now() -> float:
+                return clock[0]
+
+            def _sleep(sec: float) -> None:
+                sleeps.append(sec)
+                clock[0] += sec
+
+            ok_calls = 0
+
+            def _handler_ok(request: httpx.Request) -> httpx.Response:
+                nonlocal ok_calls
+                ok_calls += 1
+                return httpx.Response(
+                    200,
+                    headers={"X-Ratelimit-Limit": "60", "X-Ratelimit-Remaining": str(60 - ok_calls)},
+                    content=json.dumps({"n": ok_calls}).encode("utf-8"),
+                )
+
+            with httpx.Client(transport=httpx.MockTransport(_handler_ok)) as client:
+                for idx in range(3):
+                    tauric_http_get(
+                        f"/v1/securities/T{idx}/research",
+                        "dummy-key",
+                        client=client,
+                        rate_limit_max_calls=2,
+                        rate_limit_window_sec=60.0,
+                        rate_state_path=rate_path,
+                        cache_dir=cache_dir,
+                        cache_ttl_sec=0.0,
+                        now_fn=_now,
+                        sleep_fn=_sleep,
+                    )
+                    clock[0] += 1.0
+            self.assertEqual(ok_calls, 3)
+            self.assertEqual(len(sleeps), 1)
+            self.assertGreaterEqual(sleeps[0], 58.0)
+
+            # 3. HTTP 429 with Retry-After cools down and succeeds on retry
+            reset_tauric_rate_state(rate_path)
+            clock[0] = 2000.0
+            sleeps.clear()
+            attempt_429 = 0
+
+            def _handler_429(request: httpx.Request) -> httpx.Response:
+                nonlocal attempt_429
+                attempt_429 += 1
+                if attempt_429 == 1:
+                    return httpx.Response(
+                        429,
+                        headers={"Retry-After": "7", "X-Ratelimit-Limit": "60", "X-Ratelimit-Remaining": "0"},
+                        stream=httpx.ByteStream(b'{"error":{"code":"rate_limited","retry":"later"}}'),
+                    )
+                return httpx.Response(
+                    200,
+                    headers={"X-Ratelimit-Limit": "60", "X-Ratelimit-Remaining": "59"},
+                    content=b'{"ok":true}',
+                )
+
+            with httpx.Client(transport=httpx.MockTransport(_handler_429)) as client:
+                raw = tauric_http_get(
+                    "/v1/securities/NVDA/research",
+                    "dummy-key",
+                    retries=3,
+                    client=client,
+                    rate_state_path=rate_path,
+                    cache_dir=cache_dir,
+                    cache_ttl_sec=60.0,
+                    now_fn=_now,
+                    sleep_fn=_sleep,
+                )
+            self.assertEqual(raw, b'{"ok":true}')
+            self.assertEqual(attempt_429, 2)
+            self.assertEqual(len(sleeps), 1)
+            self.assertAlmostEqual(sleeps[0], 7.5, places=1)
+
+            # 4. Short-TTL response cache serves repeat path with 0 HTTP calls until TTL expires
+            cache_hits_calls = 0
+
+            def _handler_cache(request: httpx.Request) -> httpx.Response:
+                nonlocal cache_hits_calls
+                cache_hits_calls += 1
+                return httpx.Response(200, content=f'{{"call":{cache_hits_calls}}}'.encode("utf-8"))
+
+            with httpx.Client(transport=httpx.MockTransport(_handler_cache)) as client:
+                b1 = tauric_http_get(
+                    "/v1/markets/credit/spreads",
+                    "dummy-key",
+                    client=client,
+                    cache_dir=cache_dir,
+                    cache_ttl_sec=900.0,
+                )
+                b2 = tauric_http_get(
+                    "/v1/markets/credit/spreads",
+                    "dummy-key",
+                    client=client,
+                    cache_dir=cache_dir,
+                    cache_ttl_sec=900.0,
+                )
+                # Expire cache by passing a future clock
+                future_t = time.time() + 1200.0
+                b3 = tauric_http_get(
+                    "/v1/markets/credit/spreads",
+                    "dummy-key",
+                    client=client,
+                    cache_dir=cache_dir,
+                    cache_ttl_sec=900.0,
+                    now_fn=lambda: future_t,
+                )
+            self.assertEqual(b1, b'{"call":1}')
+            self.assertEqual(b2, b'{"call":1}')
+            self.assertEqual(b3, b'{"call":2}')
+            self.assertEqual(cache_hits_calls, 2)
 
 
 if __name__ == "__main__":

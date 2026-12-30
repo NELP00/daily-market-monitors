@@ -9,6 +9,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
+import httpx
+
 from scripts.monitors import monitor_ai_credit as mac
 
 
@@ -1324,6 +1326,39 @@ class TestMonitorAiCredit(unittest.TestCase):
             series_acute, [], None, [], "", now_utc=now_utc, history_rows=prior_hist
         )
         self.assertIn("> **Hysteresis / Confirmation:** `FAST DE-RISK (T+0)`", md_fast)
+
+    def test_tauric_httpx_error_envelope_and_move_limit(self):
+        req = httpx.Request("GET", "https://api.tauric.ai/v1/securities/CRWV/thesis")
+        err_404 = httpx.HTTPStatusError(
+            "HTTP 404",
+            request=req,
+            response=httpx.Response(
+                404,
+                content=json.dumps({"error": {"code": "not_published", "retry": "never"}}).encode("utf-8"),
+                request=req,
+            ),
+        )
+        fs: dict = {}
+        with mock.patch.object(mac, "tauric_http_get", side_effect=err_404):
+            self.assertIsNone(mac.fetch_tauric_credit_thesis("CRWV", "dummy-key", feed_states=fs))
+            self.assertIsNone(mac.fetch_tauric_credit_spreads("dummy-key", feed_states=fs))
+        self.assertEqual(fs["tauric_thesis_crwv"]["reason"], "http_404 (not_published)")
+        self.assertFalse(fs["tauric_thesis_crwv"]["retryable"])
+        self.assertEqual(fs["tauric_credit_oas"]["reason"], "http_404 (not_published)")
+        self.assertFalse(fs["tauric_credit_oas"]["retryable"])
+
+        seen_paths: list[str] = []
+
+        def _fake_get(path: str, api_key: str, **kwargs):
+            seen_paths.append(path)
+            return json.dumps(
+                {"data": [{"date": "2026-12-22", "close": 90.0}, {"date": "2026-12-29", "close": 88.69}]}
+            ).encode("utf-8")
+
+        with mock.patch.object(mac, "tauric_http_get", side_effect=_fake_get):
+            mv = mac.fetch_tauric_move("dummy-key", ref_date=dt.date(2026, 12, 29))
+        self.assertIsNotNone(mv)
+        self.assertEqual(seen_paths, ["/v1/series/us.volatility_index.move/history?interval=1d&limit=60"])
 
 
 if __name__ == "__main__":

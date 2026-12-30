@@ -46,7 +46,7 @@ from scripts.common.http import run_parallel
 from scripts.common.http import send_webhook as _common_send_webhook
 from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.svg import render_svg_document
-from scripts.common.tauric import TAURIC_MAX_BYTES, fetch_tauric_move_series
+from scripts.common.tauric import TAURIC_MAX_BYTES, fetch_tauric_move_series, parse_tauric_http_error
 from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
 from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
 
@@ -1257,7 +1257,7 @@ def fetch_tauric_move(
         api_key,
         parse_fn=parse_tauric_move_history,
         tauric_get=tauric_http_get,
-        classify_error=_classify_fetch_error,
+        classify_error=parse_tauric_http_error,
         feed_states=feed_states,
     )
 

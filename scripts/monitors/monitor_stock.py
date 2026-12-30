@@ -30,6 +30,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
@@ -2745,7 +2747,7 @@ def fetch_tauric_ohlcv(
                     detail=f"{res.get('bars', 0)} bars{rv_s}",
                 )
             return res
-        except urllib.error.HTTPError as exc:
+        except (httpx.HTTPStatusError, urllib.error.HTTPError) as exc:
             tauric_err = _parse_tauric_http_error(exc)
             print(f"[warn] Tauric OHLCV unavailable for {ticker}: {tauric_err[0]}", file=sys.stderr)
         except Exception as exc:
@@ -2759,11 +2761,12 @@ def fetch_tauric_ohlcv(
             if yres:
                 if feed_states is not None:
                     rv_s = f" · C2C 21D RV {yres['rv_21d']:.1f}%" if yres.get("rv_21d") is not None else ""
+                    fb_s = f" · fallback after Tauric {tauric_err[0]}" if tauric_err else ""
                     feed_states["tauric_ohlcv"] = make_feed_state(
                         "Daily OHLCV (`Yahoo Chart $0`)",
                         "ok",
                         as_of=yres.get("as_of") or "live",
-                        detail=f"{yres.get('bars', 0)} bars{rv_s}",
+                        detail=f"{yres.get('bars', 0)} bars{rv_s}{fb_s}",
                     )
                 return yres
         except Exception as exc:
@@ -2800,7 +2803,7 @@ def fetch_benchmark_ohlcv_series(
     api_key: str = "",
     *,
     ref_date: dt.date | None = None,
-    limit: int = 100,
+    limit: int = 260,
     feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, list[tuple[str, float]]]:
     """Fetch daily close series for factor-beta benchmarks (SPY + primary theme ETF), cached per day in /tmp."""
@@ -5123,7 +5126,7 @@ def fetch_tauric_options(
                 detail=" · ".join(bits) if bits else f"expiry {res.get('nearest_expiry', '')}",
             )
         return res
-    except urllib.error.HTTPError as exc:
+    except (httpx.HTTPStatusError, urllib.error.HTTPError) as exc:
         reason, retryable = _parse_tauric_http_error(exc)
         print(f"[warn] Tauric options breakdown unavailable for {ticker}: {reason}", file=sys.stderr)
         if feed_states is not None:
@@ -5421,7 +5424,7 @@ def fetch_tauric_digest(
                 detail=f"{len(digest['bullets'])} bullets · {len(digest['watch_items'])} watch items",
             )
         return digest
-    except urllib.error.HTTPError as exc:
+    except (httpx.HTTPStatusError, urllib.error.HTTPError) as exc:
         reason, retryable = _parse_tauric_http_error(exc)
         print(f"[warn] Tauric digest unavailable for {ticker}: {reason}", file=sys.stderr)
         if feed_states is not None:
@@ -5479,7 +5482,7 @@ def fetch_tauric_thesis(
                 detail=f"{len(thesis['drivers'])} drivers · {len(thesis['risks'])} risks · {len(thesis['catalysts'])} catalysts",
             )
         return thesis
-    except urllib.error.HTTPError as exc:
+    except (httpx.HTTPStatusError, urllib.error.HTTPError) as exc:
         reason, retryable = _parse_tauric_http_error(exc)
         print(f"[warn] Tauric thesis unavailable for {ticker}: {reason}", file=sys.stderr)
         if feed_states is not None:
@@ -5586,7 +5589,7 @@ def fetch_tauric_analyst(
                 detail=f"{n_s}{t_s}",
             )
         return data
-    except urllib.error.HTTPError as exc:
+    except (httpx.HTTPStatusError, urllib.error.HTTPError) as exc:
         reason, retryable = _parse_tauric_http_error(exc)
         print(f"[warn] Tauric analyst consensus unavailable for {ticker}: {reason}", file=sys.stderr)
         if feed_states is not None:
@@ -5659,7 +5662,7 @@ def fetch_tauric_calendar(
                 detail=f"next earnings {cal['earnings_date']}" if cal.get("earnings_date") else "estimates loaded",
             )
         return cal
-    except urllib.error.HTTPError as exc:
+    except (httpx.HTTPStatusError, urllib.error.HTTPError) as exc:
         reason, retryable = _parse_tauric_http_error(exc)
         print(f"[warn] Tauric earnings calendar unavailable for {ticker}: {reason}", file=sys.stderr)
         if feed_states is not None:
@@ -5733,7 +5736,7 @@ def fetch_tauric_research(
                 detail=f"stance: {res['stance'].upper()}",
             )
         return res
-    except urllib.error.HTTPError as exc:
+    except (httpx.HTTPStatusError, urllib.error.HTTPError) as exc:
         reason, retryable = _parse_tauric_http_error(exc)
         print(f"[warn] Tauric research stance unavailable for {ticker}: {reason}", file=sys.stderr)
         if feed_states is not None:

@@ -3190,7 +3190,7 @@ def fetch_tauric_credit_spreads(
                 detail=" / ".join(bits) if bits else f"{len(tiers)} tiers",
             )
         return parsed
-    except urllib.error.HTTPError as exc:
+    except (httpx.HTTPStatusError, urllib.error.HTTPError) as exc:
         reason, retryable = _parse_tauric_http_error(exc)
         print(f"[warn] Tauric credit spreads unavailable: {reason}", file=sys.stderr)
         if feed_states is not None:
@@ -3223,7 +3223,7 @@ def fetch_tauric_move(
     if not api_key:
         return None
     try:
-        raw = tauric_http_get("/v1/series/us.volatility_index.move/history?interval=1d&limit=15", api_key, timeout=10)
+        raw = tauric_http_get("/v1/series/us.volatility_index.move/history?interval=1d&limit=60", api_key, timeout=10)
         parsed = parse_tauric_move_bars(json.loads(raw.decode("utf-8")))
         pts = [(d[:10], v) for d, v in parsed["pts"]]
         lat_d, lat_v = pts[-1]
@@ -3316,7 +3316,7 @@ def fetch_tauric_credit_thesis(
                 detail=f"{len(parsed['risks'])} risks / {len(parsed['catalysts'])} catalysts",
             )
         return parsed
-    except urllib.error.HTTPError as exc:
+    except (httpx.HTTPStatusError, urllib.error.HTTPError) as exc:
         reason, retryable = _parse_tauric_http_error(exc)
         print(f"[warn] Tauric thesis unavailable for {sym_upper}: {reason}", file=sys.stderr)
         if feed_states is not None:

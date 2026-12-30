@@ -2697,6 +2697,46 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         )
         self.assertNotIn("self-weight", ex_no_tk)
 
+    def test_tauric_httpx_status_error_envelope_and_ohlcv_fallback_provenance(self) -> None:
+        def _hx_err(code: int, body: dict) -> httpx.HTTPStatusError:
+            req = httpx.Request("GET", "https://api.tauric.ai/v1/securities/EROC/test")
+            resp = httpx.Response(code, content=json.dumps(body).encode("utf-8"), request=req)
+            return httpx.HTTPStatusError(f"HTTP {code}", request=req, response=resp)
+
+        err_not_supported = _hx_err(404, {"error": {"code": "not_supported", "retry": "never"}})
+        err_not_published = _hx_err(404, {"error": {"code": "not_published", "retry": "never"}})
+        err_429 = _hx_err(429, {"error": {"code": "rate_limited", "retry": "later"}})
+
+        st_opt: dict[str, dict] = {}
+        with mock.patch.object(ms, "tauric_http_get", side_effect=err_not_supported):
+            self.assertIsNone(ms.fetch_tauric_options("NBIS", "dummy-key", feed_states=st_opt))
+        self.assertEqual(st_opt["tauric_options"]["reason"], "not_supported")
+        self.assertFalse(st_opt["tauric_options"]["retryable"])
+
+        for fn, state_key in (
+            (ms.fetch_tauric_digest, "tauric_digest"),
+            (ms.fetch_tauric_thesis, "tauric_thesis"),
+            (ms.fetch_tauric_analyst, "tauric_analyst"),
+            (ms.fetch_tauric_calendar, "tauric_calendar"),
+            (ms.fetch_tauric_research, "tauric_research"),
+        ):
+            st: dict[str, dict] = {}
+            with mock.patch.object(ms, "tauric_http_get", side_effect=err_not_published):
+                self.assertIsNone(fn("EROC", "dummy-key", feed_states=st))
+            self.assertEqual(st[state_key]["reason"], "not_published")
+            self.assertFalse(st[state_key]["retryable"])
+
+        st_ohlcv: dict[str, dict] = {}
+        yahoo_stub = {"as_of": "2026-12-29", "bars": 251, "rv_21d": 66.2, "source": "YahooChart"}
+        with (
+            mock.patch.object(ms, "tauric_http_get", side_effect=err_429),
+            mock.patch.object(ms, "fetch_yahoo_chart_ohlcv", return_value=yahoo_stub),
+        ):
+            res = ms.fetch_tauric_ohlcv("NVDA", "dummy-key", feed_states=st_ohlcv)
+        self.assertEqual(res, yahoo_stub)
+        self.assertEqual(st_ohlcv["tauric_ohlcv"]["status"], "ok")
+        self.assertIn("fallback after Tauric rate_limited (HTTP 429)", st_ohlcv["tauric_ohlcv"]["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

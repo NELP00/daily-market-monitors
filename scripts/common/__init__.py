@@ -31,6 +31,7 @@ from scripts.common.http import (
     http_get_bytes,
     http_get_text,
     http_request,
+    read_bounded,
     run_parallel,
     send_webhook,
 )
@@ -47,8 +48,11 @@ from scripts.common.svg import render_svg_document, svg_escape
 from scripts.common.tauric import (
     TAURIC_BASE_URL,
     TAURIC_MAX_BYTES,
+    TAURIC_RATE_LIMIT_MAX_CALLS,
+    TAURIC_RATE_LIMIT_WINDOW_SEC,
     fetch_tauric_move_series,
     parse_tauric_http_error,
+    reset_tauric_rate_state,
     tauric_http_get,
 )
 from scripts.common.templates import render_template
@@ -59,6 +63,8 @@ __all__ = [
     "HKT",
     "TAURIC_BASE_URL",
     "TAURIC_MAX_BYTES",
+    "TAURIC_RATE_LIMIT_MAX_CALLS",
+    "TAURIC_RATE_LIMIT_WINDOW_SEC",
     "US_EASTERN_TZ_NAME",
     "FeedState",
     "GloomCdsSnapshot",
@@ -94,9 +100,11 @@ __all__ = [
     "parse_tauric_credit_ladder",
     "parse_tauric_http_error",
     "parse_tauric_move_bars",
+    "read_bounded",
     "render_feed_provenance_markdown",
     "render_svg_document",
     "render_template",
+    "reset_tauric_rate_state",
     "run_parallel",
     "safe_median",
     "send_webhook",
