@@ -1,6 +1,6 @@
 # Workflow Loops, Shared Architecture & Dependency Governance Specification
 
-**Document Version:** `1.4`  
+**Document Version:** `1.5`  
 **Effective Date:** `2026-12-30`  
 **Status:** Normative operational and architectural specification for the automated daily monitor loop, runtime HTTP/retry/provenance pipeline, and developer/CI quality-gate loop  
 **Companion Architecture Spec:** [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) *(4-layer Clean Architecture, SOLID compliance, AST Layer 0+1 purity, ADRs, and Clean Code standards)*  
@@ -11,7 +11,7 @@
 - Orchestrators & Gates: [`scripts/ops/run_daily_dag.py`](../../scripts/ops/run_daily_dag.py), [`scripts/ops/run_stocks_watchlist.py`](../../scripts/ops/run_stocks_watchlist.py), [`scripts/ops/github_issues.py`](../../scripts/ops/github_issues.py), [`scripts/ops/publish_report.py`](../../scripts/ops/publish_report.py), [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py)
 - Dependency & Tooling Manifest: [`pyproject.toml`](../../pyproject.toml), [`uv.lock`](../../uv.lock)
 
-**Verified By:** [`tests/python/test_common.py`](../../tests/python/test_common.py), [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py), [`tests/web/check_summary_contract.js`](../../tests/web/check_summary_contract.js), [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py)
+**Verified By:** [`tests/python/test_common.py`](../../tests/python/test_common.py), [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py), [`tests/python/monitors/`](../../tests/python/monitors), [`tests/web/check_summary_contract.js`](../../tests/web/check_summary_contract.js), [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py)
 
 ---
 
@@ -21,7 +21,7 @@ The repository operates three nested, deterministic loops designed to keep sched
 
 | Loop | Cadence / Trigger | Execution Context | Primary Contract |
 | :--- | :--- | :--- | :--- |
-| **Loop A — Daily Scheduled Monitor Execution Loop** | Daily `22:20 UTC` (`06:20 HKT`) via unified 5-wave DAG (`daily-monitors-dag.yml`) or manual `workflow_dispatch` | Single GitHub Actions runner (`ubuntu-latest`) with locked runtime deps (`uv sync --frozen --no-dev`) | Run Wave 1 (`gpu-rent` + `fedwatch`) → W2 (`ai-credit`) → W3 (`positioning`) → W4 (`cybersecurity`) → W5 (`stocks`) in strict order with 1 shared `gh issue list`, fault-isolated commit-before-fail (`[skip ci]` + push-retry loop). |
+| **Loop A — Daily Scheduled Monitor Execution Loop** | Daily `22:20 UTC` (`06:20 HKT`) via unified 5-wave DAG (`daily-monitors-dag.yml`) or manual `workflow_dispatch` | Single GitHub Actions runner (`ubuntu-latest`) with locked runtime deps (`uv sync --frozen --no-dev`) | Run Wave 1 (`gpu-rent` + `fedwatch`) → W2 (`ai-credit`) → W3 (`positioning`) → W4 (`cybersecurity`) → W5 (`stocks`) in order (or a single slice via manual `--only` / `--ticker` inputs) with 1 shared `gh issue list`, fault-isolated commit-before-fail (`[skip ci]` + push-retry loop). |
 | **Loop B — Runtime Data-Pipeline & HTTP Retry Sub-Loop** | Per outbound request / parse / render inside Loop A or local dry-runs | [`scripts/common/`](../../scripts/common/__init__.py) + [`scripts/templates/`](../../scripts/templates) | Thread-safe pooled `httpx` + `tenacity` retries, bounded cross-host `run_parallel`, HTTP 401/403 fail-fast short-circuit, streaming byte caps, Pydantic v2 validation, BeautifulSoup4 parsing, Jinja2 rendering. |
 | **Loop C — Developer & CI Quality-Gate Loop** | Local pre-push, PRs, and pushes to `main` (ignoring `data/**`, `playbooks/**`, `docs/**`) | Local dev + [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) (`uv sync --frozen` + stock `python3` + Node 22) | Enforce lockfile integrity, lint, shared-layer types, tests, cross-layer contracts, dependency allowlist, and doc/CI parity. |
 
@@ -38,7 +38,7 @@ flowchart TB
     subgraph LoopB["Loop B — Runtime Data Pipeline (scripts/common/)"]
         direction LR
         B1["httpx.Client\n(pooled)"] --> B2{"tenacity Retry\n408/429/5xx/timeout?"}
-        B2 -- "Yes (<=3x w/ jitter)" --> B1
+        B2 -- "Yes (<=2 retries / 3 attempts w/ jitter)" --> B1
         B2 -- "200 OK (stream <= max_bytes)" --> B3["bs4 DOM Parsing\n& Pydantic v2 Validation"]
         B2 -- "4xx / Exhausted" --> B4["classify_fetch_error\nFeedState (retryable flag)"]
         B3 --> B5["Jinja2 Templates\n& CSV/SVG Output"]
@@ -68,12 +68,12 @@ All scheduled runs execute inside a single workflow, [`.github/workflows/daily-m
 
 | DAG Wave | Monitor ID | Scheduled Trigger (UTC / HKT) | Manual Dispatch Workflow | Upstream Local CSV Inputs | Staged Output Artifacts (`files`) |
 | :---: | :--- | :--- | :--- | :--- | :--- |
-| **W1** *(parallel)* | `gpu-rent` | `20 22 * * *` (`06:20 HKT`) | [`gpu-rent-daily-monitor.yml`](../../.github/workflows/gpu-rent-daily-monitor.yml) | *(none)* | `data/gpu-rent-history.csv`, `data/gpu-market-index.csv`, `data/gpu-rent-trend.svg`, `data/reports/` |
-| **W1** *(parallel)* | `fedwatch` | `20 22 * * *` (`06:20 HKT`) | [`fedwatch-daily-monitor.yml`](../../.github/workflows/fedwatch-daily-monitor.yml) | *(none)* | `data/fedwatch-history.csv`, `data/fedwatch-trend.svg`, `data/reports/` |
-| **W2** | `ai-credit` | `20 22 * * *` (`06:20 HKT`) | [`ai-credit-daily-monitor.yml`](../../.github/workflows/ai-credit-daily-monitor.yml) | `fedwatch-history.csv`, `gpu-rent-history.csv` | `data/ai-credit-history.csv`, `data/ai-credit-trend.svg`, `data/reports/` |
+| **W1** *(parallel)* | `gpu-rent` | `20 22 * * *` (`06:20 HKT`) | [`gpu-rent-daily-monitor.yml`](../../.github/workflows/gpu-rent-daily-monitor.yml) | *(none)* | `data/gpu-rent-history.csv`, `data/gpu-market-index.csv`, `data/gpu-rent-trend.svg`, `data/gpu-rent-otpi-trend.svg`, `data/reports/` |
+| **W1** *(parallel)* | `fedwatch` | `20 22 * * *` (`06:20 HKT`) | [`fedwatch-daily-monitor.yml`](../../.github/workflows/fedwatch-daily-monitor.yml) | `ai-credit-history.csv` *(optional prior-day; ≤7d stale guard, cross-day feedback loop)* | `data/fedwatch-history.csv`, `data/fedwatch-trend.svg`, `data/reports/` |
+| **W2** | `ai-credit` | `20 22 * * *` (`06:20 HKT`) | [`ai-credit-daily-monitor.yml`](../../.github/workflows/ai-credit-daily-monitor.yml) | `fedwatch-history.csv`, `gpu-rent-history.csv`, `gpu-market-index.csv` *(fallback)* | `data/ai-credit-history.csv`, `data/ai-credit-trend.svg`, `data/reports/` |
 | **W3** | `positioning` | `20 22 * * *` (`06:20 HKT`) | [`positioning-daily-monitor.yml`](../../.github/workflows/positioning-daily-monitor.yml) | `fedwatch-history.csv`, `ai-credit-history.csv` | `data/positioning-history.csv`, `data/positioning-trend.svg`, `data/reports/` |
 | **W4** | `cybersecurity` | `20 22 * * *` (`06:20 HKT`) | [`cybersecurity-daily-monitor.yml`](../../.github/workflows/cybersecurity-daily-monitor.yml) | `fedwatch-history.csv`, `positioning-history.csv` | `data/cybersecurity-history.csv`, `data/cybersecurity-comps-history.csv`, `data/cybersecurity-ransomware-monthly.csv`, `data/cybersecurity-trend.svg`, `data/reports/` |
-| **W5** | `stocks` | `20 22 * * *` (`06:20 HKT`) | [`stocks-daily-monitor.yml`](../../.github/workflows/stocks-daily-monitor.yml) | `gpu-rent-history.csv`, `ai-credit-history.csv`, `fedwatch-history.csv`, `positioning-history.csv` | `data/reports/`, `data/stocks-history.csv` |
+| **W5** | `stocks` | `20 22 * * *` (`06:20 HKT`) | [`stocks-daily-monitor.yml`](../../.github/workflows/stocks-daily-monitor.yml) | `gpu-rent-history.csv`, `gpu-market-index.csv`, `ai-credit-history.csv`, `fedwatch-history.csv`, `positioning-history.csv` | `data/reports/`, `data/stocks-history.csv` |
 
 ### 2.2 Stage-by-Stage Specification
 
@@ -110,7 +110,7 @@ All scheduled runs execute inside a single workflow, [`.github/workflows/daily-m
 
 ### 2.3 Loop A Normative Invariants
 
-- **`INV-WF-1` (Unified Windowed DAG Cron, Zero Duplicates & HKT Mirror):** `.github/workflows/daily-monitors-dag.yml` defines exactly one daily cron in `22:00`–`22:45 UTC`, mirrored by every `MACRO_MONITORS[].scheduleHkt` and `stockMonitors[].scheduleHkt` in `web/server.js`. All `*-daily-monitor.yml` files must have zero `cron:` triggers and must expose `workflow_dispatch:`.
+- **`INV-WF-1` (Unified Windowed DAG Cron, Zero Duplicates & HKT Mirror):** `.github/workflows/daily-monitors-dag.yml` defines exactly one daily cron in `22:00`–`22:45 UTC`, mirrored by every `MACRO_MONITORS[].scheduleHkt` and `stockMonitors[].scheduleHkt` in `web/server.js`. All `*-daily-monitor.yml` files must have zero `cron:` triggers and must expose `workflow_dispatch:`. Scheduled runs execute all 5 waves in order; manual `workflow_dispatch` on `daily-monitors-dag.yml` accepts optional `monitor` (`--only`) and `ticker` (`--ticker`) inputs passed through `env:` (`INPUT_MONITOR`, `INPUT_TICKER`) rather than interpolated inline into `run:`. Cross-day feedback (`ai-credit` W2 → next-day `fedwatch` W1 `read_prior_credit_stress`) is explicitly bounded by `max_age_days=7`.
 - **`INV-WF-2` (Locked No-Dev Runtime Sync):** Scheduled runs never execute `pip install`; they install strictly via `uv sync --frozen --no-dev` and run Python via `uv run --no-sync python`.
 - **`INV-WF-3` (CI-Loop Prevention):** Every automated data commit carries `[skip ci]`, and `ci.yml` ignores `data/**`, `playbooks/**`, and `docs/**` on push to `main`.
 - **`INV-WF-4` (Push Contention Resilience):** Every automated commit step delegates to `commit-monitor-data` (or carries an inline `for attempt in` loop) with `git rebase --abort` cleanup between attempts.
@@ -146,7 +146,18 @@ All scheduled runs execute inside a single workflow, [`.github/workflows/daily-m
 | [`scripts/common/csv_history.py`](../../scripts/common/csv_history.py) | L1 | `Sequence`/`Mapping`-typed `write_csv_rows`, `upsert_csv_rows`, `load_csv_by_date`, `load_dated_csv_rows`, `find_prior_csv_value`, `load_latest_csv_snapshot` | *(stdlib only)* |
 | [`scripts/common/svg.py`](../../scripts/common/svg.py) | L1 | `svg_escape` and `render_svg_document(..., background=..., stroke=..., extra_attrs=...)` (via `svg_document.svg.j2`) | `jinja2` |
 
-Each `scripts/monitors/monitor_*.py` script preserves its standalone `sys.path` bootstrap (`_REPO_ROOT` inserted before `from scripts.common...`) and retains thin module-level transport bindings (`http_get`, `tauric_http_get`) so existing monitor unit tests patching `mock.patch.object(mod, "http_get" | "tauric_http_get", ...)` remain isolated from network code. See [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) for the AST-enforced Layer 0 + Layer 1 purity rule, SOLID compliance matrix, and ADRs.
+Each `scripts/monitors/monitor_*.py` entrypoint preserves its standalone `sys.path` bootstrap (`_REPO_ROOT` inserted before `from scripts.common...`). Thin module-level transport bindings are retained where monitors expose them so unit tests patching `mock.patch.object(mod, "http_get" | "tauric_http_get", ...)` remain isolated from network code: `ai_credit`, `fedwatch`, `positioning`, and `stock` define both `http_get` and `tauric_http_get`; `cybersecurity` defines `http_get` only; `gpu_rent` defines neither (calling `scripts.common.http.http_request` / `gpu_rent.ornn` directly). Extracted domain fetchers, charts, and Markdown renderers live in Layer 2 subpackages under `scripts/monitors/`:
+
+| Subpackage (L2) | Modules | Primary Responsibility |
+| :--- | :--- | :--- |
+| `scripts/monitors/ai_credit/` | `render.py` | SVG dual-axis charts & Markdown report sections (incl. provenance table) |
+| `scripts/monitors/cybersecurity/` | `render.py`, `threats.py` | CISA KEV / Ransomware.live / SEC EFTS 8-K fetchers, SVG dashboard & Markdown briefing |
+| `scripts/monitors/fedwatch/` | `fomc.py`, `rates.py`, `render.py` | Kalshi/Polymarket FOMC fetchers, Treasury/NY Fed fetchers, SVG yield-curve chart & Markdown briefing |
+| `scripts/monitors/gpu_rent/` | `charts.py`, `ornn.py`, `report_context.py` | Ornn OCPI/OTPI adapters, SVG trend charts, and Jinja2 report context builders |
+| `scripts/monitors/positioning/` | `render.py` | SVG vol/dispersion chart & Markdown briefing (incl. provenance table) |
+| `scripts/monitors/stock/` | `news.py`, `render.py`, `sec.py`, `tauric.py` | News dedup/tagging, SEC EDGAR/XBRL/Form 4/8-K parsers, Tauric options/enrichment adapters & Markdown sections (incl. provenance table) |
+
+See [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) for the AST-enforced Layer 0 + Layer 1 purity rule, SOLID compliance matrix, and ADRs.
 
 ### 3.2 `httpx` + `tenacity` Retry, Concurrency & Caching Mechanics
 
@@ -169,7 +180,7 @@ Each `scripts/monitors/monitor_*.py` script preserves its standalone `sys.path` 
 
 `classify_fetch_error(exc, style=...)` and `parse_tauric_http_error(exc, style=...)` accept **both** live `httpx.*` exceptions and legacy `urllib.error.*` exceptions used in unit tests:
 
-| Input Exception | `style="standard"` (`stock`, `fedwatch`, `positioning`) | `style="compact"` (`ai-credit`) | `retryable` |
+| Input Exception | `style="standard"` (`stock`, `fedwatch`, `positioning`, `gpu-rent`) | `style="compact"` (`ai-credit`) | `retryable` |
 | :--- | :--- | :--- | :---: |
 | HTTP `429` | `"rate_limited (HTTP 429)"` | `"http_429"` | `True` |
 | HTTP `500`–`599` | `"upstream_5xx (HTTP <code>)"` | `"http_<code>"` | `True` |
@@ -178,10 +189,14 @@ Each `scripts/monitors/monitor_*.py` script preserves its standalone `sys.path` 
 | Other HTTP `4xx` | `"http_error (HTTP <code>)"` | `"http_<code>"` | `False` |
 | Timeout (`httpx.TimeoutException` / `TimeoutError`) | `"timeout"` | `"timeout"` | `True` |
 | Transport / `URLError` | `"network_error (<detail>)"` | `"network_error"` (or `"timeout"` if timeout reason) | `True` |
-| JSON / XML / `ValueError` | `"malformed_payload (<Type>)"` | `"parse_error (<Type>)"` | `True` (std) / `False` (cmp) |
+| JSON / `ValueError` | `"malformed_payload (<Type>)"` | `"parse_error (<Type>)"` | `True` (std) / `False` (cmp) |
+| XML (`ET.ParseError`) | `"malformed_payload (ParseError)"` | `"error (ParseError)"` *(falls through)* | `True` (std) / `True` (cmp) |
+| `KeyError` | `"fetch_error (KeyError)"` | `"parse_error (KeyError)"` | `True` (std) / `False` (cmp) |
 | Tauric JSON `{error: {code, retry}}` | `retry=="never"` → `(code, False)`; `later/soon/immediate/always` → `(f"{code} (HTTP {status})", True)` | `http_<code> (<err_code>)` honoring `never` / `immediate` / `backoff` / `later` | Per hint |
 
-> **Provenance Table Normalization Note:** In `scripts/common/feed_state.py`, `format_feed_provenance_rows` sets `badge` to `` `OK` `` / `` `DEGRADED` `` / `` `UNAVAILABLE` `` and displays `retryable` as `"—"` whenever `status == "ok"` (even if a caller passed `retryable=True`), otherwise `"yes"` / `"no"`. Rendered uniformly via [`scripts/templates/feed_provenance.md.j2`](../../scripts/templates/feed_provenance.md.j2) across FedWatch, Positioning, AI Credit, and Stock monitors.
+> **Known Classifier Mismatches (documented, not yet changed):** (1) `_classify_standard` marks HTTP `408` as `retryable=False` even though `RETRYABLE_STATUS_CODES` in `scripts/common/http.py` retries `408`; (2) `ValueError` raised by `read_bounded` (`max_bytes` overflow) is not distinguished from payload parse errors, so `_classify_standard` labels it `malformed_payload (ValueError)` with `retryable=True` even though retrying an oversized response will fail identically; (3) `_classify_compact` omits `ET.ParseError`, so malformed XML falls through to `"error (ParseError)"` with `retryable=True`.
+>
+> **Provenance Table Normalization Note:** In `scripts/common/feed_state.py`, `format_feed_provenance_rows` sets `badge` to `` `OK` `` / `` `DEGRADED` `` / `` `UNAVAILABLE` `` and displays `retryable` as `"—"` whenever `status == "ok"` (even if a caller passed `retryable=True`), otherwise `"yes"` / `"no"`. Rendered uniformly via [`scripts/templates/feed_provenance.md.j2`](../../scripts/templates/feed_provenance.md.j2) across FedWatch, GPU Rent, Positioning, AI Credit, and Stock monitors. Cybersecurity does not currently emit a Feed Provenance table.
 
 ### 3.4 Boundary Validation, HTML Parsing & Template Contracts
 
@@ -201,12 +216,12 @@ Each `scripts/monitors/monitor_*.py` script preserves its standalone `sys.path` 
 
 ### 3.5 Loop B Normative Invariants
 
-- **`INV-RT-1` (Bounded Retries, Zero Non-Retryable Waste):** Transient `408`/`429`/`5xx`/transport faults retry up to 3 times with jitter; `400`/`401`/`403`/`404` fail on attempt 1.
+- **`INV-RT-1` (Bounded Retries, Zero Non-Retryable Waste):** Transient `408`/`429`/`5xx`/transport faults allow up to 3 total attempts (2 retries) with jitter via `stop_after_attempt(3)`; `400`/`401`/`403`/`404` fail on attempt 1.
 - **`INV-RT-2` (Memory-Safe Streaming Caps):** Bounded endpoints stream via `iter_bytes()` and abort with `ValueError` once `total > max_bytes`.
 - **`INV-RT-3` (Dual Exception Parity):** Error classifiers return identical semantics for both live `httpx.*` exceptions and legacy `urllib.error.*` test mocks.
 - **`INV-RT-4` (Validated Data Boundaries):** `watchlist.json`, `data/reports/index.json`, `FeedState`, `TauricErrorEnvelope`, and Gloom CDS prints pass Pydantic v2 validation before downstream use/persistence.
 - **`INV-RT-5` (Whitespace-Faithful DOM Extraction):** `html_parsers.py` collapses whitespace cleanly without stripping spaces around inline tags/entities.
-- **`INV-RT-6` (Uniform Provenance Table):** FedWatch, Positioning, AI Credit, and Stock emit the Feed Provenance table via `render_feed_provenance_markdown` and `feed_provenance.md.j2`.
+- **`INV-RT-6` (Uniform Provenance Table):** FedWatch, GPU Rent, Positioning, AI Credit, and Stock emit the Feed Provenance table via `render_feed_provenance_markdown` and `feed_provenance.md.j2` (Cybersecurity currently omits a provenance table).
 
 ---
 
@@ -214,14 +229,14 @@ Each `scripts/monitors/monitor_*.py` script preserves its standalone `sys.path` 
 
 ### 4.1 Trigger, Concurrency & Ordered Pipeline ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml))
 
-- **Triggers:** Every `pull_request` and every `push` to `main` except changes solely under `data/**`, `playbooks/**`, or `docs/**`.
+- **Triggers:** Every `pull_request` and every `push` to `main` except changes solely under `data/**`, `playbooks/**`, or `docs/**`. *(Known gap: direct docs-only pushes to `main` bypass `architecture-and-docs` link and `docs/README.md` index checks; PRs remain covered.)*
 - **Concurrency:** `group: ci-${{ github.ref }}`, `cancel-in-progress: true` so rapid pushes supersede stale runs.
 - **Jobs:**
   - `python-and-web` (`ubuntu-latest`, `astral-sh/setup-uv@v5` cached Python `3.12`, Node `22`):
     1. `uv sync --frozen` (installs runtime + dev groups strictly matching `uv.lock`)
     2. `uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/ops/*.py`
     3. `uv run ruff check scripts tests` (`select = ["E4", "E7", "E9", "F", "I", "B"]`, `target-version = "py312"`, `line-length = 120`, `E402` allowed only on standalone `sys.path`-guarded entrypoints)
-    4. `uv run mypy scripts/common scripts/ops` *(strict shared/ops typing scope across all **27** files; legacy multi-thousand-line monitor scripts are excluded from blocking `mypy` until incrementally annotated)*
+    4. `uv run mypy scripts/common scripts/ops` *(shared/ops typing scope across all **27** files with `check_untyped_defs = true` and `warn_unused_ignores = true` — not full `--strict`; legacy multi-thousand-line monitor scripts are excluded from blocking `mypy` until incrementally annotated)*
     5. `uv run pytest -v` (`testpaths = ["tests/python"]`, `pythonpath = ["."]`)
     6. `python3 scripts/ops/verify_gates.py` *(invoked on **stock** system `python3`, proving the gate runner stays 100% stdlib-only)*
     7. `node --check web/server.js && node --check web/app.js && node tests/web/check_summary_contract.js && node tests/web/test_portfolio_reconciliation.js`
@@ -255,7 +270,7 @@ To add or remove a Python dependency:
 ### 4.4 Loop C Normative Invariants
 
 - **`INV-CI-1` (Lockfile Parity):** Both local verification and CI run `uv sync --frozen` (and daily crons `--no-dev`); drift between `pyproject.toml` and `uv.lock` fails immediately.
-- **`INV-CI-2` (Stdlib Gate Independence):** `scripts/ops/verify_gates.py` uses Python 3.12 stdlib only (`tomllib`, `re`, `subprocess`, `pathlib`, `argparse`, `sys`) and runs under stock `python3`.
+- **`INV-CI-2` (Stdlib Gate Independence):** `scripts/ops/verify_gates.py` uses Python 3.12 stdlib only (`argparse`, `ast`, `collections.abc`, `dataclasses`, `pathlib`, `re`, `subprocess`, `sys`, `tomllib`) and runs under stock `python3`.
 - **`INV-CI-3` (Allowlist Enforcement):** Any import under `scripts/**/*.py` outside stdlib / `scripts` / `[project].dependencies` fails `dependency-policy`.
 - **`INV-CI-4` (Zero-Dep Web & Starter-Tier Guard):** `web/package.json` declares zero `dependencies`/`devDependencies`, and no tracked `Dockerfile` / `Dockerfile.*` exists.
 - **`INV-CI-5` (Doc-to-CI Parity):** Every command listed in `AGENTS.md` Section 4 runs in `.github/workflows/ci.yml`, verified automatically by `gate_agents_md`.
@@ -266,11 +281,12 @@ To add or remove a Python dependency:
 
 | Failure Mode | Trigger | Loop / Guard | Observed Behavior / Recovery |
 | :--- | :--- | :--- | :--- |
-| Transient upstream `429` / `503` / timeout | Rate limit or flaky vendor endpoint | Loop B (`http.py` + `tenacity`) | Retries up to 3 attempts with `0.5s–4.0s` jitter; if exhausted, monitor catches exception, marks feed `retryable=True` in Provenance table, logs `[warn]`, and still publishes partial report. |
+| Transient upstream `429` / `503` / timeout | Rate limit or flaky vendor endpoint | Loop B (`http.py` + `tenacity`) | Up to 3 total attempts (2 retries) with `0.5s–4.0s` jitter; if exhausted, monitor catches exception, marks feed `retryable=True` in Provenance table, logs `[warn]`, and still publishes partial report. |
 | Permanent `400` / `401` / `403` / `404` | Bad auth, missing resource (e.g., Tauric `not_published`) | Loop B (`_is_retryable_httpx_exc`, `parse_tauric_http_error`) | Fails fast on attempt 1 (zero wasted retries/quota), records `retryable=False` in Provenance table. |
 | Oversized HTTP response | Upstream sends multi-MB payload / runaway stream | Loop B (`read_bounded`) | Aborts mid-stream once `total > max_bytes`, raises `ValueError` without exhausting runner RAM. |
-| Delayed cron causes concurrent `git push` race | Two monitors finish simultaneously on `main` | Loop A (`commit-monitor-data`) | `git rebase --abort` + progressive sleep (`3/6/9/12s`, zero trailing sleep after attempt 5) + `git pull --rebase --no-tags origin main && git push`, up to 5 attempts. |
+| DAG overlaps manual dispatch (`git push` race) | `daily-monitors-dag.yml` and a manual `*-daily-monitor.yml` run concurrently (different concurrency groups) | Loop A (`commit-monitor-data`) | `git rebase --abort` + progressive sleep (`3/6/9/12s`, zero trailing sleep after attempt 5) + `git pull --rebase --no-tags origin main && git push`, up to 5 attempts. Resolves non-overlapping fast-forward/rebase races only; **a content conflict on the same history CSV aborts and fails identically on all 5 attempts**. |
 | Push contention still fails after 5 attempts | Extended outage or manual branch lock | Loop A (`commit-monitor-data`) | Emits `::error::git push failed after 5 attempts` and exits `1` (workflow alert triggers manual `gh workflow run`). |
+| Inline shell interpolation of dispatch inputs | Manual `workflow_dispatch` on `daily-monitors-dag.yml` receives `monitor` / `ticker` inputs | Loop A (`daily-monitors-dag.yml`) | Mitigated: inputs are passed via `env:` (`INPUT_MONITOR`, `INPUT_TICKER`) and double-quoted in `run:` rather than interpolated with `${{ }}`. |
 | `pyproject.toml` modified without `uv lock` | Developer edits deps manually | Loop A & Loop C (`uv sync --frozen`) | Fails immediately before running monitors or tests. |
 | Unapproved import added in `scripts/` | Agent or PR adds e.g. `import pandas` | Loop C (`gate_dependency_policy`) | Blocks merge with explicit `unapproved import` error. |
 | Non-stdlib import added to `verify_gates.py` | Accidental helper import in gate script | Loop C (`gate_dependency_policy` + stock `python3`) | Fails both static import check and stock `python3` execution in CI. |
@@ -306,4 +322,5 @@ To add or remove a Python dependency:
 - [ ] **Allowlist boundary:** Confirm `pyproject.toml` lists only the 5 approved runtime packages (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`), `verify_gates.py` runs under stock `python3`, `web/package.json` stays zero-dep, and no `Dockerfile` was added.
 - [ ] **Contract & privacy parity:** Confirm `tests/web/check_summary_contract.js` passes against live `data/reports/*.md`, `data/` and `web/` were not hand-edited, and IBKR CSV analysis remains 100% client-side.
 - [ ] **Clean Architecture & Docs:** Confirm `python3 scripts/ops/verify_gates.py` reports **10/10 gates clean** including `architecture-and-docs` (AST Layer 0 + Layer 1 purity, doc links, monitor→spec coverage, `docs/README.md` indexing, stale stdlib-only claim checks).
-- [ ] **Known deferred item (documented for reviewers):** `mypy` currently gates `scripts/common` and `scripts/ops` (**27 files**, 0 errors); expanding `mypy` to the 6 legacy `scripts/monitors/monitor_*.py` scripts is intentionally deferred to avoid unrelated refactors of existing analytics code.
+- [ ] **DAG CSV dependency parity:** Confirm the wave comments in `scripts/ops/run_daily_dag.py` and the §2.1 table match actual upstream CSV reads across `scripts/monitors/` (including cross-day feedback edges such as `ai-credit-history.csv` → `fedwatch`).
+- [ ] **Known deferred item (documented for reviewers):** `mypy` currently gates `scripts/common` and `scripts/ops` (**27 files**, 0 errors, `check_untyped_defs = true`); expanding `mypy` to the 6 legacy `scripts/monitors/monitor_*.py` scripts is intentionally deferred to avoid unrelated refactors of existing analytics code.

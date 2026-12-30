@@ -7,7 +7,7 @@ Normative architecture docs and domain-level institutional specifications for **
 | Document | Scope |
 | :--- | :--- |
 | [`clean-architecture-and-code-standards.md`](./architecture/clean-architecture-and-code-standards.md) | 4-ring Clean Architecture (`v1.2`, L0–L3), SOLID compliance matrix, Layer 0+1 AST purity, `ADR-01..05`, `INV-CA-1..8` & 27-file typed peer-review checklist |
-| [`workflow-loops-and-architecture-spec.md`](./architecture/workflow-loops-and-architecture-spec.md) | Daily 5-wave polymorphic DAG (`v1.4`), layered `scripts/common/` runtime adapters, 27-file typed shared/ops layer, 10 `GateSpec` CI gates, FMEA & traceability |
+| [`workflow-loops-and-architecture-spec.md`](./architecture/workflow-loops-and-architecture-spec.md) | Daily 5-wave polymorphic DAG (`v1.5`), layered `scripts/common/` runtime adapters, 27-file typed shared/ops layer, 10 `GateSpec` CI gates, FMEA & traceability |
 | [`open-source-companion-stack-proposal.md`](./architecture/open-source-companion-stack-proposal.md) | Peer-review RFC *(non-normative)*: Tier 1–3 open-source companion tools (`edgartools`, `ib_async`, `skfolio`, `OpenBB V5`, `QuantStats`, `TradingAgents`, `FinRobot`, `qlib`, `LEAN`), rejected HFT/crypto repos, isolation diagram & sign-off checklist |
 
 ## Portfolio-Level PM & Trader Decision Governance

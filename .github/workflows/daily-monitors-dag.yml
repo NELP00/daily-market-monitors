@@ -52,10 +52,12 @@ jobs:
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          INPUT_MONITOR: ${{ github.event.inputs.monitor || 'all' }}
+          INPUT_TICKER: ${{ github.event.inputs.ticker || '' }}
         run: |
           uv run --no-sync python scripts/ops/run_daily_dag.py \
-            --only "${{ github.event.inputs.monitor || 'all' }}" \
-            --ticker "${{ github.event.inputs.ticker || '' }}" \
+            --only "$INPUT_MONITOR" \
+            --ticker "$INPUT_TICKER" \
             --repo "${{ github.repository }}"
 
       - name: Commit updated history CSVs, SVG trend charts & reports

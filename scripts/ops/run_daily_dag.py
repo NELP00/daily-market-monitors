@@ -36,11 +36,11 @@ from scripts.ops.run_stocks_watchlist import (
 )
 
 DAG_WAVES: tuple[tuple[str, ...], ...] = (
-    ("gpu-rent", "fedwatch"),  # Wave 1: no upstream CSV inputs, disjoint hosts
-    ("ai-credit",),  # Wave 2: reads fedwatch + gpu-rent CSVs
+    ("gpu-rent", "fedwatch"),  # Wave 1: disjoint hosts; fedwatch reads prior-day ai-credit CSV (<=7d stale guard)
+    ("ai-credit",),  # Wave 2: reads fedwatch + gpu-rent + gpu-market-index CSVs
     ("positioning",),  # Wave 3: reads fedwatch + ai-credit CSVs
     ("cybersecurity",),  # Wave 4: reads fedwatch + positioning CSVs
-    ("stocks",),  # Wave 5: reads gpu-rent + fedwatch + ai-credit + positioning CSVs
+    ("stocks",),  # Wave 5: reads gpu-rent + gpu-market-index + fedwatch + ai-credit + positioning CSVs
 )
 
 
