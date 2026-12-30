@@ -79,7 +79,7 @@ from scripts.common.tauric_feeds import (
     series_calendar_delta as _series_calendar_delta,
 )
 from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
-from scripts.monitors.ai_credit_render import (
+from scripts.monitors.ai_credit.render import (
     AiCreditRenderDeps,
     AiCreditReportContext,
     fmt_bp,

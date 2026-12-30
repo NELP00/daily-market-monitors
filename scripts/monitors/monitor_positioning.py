@@ -85,7 +85,7 @@ from scripts.common.tauric_feeds import (
 )
 from scripts.common.time_utils import HKT, iso_date_age_days
 from scripts.common.time_utils import us_market_date as _common_us_market_date
-from scripts.monitors.positioning_render import (
+from scripts.monitors.positioning.render import (
     PositioningRenderDeps,
     PositioningReportContext,
     render_positioning_markdown,
