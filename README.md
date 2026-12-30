@@ -72,6 +72,7 @@ free-market-data-sources ─▶ market-monitor-dev ───▶ institutional-re
 | **QA** | [`monitor-web-contract-qa`](./.agents/skills/monitor-web-contract-qa/SKILL.md) | Pre-merge cross-layer verification of Markdown-to-dashboard regexes, SVG/CSV allowlists, `Coverage Boundary` gate, push-retry workflow check, dependency allowlist, and Python/Node tests — all driven by [`scripts/ops/verify_gates.py`](./scripts/ops/verify_gates.py) and [`tests/web/check_summary_contract.js`](./tests/web/check_summary_contract.js). |
 | **Deploy** | [`dashboard-wire-and-deploy`](./.agents/skills/dashboard-wire-and-deploy/SKILL.md) | 7-point `web/server.js` + `web/app.js` integration (Node.js 22 built-ins, 100% client-side IBKR CSV) and Cloud Run Starter Tier deploy (`--no-build --run-upload`). |
 | **Docs** | [`playbooks-and-gemini-briefs`](./.agents/skills/playbooks-and-gemini-briefs/SKILL.md) | Syncing `playbooks/`, `README.md`, `/brief/<hub>` endpoints, and Google Sheets URLs. |
+| **IC / Drill** | [`socratic-ic-grill`](./.agents/skills/socratic-ic-grill/SKILL.md) | Interactive Socratic IC pre-mortem grill, weekly thesis-drift review (`save state` / `resume from:`), and PM/domain mastery tutor adapted from `janestreet/agent_skills` (MIT; never gates `T+0` de-risk). |
 | **Parallel** | [`swarm-repo-workflow`](./.agents/skills/swarm-repo-workflow/SKILL.md) | File-ownership boundaries and handoff gates for parallel `/swarm` agent runs across `scripts/`, `web/`, and `docs/`. |
 
 - **Dependency Policy Invariants:** Locked Python 3.12 allowlist via `pyproject.toml` + `uv.lock` (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`) for `scripts/` (`scripts/ops/verify_gates.py` remains stdlib-only); Node.js 22 built-ins only (`web/`).
@@ -93,7 +94,7 @@ node tests/web/test_portfolio_reconciliation.js
 
 ## 4. Using Gemini Skills & Playbooks (`playbooks/`)
 
-1. Open **[gemini.google.com](https://gemini.google.com)** *(works in Hong Kong)* → **Skills** (or **Gems**) and paste a prompt from [`playbooks/04-gemini-notebooks-and-thesis-hubs.md`](./playbooks/04-gemini-notebooks-and-thesis-hubs.md) *(includes adversarial pre-mortem & risk-panel prompts)* or [`playbooks/02-chrome-skills-prompts.md`](./playbooks/02-chrome-skills-prompts.md).
+1. Open **[gemini.google.com](https://gemini.google.com)** *(works in Hong Kong)* → **Skills** (or **Gems**) and paste a prompt from [`playbooks/04-gemini-notebooks-and-thesis-hubs.md`](./playbooks/04-gemini-notebooks-and-thesis-hubs.md) *(includes adversarial pre-mortem, risk-panel, and Socratic IC grill prompts)* or [`playbooks/02-chrome-skills-prompts.md`](./playbooks/02-chrome-skills-prompts.md).
 2. On **[daily-market-monitors.cloud.run](https://daily-market-monitors.cloud.run)**, click a **✨ Copy for Gemini** button (or open a `/brief/<hub>` URL) and paste straight into Gemini — 100% of your live numbers intact, no file uploads needed.
 3. Optional Google Sheets live comps & intraday alerts: [`playbooks/01-google-sheets-ai-comps.md`](./playbooks/01-google-sheets-ai-comps.md) · [`playbooks/03-search-alerts-and-calendar-agent.md`](./playbooks/03-search-alerts-and-calendar-agent.md).
 

@@ -71,6 +71,7 @@ Agents working on this repository (`NELP00/daily-market-monitors`) should load t
 - **`institutional-report-auditor`:** Read-only 5-gate buy-side PM quality review for monitor outputs.
 - **`monitor-web-contract-qa`:** Read-only run of the executable gates (`scripts/ops/verify_gates.py`, `tests/web/check_summary_contract.js`) plus the diff-level privacy/dependency review the scripts cannot do.
 - **`playbooks-and-gemini-briefs`:** Syncing `playbooks/`, `README.md`, `/brief/<hub>`, and Google Sheets URLs.
+- **`socratic-ic-grill`:** Interactive Socratic IC pre-mortem grill, weekly thesis-drift audit (`save state` / `resume from:`), and PM/domain mastery tutor (adapted from `janestreet/agent_skills` MIT `socratic-tutor`; never gates `T+0` de-risk).
 - **`swarm-repo-workflow`:** Parallel `/swarm` roster, cross-worker handoff contracts, and rebase/release gates.
 
 ## 6. Parallel `/swarm` File Ownership Boundaries
