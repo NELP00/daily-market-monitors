@@ -19,6 +19,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from scripts.common.http import run_parallel
+from scripts.common.tauric import format_tauric_run_stats, reset_tauric_run_stats
 from scripts.ops.publish_report import publish_report
 from scripts.ops.run_stocks_watchlist import (
     load_open_issues_map,
@@ -413,6 +414,9 @@ def _print_summary(results: list[MonitorRunResult]) -> None:
         issue_bit = f" #{res.issue_number}" if res.issue_number else ""
         err_bit = f" — {res.error}" if res.error else ""
         print(f"  [W{res.wave}] {res.monitor_id:<18} {status:<4} {res.elapsed_sec:6.2f}s{issue_bit}{err_bit}", flush=True)
+    tauric_line = format_tauric_run_stats()
+    if tauric_line:
+        print(f"  {tauric_line}", flush=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -429,6 +433,7 @@ def main(argv: list[str] | None = None) -> int:
     only_ticker = (args.ticker or os.getenv("ONLY_TICKER") or "").strip().upper()
     summary_path = os.getenv("GITHUB_STEP_SUMMARY", "")
 
+    reset_tauric_run_stats()
     results = run_dag(
         only=only,
         only_ticker=only_ticker,

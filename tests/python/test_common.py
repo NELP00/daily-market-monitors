@@ -46,10 +46,16 @@ from scripts.common.models import FeedState, GloomCdsSnapshot, ReportIndexEntry,
 from scripts.common.parsing import fmt_num, safe_median
 from scripts.common.svg import render_svg_document, svg_escape
 from scripts.common.tauric import (
+    TAURIC_DEFAULT_CACHE_TTL_SEC,
+    canonicalize_tauric_cache_key,
     fetch_tauric_move_series,
+    format_tauric_run_stats,
+    get_tauric_run_stats,
     parse_tauric_http_error,
     reset_tauric_rate_state,
+    reset_tauric_run_stats,
     tauric_http_get,
+    tauric_http_post,
 )
 from scripts.common.time_utils import HKT, format_hkt_timestamp, iso_date_age_days, us_market_date
 from scripts.monitors import monitor_gpu_rent as mgr
@@ -918,6 +924,131 @@ class TestCommonHelpers(unittest.TestCase):
             self.assertEqual(b2, b'{"call":1}')
             self.assertEqual(b3, b'{"call":2}')
             self.assertEqual(cache_hits_calls, 2)
+
+    def test_tauric_canonical_neg_cache_post_and_telemetry(self) -> None:
+        self.assertEqual(TAURIC_DEFAULT_CACHE_TTL_SEC, 1800.0)
+        self.assertEqual(
+            canonicalize_tauric_cache_key("/v1/securities/SPY/history?limit=260&interval=1d"),
+            canonicalize_tauric_cache_key("/v1/securities/SPY/history?interval=1d&limit=260"),
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            rate_path = Path(td) / "rate.json"
+            cache_dir = Path(td) / "cache"
+            reset_tauric_rate_state(rate_path)
+
+            # 1. Reordered query params hit the same positive cache entry (1 HTTP call total)
+            get_calls = 0
+
+            def _handler_canonical(request: httpx.Request) -> httpx.Response:
+                nonlocal get_calls
+                get_calls += 1
+                return httpx.Response(
+                    200,
+                    headers={"X-Ratelimit-Limit": "60", "X-Ratelimit-Remaining": "59", "X-Quota-Remaining": "2950", "X-Quota-Limit": "3000"},
+                    content=b'{"bars":260}',
+                )
+
+            with httpx.Client(transport=httpx.MockTransport(_handler_canonical)) as client:
+                r1 = tauric_http_get(
+                    "/v1/securities/SPY/history?interval=1d&limit=260",
+                    "dummy-key",
+                    client=client,
+                    rate_state_path=rate_path,
+                    cache_dir=cache_dir,
+                )
+                r2 = tauric_http_get(
+                    "/v1/securities/SPY/history?limit=260&interval=1d",
+                    "dummy-key",
+                    client=client,
+                    rate_state_path=rate_path,
+                    cache_dir=cache_dir,
+                )
+            self.assertEqual(r1, b'{"bars":260}')
+            self.assertEqual(r2, b'{"bars":260}')
+            self.assertEqual(get_calls, 1)
+
+            # 2. Terminal 404 (retry=='never') is negative-cached; retry=='later' 404 is NOT cached
+            neg_calls: dict[str, int] = {"never": 0, "later": 0}
+
+            def _handler_404(request: httpx.Request) -> httpx.Response:
+                if "EROC" in request.url.path:
+                    neg_calls["never"] += 1
+                    return httpx.Response(
+                        404,
+                        headers={"X-Ratelimit-Limit": "60", "X-Ratelimit-Remaining": "58"},
+                        stream=httpx.ByteStream(b'{"error":{"code":"not_published","retry":"never"}}'),
+                    )
+                neg_calls["later"] += 1
+                return httpx.Response(
+                    404,
+                    headers={"X-Ratelimit-Limit": "60", "X-Ratelimit-Remaining": "57"},
+                    stream=httpx.ByteStream(b'{"error":{"code":"not_available_yet","retry":"later"}}'),
+                )
+
+            with httpx.Client(transport=httpx.MockTransport(_handler_404)) as client:
+                with self.assertRaises(httpx.HTTPStatusError) as e1:
+                    tauric_http_get("/v1/securities/EROC/digest", "k", client=client, rate_state_path=rate_path, cache_dir=cache_dir)
+                with self.assertRaises(httpx.HTTPStatusError) as e2:
+                    tauric_http_get("/v1/securities/EROC/digest", "k", client=client, rate_state_path=rate_path, cache_dir=cache_dir)
+                self.assertEqual(parse_tauric_http_error(e1.exception), ("not_published", False))
+                self.assertEqual(parse_tauric_http_error(e2.exception), ("not_published", False))
+
+                with self.assertRaises(httpx.HTTPStatusError):
+                    tauric_http_get("/v1/securities/TEMP/digest", "k", client=client, rate_state_path=rate_path, cache_dir=cache_dir)
+                with self.assertRaises(httpx.HTTPStatusError):
+                    tauric_http_get("/v1/securities/TEMP/digest", "k", client=client, rate_state_path=rate_path, cache_dir=cache_dir)
+
+            self.assertEqual(neg_calls["never"], 1)
+            self.assertEqual(neg_calls["later"], 2)
+
+            # 3. tauric_http_post sends JSON body, never caches, shares rate limiter & telemetry
+            post_calls = 0
+            seen_payloads: list[dict] = []
+
+            def _handler_post(request: httpx.Request) -> httpx.Response:
+                nonlocal post_calls
+                post_calls += 1
+                self.assertEqual(request.method, "POST")
+                self.assertEqual(request.headers.get("Content-Type"), "application/json")
+                seen_payloads.append(json.loads(request.content.decode("utf-8")))
+                return httpx.Response(
+                    200,
+                    headers={"X-Ratelimit-Limit": "60", "X-Ratelimit-Remaining": "55", "X-Quota-Remaining": "2945", "X-Quota-Limit": "3000"},
+                    content=b'{"data":[{"symbol":"NVDA"}]}',
+                )
+
+            with httpx.Client(transport=httpx.MockTransport(_handler_post)) as client:
+                p1 = tauric_http_post("/v1/quotes", "k", {"symbols": ["NVDA", "AVGO"]}, client=client, rate_state_path=rate_path)
+                p2 = tauric_http_post("/v1/quotes", "k", {"symbols": ["NVDA", "AVGO"]}, client=client, rate_state_path=rate_path)
+            self.assertEqual(p1, b'{"data":[{"symbol":"NVDA"}]}')
+            self.assertEqual(p2, b'{"data":[{"symbol":"NVDA"}]}')
+            self.assertEqual(post_calls, 2)
+            self.assertEqual(seen_payloads[0], {"symbols": ["NVDA", "AVGO"]})
+
+            # 4. Telemetry counts & format_tauric_run_stats, plus reset_tauric_run_stats preserving timestamps
+            stats = get_tauric_run_stats(rate_path)
+            self.assertEqual(stats["live_ok"], 3)          # 1 GET + 2 POST
+            self.assertEqual(stats["cache_hits"], 1)       # reordered SPY GET
+            self.assertEqual(stats["live_404"], 3)         # 1 EROC + 2 TEMP
+            self.assertEqual(stats["neg_cache_hits"], 1)   # cached EROC 404
+            self.assertEqual(stats["quota_remaining"], 2945)
+            self.assertEqual(stats["quota_limit"], 3000)
+
+            summary_line = format_tauric_run_stats(stats)
+            self.assertIn("live_ok=3", summary_line)
+            self.assertIn("live_404=3", summary_line)
+            self.assertIn("cache_hits=1", summary_line)
+            self.assertIn("neg_cache_hits=1", summary_line)
+            self.assertIn("quota=2945/3000", summary_line)
+
+            saved_ts_count = len(json.loads(rate_path.read_text(encoding="utf-8"))["timestamps"])
+            self.assertEqual(saved_ts_count, 6)
+            reset_tauric_run_stats(rate_path)
+            after_reset = json.loads(rate_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(after_reset["timestamps"]), 6)
+            self.assertEqual(get_tauric_run_stats(rate_path)["live_ok"], 0)
+            self.assertEqual(format_tauric_run_stats(get_tauric_run_stats(rate_path)), "")
 
 
 if __name__ == "__main__":

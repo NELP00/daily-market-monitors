@@ -1,4 +1,4 @@
-"""Shared Tauric API client helpers with cross-process rate limiting, caching, and error validation."""
+"""Shared Tauric API client helpers with cross-process rate limiting, canonical caching, POST batching, and telemetry."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -36,12 +37,34 @@ TAURIC_BASE_URL = "https://api.tauric.ai"
 TAURIC_MAX_BYTES = 1_500_000
 TAURIC_RATE_LIMIT_MAX_CALLS = 55
 TAURIC_RATE_LIMIT_WINDOW_SEC = 62.0
-TAURIC_DEFAULT_CACHE_TTL_SEC = 900.0
+# 30m outlasts the 20m daily DAG workflow timeout so early wave cache entries never expire mid-run.
+TAURIC_DEFAULT_CACHE_TTL_SEC = 1800.0
+TAURIC_NEG_CACHE_MAX_BYTES = 4096
 TAURIC_RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
 
 _TAURIC_RATE_LOCK = threading.Lock()
 _TAURIC_CACHE_LOCK = threading.Lock()
-_MEM_RATE_STATE: dict[str, Any] = {"timestamps": [], "blocked_until": 0.0, "server_limit": None}
+
+
+def _empty_run_stats() -> dict[str, Any]:
+    return {
+        "live_ok": 0,
+        "live_404": 0,
+        "live_429": 0,
+        "cache_hits": 0,
+        "neg_cache_hits": 0,
+        "paced_sec": 0.0,
+        "quota_remaining": None,
+        "quota_limit": None,
+    }
+
+
+_MEM_RATE_STATE: dict[str, Any] = {
+    "timestamps": [],
+    "blocked_until": 0.0,
+    "server_limit": None,
+    "stats": _empty_run_stats(),
+}
 
 
 def _default_rate_state_path() -> Path:
@@ -62,6 +85,16 @@ def _default_cache_ttl() -> float:
     return TAURIC_DEFAULT_CACHE_TTL_SEC
 
 
+def canonicalize_tauric_cache_key(path: str) -> str:
+    """Normalize a Tauric relative path by sorting query parameters for deterministic cache keys."""
+    parts = urllib.parse.urlsplit(path)
+    if not parts.query:
+        return parts.path
+    sorted_pairs = sorted(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
+    query = urllib.parse.urlencode(sorted_pairs, doseq=True)
+    return f"{parts.path}?{query}" if query else parts.path
+
+
 def _extract_error_envelope(raw: bytes) -> tuple[str, str] | None:
     try:
         body = json.loads(raw.decode("utf-8", errors="replace"))
@@ -80,13 +113,13 @@ def parse_tauric_http_error(exc: Exception, *, style: str = "standard") -> tuple
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
         try:
-            raw = exc.response.content[:4096]
+            raw = exc.response.content[:TAURIC_NEG_CACHE_MAX_BYTES]
         except httpx.ResponseNotRead:
             raw = b""
     elif isinstance(exc, urllib.error.HTTPError):
         code = exc.code
         try:
-            raw = exc.read(4096)
+            raw = exc.read(TAURIC_NEG_CACHE_MAX_BYTES)
         except Exception:
             raw = b""
 
@@ -148,6 +181,24 @@ def _effective_max_calls(max_calls: int, server_limit: int | None) -> int:
         safe_server = max(1, server_limit - 5) if server_limit > 5 else server_limit
         cap = min(cap, safe_server)
     return cap
+
+
+def _normalize_run_stats(raw_stats: Any) -> dict[str, Any]:
+    out = _empty_run_stats()
+    if not isinstance(raw_stats, dict):
+        return out
+    for key in ("live_ok", "live_404", "live_429", "cache_hits", "neg_cache_hits"):
+        val = raw_stats.get(key)
+        if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+            out[key] = val
+    paced = raw_stats.get("paced_sec")
+    if isinstance(paced, (int, float)) and not isinstance(paced, bool) and paced >= 0:
+        out["paced_sec"] = float(paced)
+    for key in ("quota_remaining", "quota_limit"):
+        val = raw_stats.get(key)
+        if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+            out[key] = val
+    return out
 
 
 @contextmanager
@@ -219,6 +270,7 @@ def _load_rate_state(state_path: Path | None, now: float, window_sec: float) -> 
         "timestamps": timestamps,
         "blocked_until": blocked_until,
         "server_limit": server_limit,
+        "stats": _normalize_run_stats(raw_state.get("stats")),
     }
 
 
@@ -242,6 +294,27 @@ def _save_rate_state(state_path: Path | None, state: dict[str, Any]) -> None:
         _MEM_RATE_STATE.update(state)
 
 
+def _record_tauric_stat(
+    state_path: Path | None,
+    *,
+    counter: str = "",
+    delta: int = 1,
+    add_paced_sec: float = 0.0,
+    now_fn: Callable[[], float] = time.time,
+    window_sec: float = TAURIC_RATE_LIMIT_WINDOW_SEC,
+) -> None:
+    if not counter and add_paced_sec <= 0.0:
+        return
+    with _rate_state_guard(state_path):
+        state = _load_rate_state(state_path, float(now_fn()), window_sec)
+        stats: dict[str, Any] = state["stats"]
+        if counter in stats:
+            stats[counter] = int(stats[counter]) + delta
+        if add_paced_sec > 0.0:
+            stats["paced_sec"] = round(float(stats["paced_sec"]) + float(add_paced_sec), 3)
+        _save_rate_state(state_path, state)
+
+
 def _acquire_tauric_rate_slot(
     *,
     state_path: Path | None,
@@ -249,10 +322,11 @@ def _acquire_tauric_rate_slot(
     window_sec: float,
     now_fn: Callable[[], float],
     sleep_fn: Callable[[float], None],
-) -> None:
+) -> float:
     """Wait until a sliding-window slot is available across threads and DAG subprocesses, then reserve it."""
     if max_calls <= 0 or window_sec <= 0:
-        return
+        return 0.0
+    slept_total = 0.0
     while True:
         wait_sec = 0.0
         with _rate_state_guard(state_path):
@@ -272,10 +346,13 @@ def _acquire_tauric_rate_slot(
             if wait_sec <= 0.0:
                 timestamps.append(now)
                 state["timestamps"] = timestamps
+                if slept_total > 0.0:
+                    state["stats"]["paced_sec"] = round(float(state["stats"]["paced_sec"]) + slept_total, 3)
                 _save_rate_state(state_path, state)
-                return
+                return slept_total
 
         sleep_fn(wait_sec)
+        slept_total += wait_sec
 
 
 def _record_tauric_rate_feedback(
@@ -287,20 +364,44 @@ def _record_tauric_rate_feedback(
     max_calls: int,
     window_sec: float,
     now_fn: Callable[[], float],
+    record_stats: bool = True,
 ) -> float:
-    """Update shared rate-limit state from Tauric response headers and return 429 cooldown seconds."""
+    """Update shared rate-limit state & run telemetry from Tauric headers; return 429 cooldown seconds."""
     limit_hdr = _parse_int_header(headers, "X-Ratelimit-Limit")
     rem_hdr = _parse_int_header(headers, "X-Ratelimit-Remaining")
     reset_hdr = _parse_int_header(headers, "X-Ratelimit-Reset")
+    quota_rem = _parse_int_header(headers, "X-Quota-Remaining")
+    quota_lim = _parse_int_header(headers, "X-Quota-Limit")
 
     with _rate_state_guard(state_path):
         now = float(now_fn())
         state = _load_rate_state(state_path, now, window_sec)
         timestamps: list[float] = state["timestamps"]
         blocked_until: float = state["blocked_until"]
+        stats: dict[str, Any] = state["stats"]
+        dirty = False
+
         if limit_hdr is not None and limit_hdr > 0:
             state["server_limit"] = limit_hdr
+            dirty = True
         eff_max = _effective_max_calls(max_calls, state.get("server_limit"))
+
+        if record_stats:
+            if 200 <= status_code < 300:
+                stats["live_ok"] = int(stats["live_ok"]) + 1
+                dirty = True
+            elif status_code == 404:
+                stats["live_404"] = int(stats["live_404"]) + 1
+                dirty = True
+            elif status_code == 429:
+                stats["live_429"] = int(stats["live_429"]) + 1
+                dirty = True
+            if quota_rem is not None and quota_rem >= 0:
+                stats["quota_remaining"] = quota_rem
+                dirty = True
+            if quota_lim is not None and quota_lim >= 0:
+                stats["quota_limit"] = quota_lim
+                dirty = True
 
         wait_sec = 0.0
         if status_code == 429:
@@ -323,11 +424,16 @@ def _record_tauric_rate_feedback(
             else:
                 cooldown = 5.0
             state["blocked_until"] = max(blocked_until, now + cooldown)
-            _save_rate_state(state_path, state)
-        elif limit_hdr is not None:
+            dirty = True
+
+        if dirty:
             _save_rate_state(state_path, state)
 
         return 0.0
+
+
+def _cache_digest(path: str) -> str:
+    return hashlib.sha256(canonicalize_tauric_cache_key(path).encode("utf-8")).hexdigest()
 
 
 def _read_tauric_cache(
@@ -340,7 +446,7 @@ def _read_tauric_cache(
 ) -> bytes | None:
     if cache_dir is None or cache_ttl_sec <= 0:
         return None
-    digest = hashlib.sha256(path.encode("utf-8")).hexdigest()
+    digest = _cache_digest(path)
     target = cache_dir / f"{digest}.bin"
     with _TAURIC_CACHE_LOCK:
         try:
@@ -363,7 +469,7 @@ def _write_tauric_cache(
 ) -> None:
     if cache_dir is None or cache_ttl_sec <= 0:
         return
-    digest = hashlib.sha256(path.encode("utf-8")).hexdigest()
+    digest = _cache_digest(path)
     target = cache_dir / f"{digest}.bin"
     tmp_path = cache_dir / f".{digest}.{os.getpid()}.{threading.get_ident()}.tmp"
     with _TAURIC_CACHE_LOCK:
@@ -379,17 +485,302 @@ def _write_tauric_cache(
                 pass
 
 
+def _read_tauric_neg_cache(
+    path: str,
+    *,
+    cache_dir: Path | None,
+    cache_ttl_sec: float,
+    now_fn: Callable[[], float],
+) -> tuple[int, bytes] | None:
+    if cache_dir is None or cache_ttl_sec <= 0:
+        return None
+    digest = _cache_digest(path)
+    target = cache_dir / f"{digest}.neg.json"
+    with _TAURIC_CACHE_LOCK:
+        try:
+            st = target.stat()
+            age = float(now_fn()) - st.st_mtime
+            if age < 0 or age > cache_ttl_sec:
+                return None
+            blob = json.loads(target.read_text(encoding="utf-8"))
+            if not isinstance(blob, dict):
+                return None
+            status = blob.get("status")
+            body = blob.get("body")
+            if status == 404 and isinstance(body, str):
+                return (404, body.encode("utf-8"))
+            return None
+        except (OSError, json.JSONDecodeError, ValueError):
+            return None
+
+
+def _write_tauric_neg_cache(
+    path: str,
+    status_code: int,
+    raw_body: bytes,
+    *,
+    cache_dir: Path | None,
+    cache_ttl_sec: float,
+) -> None:
+    """Cache terminal 404 responses with retry=='never' (e.g. not_supported/not_published) for the current run."""
+    if cache_dir is None or cache_ttl_sec <= 0 or status_code != 404:
+        return
+    bounded = raw_body[:TAURIC_NEG_CACHE_MAX_BYTES]
+    parsed = _extract_error_envelope(bounded)
+    if parsed is None or parsed[1] != "never":
+        return
+    digest = _cache_digest(path)
+    target = cache_dir / f"{digest}.neg.json"
+    tmp_path = cache_dir / f".{digest}.neg.{os.getpid()}.{threading.get_ident()}.tmp"
+    payload = json.dumps({"status": 404, "body": bounded.decode("utf-8", errors="replace")})
+    with _TAURIC_CACHE_LOCK:
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            tmp_path.write_text(payload, encoding="utf-8")
+            os.replace(tmp_path, target)
+        except OSError:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+
+
 def reset_tauric_rate_state(state_path: Path | None = None) -> None:
-    """Clear in-memory (and optional file-backed) Tauric rate-limiter state (useful in tests)."""
+    """Clear in-memory (and optional file-backed) Tauric rate-limiter state & telemetry (useful in tests)."""
     with _rate_state_guard(state_path):
         _MEM_RATE_STATE.clear()
-        _MEM_RATE_STATE.update({"timestamps": [], "blocked_until": 0.0, "server_limit": None})
+        _MEM_RATE_STATE.update(
+            {"timestamps": [], "blocked_until": 0.0, "server_limit": None, "stats": _empty_run_stats()}
+        )
         if state_path is not None:
             try:
                 if state_path.exists():
                     state_path.unlink()
             except OSError:
                 pass
+
+
+def reset_tauric_run_stats(state_path: Path | None = None) -> None:
+    """Reset only telemetry counters while preserving active rate-limit timestamps and cooldowns."""
+    resolved = state_path if state_path is not None else _default_rate_state_path()
+    with _rate_state_guard(resolved):
+        state = _load_rate_state(resolved, time.time(), TAURIC_RATE_LIMIT_WINDOW_SEC)
+        state["stats"] = _empty_run_stats()
+        _save_rate_state(resolved, state)
+
+
+def get_tauric_run_stats(state_path: Path | None = None) -> dict[str, Any]:
+    """Read cross-process Tauric API telemetry counters accumulated in the rate-state file."""
+    resolved = state_path if state_path is not None else _default_rate_state_path()
+    with _rate_state_guard(resolved):
+        state = _load_rate_state(resolved, time.time(), TAURIC_RATE_LIMIT_WINDOW_SEC)
+        return dict(state["stats"])
+
+
+def format_tauric_run_stats(stats: dict[str, Any] | None = None) -> str:
+    """Format a compact single-line Tauric budget summary for DAG logs (empty string if unused)."""
+    s = _normalize_run_stats(stats if stats is not None else get_tauric_run_stats())
+    total_events = int(s["live_ok"]) + int(s["live_404"]) + int(s["live_429"]) + int(s["cache_hits"]) + int(s["neg_cache_hits"])
+    if total_events <= 0:
+        return ""
+    bits = [
+        f"live_ok={s['live_ok']}",
+        f"live_404={s['live_404']}",
+        f"live_429={s['live_429']}",
+        f"cache_hits={s['cache_hits']}",
+        f"neg_cache_hits={s['neg_cache_hits']}",
+        f"paced={s['paced_sec']:.1f}s",
+    ]
+    if s["quota_remaining"] is not None:
+        if s["quota_limit"] is not None:
+            bits.append(f"quota={s['quota_remaining']}/{s['quota_limit']}")
+        else:
+            bits.append(f"quota_rem={s['quota_remaining']}")
+    return "Tauric API: " + " · ".join(bits)
+
+
+def _tauric_request(
+    method: str,
+    path: str,
+    api_key: str,
+    *,
+    json_body: Any = None,
+    timeout: int | float = 18,
+    max_bytes: int = TAURIC_MAX_BYTES,
+    user_agent: str = "DailyMarketMonitors/1.0",
+    retries: int = 3,
+    wait_min: float = 0.5,
+    wait_max: float = 4.0,
+    client: httpx.Client | None = None,
+    rate_limit_max_calls: int = TAURIC_RATE_LIMIT_MAX_CALLS,
+    rate_limit_window_sec: float = TAURIC_RATE_LIMIT_WINDOW_SEC,
+    rate_state_path: Path | None = None,
+    cache_dir: Path | None = None,
+    cache_ttl_sec: float | None = None,
+    now_fn: Callable[[], float] = time.time,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> bytes:
+    is_get = method.upper() == "GET"
+    # When an explicit mock client is injected without explicit cache/rate paths, stay hermetic to avoid /tmp leakage.
+    resolved_rate_path = (
+        rate_state_path if rate_state_path is not None else (_default_rate_state_path() if client is None else None)
+    )
+    resolved_cache_dir = (
+        cache_dir if cache_dir is not None else (_default_cache_dir() if (is_get and client is None) else None)
+    )
+    resolved_cache_ttl = _default_cache_ttl() if cache_ttl_sec is None else max(0.0, float(cache_ttl_sec))
+    stats_enabled = client is None or rate_state_path is not None
+
+    if is_get:
+        cached = _read_tauric_cache(
+            path,
+            cache_dir=resolved_cache_dir,
+            cache_ttl_sec=resolved_cache_ttl,
+            max_bytes=max_bytes,
+            now_fn=now_fn,
+        )
+        if cached is not None:
+            if stats_enabled:
+                _record_tauric_stat(
+                    resolved_rate_path,
+                    counter="cache_hits",
+                    now_fn=now_fn,
+                    window_sec=rate_limit_window_sec,
+                )
+            return cached
+
+        neg_cached = _read_tauric_neg_cache(
+            path,
+            cache_dir=resolved_cache_dir,
+            cache_ttl_sec=resolved_cache_ttl,
+            now_fn=now_fn,
+        )
+        if neg_cached is not None:
+            neg_status, neg_body = neg_cached
+            if stats_enabled:
+                _record_tauric_stat(
+                    resolved_rate_path,
+                    counter="neg_cache_hits",
+                    now_fn=now_fn,
+                    window_sec=rate_limit_window_sec,
+                )
+            req = httpx.Request("GET", f"{TAURIC_BASE_URL}{path}")
+            resp_obj = httpx.Response(neg_status, content=neg_body, request=req)
+            raise httpx.HTTPStatusError(
+                f"Cached terminal HTTP {neg_status} for {path}",
+                request=req,
+                response=resp_obj,
+            )
+
+    pacing_enabled = rate_limit_max_calls > 0 and rate_limit_window_sec > 0 and stats_enabled
+
+    url = f"{TAURIC_BASE_URL}{path}"
+    headers = {
+        "User-Agent": user_agent,
+        "Authorization": f"Bearer {api_key}",
+        "Accept": "application/json",
+    }
+    content_bytes: bytes | None = None
+    if not is_get and json_body is not None:
+        headers["Content-Type"] = "application/json"
+        content_bytes = json.dumps(json_body).encode("utf-8")
+
+    active_client = client if client is not None else get_http_client()
+    attempts = max(1, int(retries))
+
+    for attempt in range(1, attempts + 1):
+        if pacing_enabled:
+            _acquire_tauric_rate_slot(
+                state_path=resolved_rate_path,
+                max_calls=rate_limit_max_calls,
+                window_sec=rate_limit_window_sec,
+                now_fn=now_fn,
+                sleep_fn=sleep_fn,
+            )
+        try:
+            with active_client.stream(
+                method.upper(),
+                url,
+                content=content_bytes,
+                headers=headers,
+                timeout=float(timeout),
+            ) as resp:
+                status = int(resp.status_code)
+                if status == 429:
+                    resp.read()
+                    wait_sec = _record_tauric_rate_feedback(
+                        resp.headers,
+                        status_code=429,
+                        attempt=attempt,
+                        state_path=resolved_rate_path if pacing_enabled else None,
+                        max_calls=rate_limit_max_calls,
+                        window_sec=rate_limit_window_sec,
+                        now_fn=now_fn,
+                        record_stats=stats_enabled,
+                    )
+                    if attempt < attempts:
+                        print(
+                            f"[info] Tauric HTTP 429 on {path}; cooling down {wait_sec:.1f}s before retry {attempt + 1}/{attempts}",
+                            file=sys.stderr,
+                        )
+                        if not pacing_enabled and wait_sec > 0 and (wait_max > 0 or sleep_fn is not time.sleep):
+                            sleep_fn(wait_sec)
+                        continue
+                    resp.raise_for_status()
+
+                if pacing_enabled or stats_enabled:
+                    _record_tauric_rate_feedback(
+                        resp.headers,
+                        status_code=status,
+                        attempt=attempt,
+                        state_path=resolved_rate_path,
+                        max_calls=rate_limit_max_calls,
+                        window_sec=rate_limit_window_sec,
+                        now_fn=now_fn,
+                        record_stats=stats_enabled,
+                    )
+
+                if status in TAURIC_RETRYABLE_STATUS_CODES and attempt < attempts:
+                    resp.read()
+                    if wait_max > 0:
+                        backoff = min(wait_max, wait_min * (2 ** (attempt - 1))) + random.uniform(0.0, max(0.0, wait_min))
+                        sleep_fn(min(wait_max, backoff))
+                    continue
+
+                if resp.is_error:
+                    err_body = resp.read()
+                    if is_get and status == 404:
+                        _write_tauric_neg_cache(
+                            path,
+                            status,
+                            err_body,
+                            cache_dir=resolved_cache_dir,
+                            cache_ttl_sec=resolved_cache_ttl,
+                        )
+                    resp.raise_for_status()
+
+                data = read_bounded(resp, max_bytes)
+                if is_get:
+                    _write_tauric_cache(
+                        path,
+                        data,
+                        cache_dir=resolved_cache_dir,
+                        cache_ttl_sec=resolved_cache_ttl,
+                    )
+                return data
+        except ValueError as exc:
+            if "exceeded" in str(exc):
+                raise ValueError(f"Tauric response exceeded {max_bytes} bytes") from exc
+            raise
+        except (httpx.TimeoutException, httpx.TransportError):
+            if attempt >= attempts:
+                raise
+            if wait_max > 0:
+                backoff = min(wait_max, wait_min * (2 ** (attempt - 1))) + random.uniform(0.0, max(0.0, wait_min))
+                sleep_fn(min(wait_max, backoff))
+
+    raise RuntimeError("unreachable Tauric retry termination")
 
 
 def tauric_http_get(
@@ -411,107 +802,65 @@ def tauric_http_get(
     now_fn: Callable[[], float] = time.time,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> bytes:
-    """Fetch JSON bytes from api.tauric.ai with cross-process rate limiting, 429 recovery, and short-TTL cache."""
-    # When an explicit mock client is injected without explicit cache/rate paths, stay hermetic to avoid /tmp leakage.
-    resolved_cache_dir = cache_dir if cache_dir is not None else (_default_cache_dir() if client is None else None)
-    resolved_cache_ttl = _default_cache_ttl() if cache_ttl_sec is None else max(0.0, float(cache_ttl_sec))
-    cached = _read_tauric_cache(
+    """Fetch JSON bytes from api.tauric.ai with cross-process rate limiting, canonical & negative caching."""
+    return _tauric_request(
+        "GET",
         path,
-        cache_dir=resolved_cache_dir,
-        cache_ttl_sec=resolved_cache_ttl,
+        api_key,
+        timeout=timeout,
         max_bytes=max_bytes,
+        user_agent=user_agent,
+        retries=retries,
+        wait_min=wait_min,
+        wait_max=wait_max,
+        client=client,
+        rate_limit_max_calls=rate_limit_max_calls,
+        rate_limit_window_sec=rate_limit_window_sec,
+        rate_state_path=rate_state_path,
+        cache_dir=cache_dir,
+        cache_ttl_sec=cache_ttl_sec,
         now_fn=now_fn,
+        sleep_fn=sleep_fn,
     )
-    if cached is not None:
-        return cached
 
-    resolved_rate_path = rate_state_path if rate_state_path is not None else (_default_rate_state_path() if client is None else None)
-    pacing_enabled = rate_limit_max_calls > 0 and rate_limit_window_sec > 0 and (client is None or rate_state_path is not None)
 
-    url = f"{TAURIC_BASE_URL}{path}"
-    headers = {
-        "User-Agent": user_agent,
-        "Authorization": f"Bearer {api_key}",
-        "Accept": "application/json",
-    }
-    active_client = client if client is not None else get_http_client()
-    attempts = max(1, int(retries))
-
-    for attempt in range(1, attempts + 1):
-        if pacing_enabled:
-            _acquire_tauric_rate_slot(
-                state_path=resolved_rate_path,
-                max_calls=rate_limit_max_calls,
-                window_sec=rate_limit_window_sec,
-                now_fn=now_fn,
-                sleep_fn=sleep_fn,
-            )
-        try:
-            with active_client.stream("GET", url, headers=headers, timeout=float(timeout)) as resp:
-                status = int(resp.status_code)
-                if status == 429:
-                    resp.read()
-                    wait_sec = _record_tauric_rate_feedback(
-                        resp.headers,
-                        status_code=429,
-                        attempt=attempt,
-                        state_path=resolved_rate_path if pacing_enabled else None,
-                        max_calls=rate_limit_max_calls,
-                        window_sec=rate_limit_window_sec,
-                        now_fn=now_fn,
-                    )
-                    if attempt < attempts:
-                        print(
-                            f"[info] Tauric HTTP 429 on {path}; cooling down {wait_sec:.1f}s before retry {attempt + 1}/{attempts}",
-                            file=sys.stderr,
-                        )
-                        if not pacing_enabled and wait_sec > 0 and (wait_max > 0 or sleep_fn is not time.sleep):
-                            sleep_fn(wait_sec)
-                        continue
-                    resp.raise_for_status()
-
-                if pacing_enabled:
-                    _record_tauric_rate_feedback(
-                        resp.headers,
-                        status_code=status,
-                        attempt=attempt,
-                        state_path=resolved_rate_path,
-                        max_calls=rate_limit_max_calls,
-                        window_sec=rate_limit_window_sec,
-                        now_fn=now_fn,
-                    )
-
-                if status in TAURIC_RETRYABLE_STATUS_CODES and attempt < attempts:
-                    resp.read()
-                    if wait_max > 0:
-                        backoff = min(wait_max, wait_min * (2 ** (attempt - 1))) + random.uniform(0.0, max(0.0, wait_min))
-                        sleep_fn(min(wait_max, backoff))
-                    continue
-
-                if resp.is_error:
-                    resp.read()
-                    resp.raise_for_status()
-
-                data = read_bounded(resp, max_bytes)
-                _write_tauric_cache(
-                    path,
-                    data,
-                    cache_dir=resolved_cache_dir,
-                    cache_ttl_sec=resolved_cache_ttl,
-                )
-                return data
-        except ValueError as exc:
-            if "exceeded" in str(exc):
-                raise ValueError(f"Tauric response exceeded {max_bytes} bytes") from exc
-            raise
-        except (httpx.TimeoutException, httpx.TransportError):
-            if attempt >= attempts:
-                raise
-            if wait_max > 0:
-                backoff = min(wait_max, wait_min * (2 ** (attempt - 1))) + random.uniform(0.0, max(0.0, wait_min))
-                sleep_fn(min(wait_max, backoff))
-
-    raise RuntimeError("unreachable Tauric retry termination")
+def tauric_http_post(
+    path: str,
+    api_key: str,
+    json_body: Any,
+    *,
+    timeout: int | float = 18,
+    max_bytes: int = TAURIC_MAX_BYTES,
+    user_agent: str = "DailyMarketMonitors/1.0",
+    retries: int = 3,
+    wait_min: float = 0.5,
+    wait_max: float = 4.0,
+    client: httpx.Client | None = None,
+    rate_limit_max_calls: int = TAURIC_RATE_LIMIT_MAX_CALLS,
+    rate_limit_window_sec: float = TAURIC_RATE_LIMIT_WINDOW_SEC,
+    rate_state_path: Path | None = None,
+    now_fn: Callable[[], float] = time.time,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> bytes:
+    """POST JSON payload to api.tauric.ai (e.g. /v1/quotes batch) sharing the cross-process rate limiter & telemetry."""
+    return _tauric_request(
+        "POST",
+        path,
+        api_key,
+        json_body=json_body,
+        timeout=timeout,
+        max_bytes=max_bytes,
+        user_agent=user_agent,
+        retries=retries,
+        wait_min=wait_min,
+        wait_max=wait_max,
+        client=client,
+        rate_limit_max_calls=rate_limit_max_calls,
+        rate_limit_window_sec=rate_limit_window_sec,
+        rate_state_path=rate_state_path,
+        now_fn=now_fn,
+        sleep_fn=sleep_fn,
+    )
 
 
 def fetch_tauric_move_series(
