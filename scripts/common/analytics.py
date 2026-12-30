@@ -1,4 +1,4 @@
-"""Layer 0 pure quantitative, OHLCV, and Tauric bar/ladder analytics (stdlib only)."""
+"""Layer 0 pure quantitative, OHLCV, and credit-ladder analytics (stdlib only)."""
 
 from __future__ import annotations
 
@@ -6,26 +6,10 @@ import math
 from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
+from scripts.common.core_analysis.stats import compute_percentile as compute_percentile
+from scripts.common.core_analysis.stats import rms_annualized_vol as rms_annualized_vol
 from scripts.common.parsing import clean_text, parse_float
 from scripts.common.protocols import HysteresisPolicy
-
-
-def compute_percentile(value: float, series: Sequence[float]) -> float | None:
-    """Return empirical percentile in [0.0, 100.0], or None if series is empty."""
-    if not series:
-        return None
-    below = sum(1 for x in series if x <= value)
-    return round((below / len(series)) * 100.0, 1)
-
-
-def rms_annualized_vol(window_lrs: Sequence[float], *, decimals: int = 2) -> float | None:
-    """Compute annualized RMS volatility (%) from daily log returns."""
-    if not window_lrs:
-        return None
-    return round(
-        math.sqrt(sum(r * r for r in window_lrs) / len(window_lrs)) * math.sqrt(252.0) * 100.0,
-        decimals,
-    )
 
 
 def compute_ohlcv_core(
@@ -92,39 +76,6 @@ def compute_ohlcv_core(
         "rv_63d": rv_63d,
         "gap_vol_ratio": gap_vol_ratio,
         "rms_ann": _rms_ann,
-    }
-
-
-def parse_tauric_move_bars(payload: Any) -> dict[str, Any]:
-    """Validate and summarize Tauric /v1/series/us.volatility_index.move/history bars."""
-    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
-        raise ValueError("Tauric MOVE payload missing data list")
-    pts: list[tuple[str, float]] = []
-    for bar in payload["data"]:
-        if not isinstance(bar, dict):
-            continue
-        d = str(bar.get("date") or "").strip()
-        c = parse_float(bar.get("close"), strip_tokens=(",", "$", "%"))
-        if d and c is not None and c > 0:
-            pts.append((d, c))
-    if not pts:
-        raise ValueError("Tauric MOVE payload contained 0 valid bars")
-    pts.sort(key=lambda x: x[0])
-    vals = [v for _, v in pts]
-    last_date, spot = pts[-1]
-    prev_1w = vals[-6] if len(vals) >= 6 else (vals[0] if len(vals) > 1 else None)
-    prev_1m = vals[-22] if len(vals) >= 22 else (vals[0] if len(vals) > 1 else None)
-    chg_1w = round(spot - prev_1w, 2) if prev_1w is not None else None
-    chg_1m = round(spot - prev_1m, 2) if prev_1m is not None else None
-    pct_60d = compute_percentile(spot, vals) if len(vals) >= 5 else None
-    return {
-        "date": last_date,
-        "spot": round(spot, 2),
-        "chg_1w": chg_1w,
-        "chg_1m": chg_1m,
-        "pct_60d": pct_60d,
-        "bars": len(pts),
-        "pts": pts,
     }
 
 

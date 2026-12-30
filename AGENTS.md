@@ -39,7 +39,7 @@ When writing or reviewing any Gemini API code in this repository:
 uv sync --frozen
 
 # Python syntax, lint, type checks & tests
-uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/ops/*.py
+uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/common/core_analysis/*.py scripts/ops/*.py
 uv run ruff check scripts tests
 uv run mypy scripts/common scripts/ops
 uv run pytest -v

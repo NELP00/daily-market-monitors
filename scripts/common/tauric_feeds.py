@@ -16,6 +16,8 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from scripts.common.concurrency import run_parallel
+from scripts.common.core_analysis.move import MoveObservation, summarize_move
+from scripts.common.core_analysis.stats import calendar_delta
 from scripts.common.feed_state import make_feed_state
 from scripts.common.parsing import clean_text, parse_float
 from scripts.common.tauric import parse_tauric_http_error, tauric_http_get
@@ -102,25 +104,38 @@ def series_calendar_delta(
     target_days: int,
 ) -> float | None:
     """Compute value change relative to the observation closest to ``target_days`` within ``[min_days, max_days]``."""
-    if not series_bp or not ref_iso or ref_iso[:10] not in series_bp:
-        return None
-    cur_v = series_bp[ref_iso[:10]]
-    try:
-        ref_d = dt.date.fromisoformat(ref_iso[:10])
-    except ValueError:
-        return None
-    cands: list[tuple[int, float]] = []
-    for d_s, v in series_bp.items():
-        try:
-            delta = (ref_d - dt.date.fromisoformat(d_s[:10])).days
-        except ValueError:
+    return calendar_delta(series_bp, ref_iso, min_days, max_days, target_days, decimals=1)
+
+
+def tauric_move_observations(payload: Any) -> list[MoveObservation]:
+    """Validate and adapt Tauric /v1/series/us.volatility_index.move/history bars into canonical MoveObservations."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        raise ValueError("Tauric MOVE payload missing data list")
+    obs: list[MoveObservation] = []
+    for bar in payload["data"]:
+        if not isinstance(bar, dict):
             continue
-        if min_days <= delta <= max_days:
-            cands.append((abs(delta - target_days), v))
-    if not cands:
-        return None
-    cands.sort(key=lambda x: x[0])
-    return round(cur_v - cands[0][1], 1)
+        d = str(bar.get("date") or "").strip()
+        c = parse_float(bar.get("close"), strip_tokens=(",", "$", "%"))
+        if d and c is not None and c > 0:
+            obs.append(MoveObservation(date=d, level=c))
+    if not obs:
+        raise ValueError("Tauric MOVE payload contained 0 valid bars")
+    return obs
+
+
+def parse_tauric_move_bars(payload: Any) -> dict[str, Any]:
+    """Validate and summarize Tauric /v1/series/us.volatility_index.move/history bars."""
+    summary = summarize_move(tauric_move_observations(payload))
+    return {
+        "date": summary.date,
+        "spot": summary.spot,
+        "chg_1w": summary.chg_1w_bars,
+        "chg_1m": summary.chg_1m_bars,
+        "pct_60d": summary.pct_60d,
+        "bars": summary.bars,
+        "pts": list(summary.pts),
+    }
 
 
 def history_has_recent_oas(

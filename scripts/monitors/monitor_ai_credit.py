@@ -39,8 +39,9 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.analytics import parse_tauric_credit_ladder, parse_tauric_move_bars, replay_hysteresis_note
+from scripts.common.analytics import parse_tauric_credit_ladder, replay_hysteresis_note
 from scripts.common.concurrency import collect_feeds_parallel
+from scripts.common.core_analysis.move import summarize_move
 from scripts.common.csv_history import (
     find_prior_csv_value,
     load_csv_by_date,
@@ -76,7 +77,10 @@ from scripts.common.tauric_feeds import (
     parse_tauric_oas_observations as parse_tauric_oas_observations,
 )
 from scripts.common.tauric_feeds import (
-    series_calendar_delta as _series_calendar_delta,
+    series_calendar_delta as _series_calendar_delta,  # noqa: F401  # retained for test seam
+)
+from scripts.common.tauric_feeds import (
+    tauric_move_observations,
 )
 from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
 from scripts.monitors.ai_credit.render import (
@@ -2911,15 +2915,13 @@ def fetch_tauric_move(
         return None
     try:
         raw = tauric_http_get("/v1/series/us.volatility_index.move/history?interval=1d&limit=60", api_key, timeout=10)
-        parsed = parse_tauric_move_bars(json.loads(raw.decode("utf-8")))
-        pts = [(d[:10], v) for d, v in parsed["pts"]]
-        lat_d, lat_v = pts[-1]
+        summary = summarize_move(tauric_move_observations(json.loads(raw.decode("utf-8"))))
+        lat_d = summary.date[:10]
         age = _csv_row_age_days(lat_d, ref_date)
-        chg_1w = _series_calendar_delta(dict(pts), lat_d, 5, 10, 7)
         return {
             "date": lat_d,
-            "move": round(lat_v, 2),
-            "chg_1w": chg_1w,
+            "move": summary.spot,
+            "chg_1w": summary.chg_1w_calendar,
             "stale": bool(age is not None and age > TAURIC_OAS_MAX_AGE_DAYS),
         }
     except Exception as exc:

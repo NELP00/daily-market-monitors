@@ -22,7 +22,6 @@ from scripts.common.analytics import (
     compute_percentile,
     evaluate_hysteresis,
     parse_tauric_credit_ladder,
-    parse_tauric_move_bars,
     replay_hysteresis_note,
 )
 from scripts.common.concurrency import collect_feeds_parallel
@@ -88,6 +87,7 @@ from scripts.common.tauric_feeds import (
     fetch_tauric_options_bundle,
     fetch_tauric_security_enrichment,
     history_has_recent_oas,
+    parse_tauric_move_bars,
     parse_tauric_oas_observations,
     series_calendar_delta,
 )

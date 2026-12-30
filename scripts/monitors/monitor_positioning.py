@@ -58,11 +58,11 @@ if str(_REPO_ROOT) not in sys.path:
 from scripts.common.analytics import (
     compute_ohlcv_core,
     parse_tauric_credit_ladder,
-    parse_tauric_move_bars,
     replay_hysteresis_note,
 )
 from scripts.common.analytics import compute_percentile as _common_compute_percentile
 from scripts.common.concurrency import collect_feeds_parallel, run_parallel
+from scripts.common.core_analysis.move import MoveRegime, classify_move_regime
 from scripts.common.csv_history import load_csv_by_date, upsert_csv_rows
 from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
@@ -82,6 +82,7 @@ from scripts.common.tauric_feeds import (
     fetch_tauric_credit_ladder,
     fetch_tauric_ohlcv_series,
     fetch_tauric_options_bundle,
+    parse_tauric_move_bars,
 )
 from scripts.common.time_utils import HKT, iso_date_age_days
 from scripts.common.time_utils import us_market_date as _common_us_market_date
@@ -1706,18 +1707,19 @@ def tauric_http_get(path: str, api_key: str, timeout: int = 18) -> bytes:
     return _common_tauric_http_get(path, api_key, timeout=timeout, max_bytes=TAURIC_MAX_BYTES)
 
 
+MOVE_REGIME_TEXT: dict[MoveRegime, str] = {
+    MoveRegime.ACUTE: "**ACUTE BOND-VOL STRESS (`MOVE ≥ 120`)** — risk-parity de-leveraging & MBS widening active",
+    MoveRegime.ELEVATED: "**ELEVATED BOND VOL (`MOVE 100–120`)** — risk-parity / duration headwind",
+    MoveRegime.MODERATE: "Moderate rates volatility (`MOVE 85–100`)",
+    MoveRegime.CONTAINED: "Contained rates volatility (`MOVE < 85`) — supportive for risk-parity carry",
+}
+
+
 def parse_tauric_move_history(payload: Any) -> dict[str, Any]:
     """Parse Tauric /v1/series/us.volatility_index.move/history daily bars into MOVE risk metrics."""
     parsed = parse_tauric_move_bars(payload)
     spot = parsed["spot"]
-    if spot >= 120.0:
-        regime_read = "**ACUTE BOND-VOL STRESS (`MOVE ≥ 120`)** — risk-parity de-leveraging & MBS widening active"
-    elif spot >= 100.0:
-        regime_read = "**ELEVATED BOND VOL (`MOVE 100–120`)** — risk-parity / duration headwind"
-    elif spot >= 85.0:
-        regime_read = "Moderate rates volatility (`MOVE 85–100`)"
-    else:
-        regime_read = "Contained rates volatility (`MOVE < 85`) — supportive for risk-parity carry"
+    regime_read = MOVE_REGIME_TEXT[classify_move_regime(spot)]
     return {
         "date": parsed["date"],
         "spot": spot,

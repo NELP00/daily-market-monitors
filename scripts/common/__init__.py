@@ -7,11 +7,20 @@ from scripts.common.analytics import (
     compute_percentile,
     evaluate_hysteresis,
     parse_tauric_credit_ladder,
-    parse_tauric_move_bars,
     replay_hysteresis_note,
     rms_annualized_vol,
 )
 from scripts.common.concurrency import collect_feeds_parallel, run_parallel
+from scripts.common.core_analysis.move import (
+    MOVE_REGIME_CUTOFFS,
+    MOVE_SERIES_ID,
+    MoveObservation,
+    MoveRegime,
+    MoveSummary,
+    classify_move_regime,
+    summarize_move,
+)
+from scripts.common.core_analysis.stats import calendar_delta
 from scripts.common.csv_history import (
     find_prior_csv_value,
     load_csv_by_date,
@@ -95,8 +104,10 @@ from scripts.common.tauric_feeds import (
     fetch_tauric_options_bundle,
     fetch_tauric_security_enrichment,
     history_has_recent_oas,
+    parse_tauric_move_bars,
     parse_tauric_oas_observations,
     series_calendar_delta,
+    tauric_move_observations,
 )
 from scripts.common.tauric_rate_limit import (
     TAURIC_RATE_LIMIT_MAX_CALLS,
@@ -116,6 +127,8 @@ from scripts.common.time_utils import HKT, US_EASTERN_TZ_NAME, format_hkt_timest
 __all__ = [
     "DEFAULT_USER_AGENT",
     "HKT",
+    "MOVE_REGIME_CUTOFFS",
+    "MOVE_SERIES_ID",
     "TAURIC_BASE_URL",
     "TAURIC_DEFAULT_CACHE_TTL_SEC",
     "TAURIC_DEFAULT_OHLCV_LIMIT",
@@ -134,6 +147,9 @@ __all__ = [
     "HysteresisPolicy",
     "IssueTracker",
     "MonitorStage",
+    "MoveObservation",
+    "MoveRegime",
+    "MoveSummary",
     "ReportIndexEntry",
     "ReportPublisher",
     "RssEntry",
@@ -146,8 +162,10 @@ __all__ = [
     "WatchlistItem",
     "build_finviz_screener_url",
     "build_google_news_rss_url",
+    "calendar_delta",
     "canonicalize_tauric_cache_key",
     "classify_fetch_error",
+    "classify_move_regime",
     "clean_text",
     "close_http_client",
     "collect_feeds_parallel",
@@ -210,9 +228,11 @@ __all__ = [
     "safe_median",
     "send_webhook",
     "series_calendar_delta",
+    "summarize_move",
     "svg_escape",
     "tauric_http_get",
     "tauric_http_post",
+    "tauric_move_observations",
     "upsert_csv_rows",
     "us_market_date",
     "write_csv_rows",

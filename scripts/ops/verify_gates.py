@@ -504,6 +504,12 @@ def gate_architecture_and_docs(root: Path) -> list[Finding]:
             continue
         for msg in _layer0_import_violations(mod_path):
             findings.append((FAIL, f"scripts/common/{mod_name}: {msg}"))
+    core_analysis_dir = common_dir / "core_analysis"
+    if core_analysis_dir.exists():
+        for mod_path in sorted(core_analysis_dir.glob("*.py")):
+            rel = f"scripts/common/core_analysis/{mod_path.name}"
+            for msg in _layer0_import_violations(mod_path):
+                findings.append((FAIL, f"{rel}: {msg}"))
     for mod_stem in sorted(LAYER1_ADAPTER_MODULES):
         mod_path = common_dir / f"{mod_stem}.py"
         if not mod_path.exists():
