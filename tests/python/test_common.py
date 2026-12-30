@@ -57,6 +57,17 @@ from scripts.common.tauric import (
     tauric_http_get,
     tauric_http_post,
 )
+from scripts.common.tauric_feeds import (
+    TAURIC_DEFAULT_OHLCV_LIMIT,
+    extract_options_breakdown_totals,
+    fetch_tauric_credit_ladder,
+    fetch_tauric_ohlcv_series,
+    fetch_tauric_options_bundle,
+    fetch_tauric_security_enrichment,
+    history_has_recent_oas,
+    parse_tauric_oas_observations,
+    series_calendar_delta,
+)
 from scripts.common.time_utils import HKT, format_hkt_timestamp, iso_date_age_days, us_market_date
 from scripts.monitors import monitor_gpu_rent as mgr
 from scripts.ops.publish_report import publish_report
@@ -1049,6 +1060,185 @@ class TestCommonHelpers(unittest.TestCase):
             self.assertEqual(len(after_reset["timestamps"]), 6)
             self.assertEqual(get_tauric_run_stats(rate_path)["live_ok"], 0)
             self.assertEqual(format_tauric_run_stats(get_tauric_run_stats(rate_path)), "")
+
+    def test_tauric_feeds_shared_adapters(self) -> None:
+        # 1. fetch_tauric_ohlcv_series uses canonical limit=260 path, supports parse_fn & validates dict
+        seen_ohlcv: list[str] = []
+
+        def _get_ohlcv(path: str, api_key: str) -> bytes:
+            seen_ohlcv.append(path)
+            if "BAD" in path:
+                return b"[1,2,3]"
+            return b'{"data":[{"date":"2026-12-29","close":100.0}]}'
+
+        raw_p = fetch_tauric_ohlcv_series("spy", "k", tauric_get=_get_ohlcv)
+        self.assertEqual(raw_p["data"][0]["close"], 100.0)
+        parsed_p = fetch_tauric_ohlcv_series(
+            "SPY",
+            "k",
+            parse_fn=lambda p: {"n": len(p["data"])},
+            tauric_get=_get_ohlcv,
+        )
+        self.assertEqual(parsed_p, {"n": 1})
+        self.assertEqual(
+            seen_ohlcv,
+            [
+                f"/v1/securities/SPY/history?interval=1d&limit={TAURIC_DEFAULT_OHLCV_LIMIT}",
+                f"/v1/securities/SPY/history?interval=1d&limit={TAURIC_DEFAULT_OHLCV_LIMIT}",
+            ],
+        )
+        with self.assertRaises(ValueError):
+            fetch_tauric_ohlcv_series("BAD", "k", tauric_get=_get_ohlcv)
+
+        # 2. extract_options_breakdown_totals prefers explicit total_payload, else sums exp_rows
+        exp_rows = [
+            {"expiry": "2026-12-30", "volume": {"call": 10, "put": 5}, "open_interest": {"call": 100, "put": 80}},
+            {"expiry": "2027-01-02", "volume": {"call": 20, "put": 15}, "open_interest": {"call": 200, "put": 120}},
+        ]
+        self.assertEqual(extract_options_breakdown_totals(None, exp_rows), (50, 300, 200))
+        explicit_tot = {"data": [{"volume": {"call": 90, "put": 10}, "open_interest": {"call": 500, "put": 400}}]}
+        self.assertEqual(extract_options_breakdown_totals(explicit_tot, exp_rows), (100, 500, 400))
+
+        # 3. fetch_tauric_options_bundle: unpaginated two_expiry, paginated two_expiry, and nearest w/ chain error hook
+        with self.assertRaises(ValueError):
+            fetch_tauric_options_bundle("SPY", "k", chain_mode="invalid", tauric_get=lambda p, k: b"{}")
+
+        def _make_opt_getter(next_cursor: str | None, fail_chain: bool = False):
+            paths: list[str] = []
+
+            def _get(path: str, api_key: str) -> bytes:
+                paths.append(path)
+                if "by=expiry" in path:
+                    body: dict[str, object] = {"data": exp_rows}
+                    if next_cursor:
+                        body["next_cursor"] = next_cursor
+                    return json.dumps(body).encode("utf-8")
+                if "by=strike" in path:
+                    return b'{"data":[{"strike":100}]}'
+                if path.endswith("/options/breakdown"):
+                    return json.dumps(explicit_tot).encode("utf-8")
+                if "/options?" in path:
+                    if fail_chain:
+                        raise RuntimeError("chain timeout")
+                    return json.dumps({"path": path}).encode("utf-8")
+                raise AssertionError(f"unexpected options path: {path}")
+
+            return paths, _get
+
+        p_unpag, g_unpag = _make_opt_getter(None)
+        tot_u, _exp_u, _stk_u, ch_u = fetch_tauric_options_bundle("nvda", "k", chain_mode="two_expiry", tauric_get=g_unpag)
+        self.assertIsNone(tot_u)
+        self.assertEqual(len(ch_u), 2)
+        self.assertEqual(len(p_unpag), 4)  # expiry + strike + 2 chains (no ungrouped total)
+        self.assertFalse(any(p.endswith("/options/breakdown") for p in p_unpag))
+
+        p_pag, g_pag = _make_opt_getter("cur-2")
+        tot_p, _exp_p, _stk_p, ch_p = fetch_tauric_options_bundle("NVDA", "k", chain_mode="two_expiry", tauric_get=g_pag)
+        self.assertEqual(tot_p, explicit_tot)
+        self.assertEqual(len(ch_p), 2)
+        self.assertEqual(len(p_pag), 5)  # adds ungrouped total fallback
+        self.assertTrue(any(p.endswith("/options/breakdown") for p in p_pag))
+
+        chain_errs: list[str] = []
+        p_near, g_near = _make_opt_getter(None, fail_chain=True)
+        tot_n, _exp_n, _stk_n, ch_n = fetch_tauric_options_bundle(
+            "SPY",
+            "k",
+            chain_mode="nearest",
+            chain_limit=60,
+            tauric_get=g_near,
+            on_chain_error=lambda exc, lbl: chain_errs.append(f"{lbl}:{exc}"),
+        )
+        self.assertIsNone(tot_n)
+        self.assertEqual(ch_n, [None])
+        self.assertEqual(chain_errs, ["nearest:chain timeout"])
+        self.assertTrue(any("expiry=nearest&sort=moneyness&limit=60" in p for p in p_near))
+
+        # 4. fetch_tauric_credit_ladder + OAS helpers
+        obs_parsed = parse_tauric_oas_observations(
+            {"data": [{"period": {"end": "2026-12-22"}, "value": 1.15}, {"period": {"end": "2026-12-29"}, "value": 1.21}]}
+        )
+        self.assertEqual(obs_parsed, {"2026-12-22": 115.0, "2026-12-29": 121.0})
+        self.assertEqual(series_calendar_delta(obs_parsed, "2026-12-29", 5, 10, 7), 6.0)
+        fresh_csv = {
+            "2026-12-22": {"tauric_aa_oas_bp": "68", "tauric_bbb_oas_bp": "122", "tauric_b_oas_bp": "399", "tauric_ccc_oas_bp": "1341"},
+            "2026-12-28": {"tauric_aa_oas_bp": "68", "tauric_bbb_oas_bp": "121", "tauric_b_oas_bp": "393", "tauric_ccc_oas_bp": "1339"},
+        }
+        self.assertTrue(history_has_recent_oas(fresh_csv, "2026-12-29"))
+        self.assertFalse(history_has_recent_oas({"2026-12-22": fresh_csv["2026-12-22"]}, "2026-12-29"))
+
+        credit_paths: list[str] = []
+        obs_errs: list[str] = []
+
+        def _get_credit(path: str, api_key: str, **kwargs: object) -> bytes:
+            credit_paths.append(path)
+            if path == "/v1/markets/credit/spreads":
+                return b'{"ok":true}'
+            if "oas.ccc" in path:
+                raise RuntimeError("obs fail")
+            return json.dumps(
+                {"data": [{"period": {"end": "2026-12-22"}, "value": 1.0}, {"period": {"end": "2026-12-29"}, "value": 1.08}]}
+            ).encode("utf-8")
+
+        def _parse_credit(_payload: object) -> dict[str, object]:
+            return {
+                "date": "2026-12-29",
+                "tiers_bp": {"AA": 68.0, "BBB": 121.0, "BB": 215.0, "B": 393.0, "CCC": 1339.0},
+                "series_keys": {"AA": "oas.aa", "BBB": "oas.bbb", "BB": "oas.bb", "B": "oas.b", "CCC": "oas.ccc"},
+            }
+
+        c_nohist = fetch_tauric_credit_ladder("k", parse_fn=_parse_credit, fetch_history=False, tauric_get=_get_credit)
+        self.assertNotIn("history_bp", c_nohist)
+        self.assertEqual(credit_paths, ["/v1/markets/credit/spreads"])
+
+        credit_paths.clear()
+        c_skip = fetch_tauric_credit_ladder(
+            "k", parse_fn=_parse_credit, fetch_history=True, existing_history=fresh_csv, tauric_get=_get_credit
+        )
+        self.assertTrue(c_skip["csv_covered"])
+        self.assertEqual(c_skip["history_bp"], {})
+        self.assertEqual(credit_paths, ["/v1/markets/credit/spreads"])
+
+        credit_paths.clear()
+        c_bf = fetch_tauric_credit_ladder(
+            "k",
+            parse_fn=_parse_credit,
+            fetch_history=True,
+            existing_history=None,
+            tauric_get=_get_credit,
+            on_obs_error=lambda lbl, slug, exc: obs_errs.append(f"{lbl}:{slug}:{exc}"),
+        )
+        self.assertFalse(c_bf["csv_covered"])
+        self.assertEqual(len(credit_paths), 5)  # spreads + AA/BBB/B/CCC (never BB)
+        self.assertFalse(any("/oas.bb/" in p for p in credit_paths))
+        self.assertEqual(set(c_bf["history_bp"].keys()), {"AA", "BBB", "B"})
+        self.assertEqual(c_bf["chg_1w_bp"]["BBB"], 8.0)
+        self.assertEqual(obs_errs, ["CCC:oas.ccc:obs fail"])
+
+        # 5. fetch_tauric_security_enrichment supports subset include, dedup, single-key, error capture & rejects unknown
+        enr_paths: list[str] = []
+
+        def _get_enr(path: str, api_key: str) -> bytes:
+            enr_paths.append(path)
+            if path.endswith("/analyst"):
+                raise RuntimeError("boom")
+            return json.dumps({"path": path}).encode("utf-8")
+
+        enr = fetch_tauric_security_enrichment(
+            "nvda", "k", include=("digest", "analyst", "digest"), tauric_get=_get_enr
+        )
+        self.assertEqual(set(enr.keys()), {"digest", "analyst"})
+        self.assertEqual(len(enr_paths), 2)
+        self.assertEqual(enr["digest"][0], {"path": "/v1/securities/NVDA/digest"})
+        self.assertIsNone(enr["digest"][1])
+        self.assertIsNone(enr["analyst"][0])
+        self.assertIsInstance(enr["analyst"][1], RuntimeError)
+
+        enr_one = fetch_tauric_security_enrichment("nvda", "k", include=("calendar",), tauric_get=_get_enr)
+        self.assertEqual(enr_one["calendar"][0], {"path": "/v1/securities/NVDA/calendar"})
+        self.assertEqual(fetch_tauric_security_enrichment("nvda", "k", include=(), tauric_get=_get_enr), {})
+        with self.assertRaises(ValueError):
+            fetch_tauric_security_enrichment("nvda", "k", include=("unknown",), tauric_get=_get_enr)
 
 
 if __name__ == "__main__":

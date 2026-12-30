@@ -62,6 +62,18 @@ from scripts.common.svg import svg_escape as _common_svg_escape
 from scripts.common.tauric import TAURIC_MAX_BYTES
 from scripts.common.tauric import parse_tauric_http_error as _common_parse_tauric_http_error
 from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
+from scripts.common.tauric_feeds import (
+    TAURIC_OAS_HISTORY_COLS as _TAURIC_OAS_HISTORY_COLS,
+)
+from scripts.common.tauric_feeds import (
+    fetch_tauric_credit_ladder as _common_fetch_tauric_credit_ladder,
+)
+from scripts.common.tauric_feeds import (
+    parse_tauric_oas_observations as parse_tauric_oas_observations,
+)
+from scripts.common.tauric_feeds import (
+    series_calendar_delta as _series_calendar_delta,
+)
 from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
 
 USER_AGENT = (
@@ -3049,25 +3061,6 @@ def tauric_http_get(
     )
 
 
-def parse_tauric_oas_observations(payload: Any) -> Dict[str, float]:
-    """Parse Tauric /v1/series/{slug}/observations into date -> OAS (bp)."""
-    if not isinstance(payload, dict):
-        return {}
-    rows = payload.get("data")
-    if not isinstance(rows, list):
-        return {}
-    out: Dict[str, float] = {}
-    for item in rows:
-        if not isinstance(item, dict):
-            continue
-        period = item.get("period")
-        end_s = _clean_text(period.get("end")) if isinstance(period, dict) else ""
-        val = item.get("value")
-        if end_s and isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
-            out[end_s[:10]] = round(float(val) * 100.0, 1)
-    return out
-
-
 def parse_tauric_credit_spreads(payload: Any) -> Dict[str, Any]:
     """Validate and normalize Tauric /v1/markets/credit/spreads (AAA-CCC OAS in bps)."""
     tiers_bp, series_keys, latest_date = parse_tauric_credit_ladder(
@@ -3094,69 +3087,6 @@ def parse_tauric_credit_spreads(payload: Any) -> Dict[str, Any]:
     }
 
 
-def _series_calendar_delta(series_bp: Dict[str, float], ref_iso: str, min_days: int, max_days: int, target_days: int) -> Optional[float]:
-    if not series_bp or not ref_iso or ref_iso[:10] not in series_bp:
-        return None
-    cur_v = series_bp[ref_iso[:10]]
-    try:
-        ref_d = dt.date.fromisoformat(ref_iso[:10])
-    except ValueError:
-        return None
-    cands: List[Tuple[int, float]] = []
-    for d_s, v in series_bp.items():
-        try:
-            delta = (ref_d - dt.date.fromisoformat(d_s[:10])).days
-        except ValueError:
-            continue
-        if min_days <= delta <= max_days:
-            cands.append((abs(delta - target_days), v))
-    if not cands:
-        return None
-    cands.sort(key=lambda x: x[0])
-    return round(cur_v - cands[0][1], 1)
-
-
-_TAURIC_OAS_HISTORY_COLS: Tuple[Tuple[str, str], ...] = (
-    ("AA", "tauric_aa_oas_bp"),
-    ("BBB", "tauric_bbb_oas_bp"),
-    ("B", "tauric_b_oas_bp"),
-    ("CCC", "tauric_ccc_oas_bp"),
-)
-
-
-def _history_has_recent_oas(
-    existing_history: Optional[Dict[str, Dict[str, str]]],
-    oas_date: str,
-    *,
-    max_gap_days: int = 4,
-) -> bool:
-    """Return True if local CSV history already covers all 4 tracked OAS tiers with a 5-10d 1W anchor and no >4d gap."""
-    if not existing_history or not oas_date:
-        return False
-    try:
-        lat_d = dt.date.fromisoformat(oas_date[:10])
-    except ValueError:
-        return False
-    for _, col in _TAURIC_OAS_HISTORY_COLS:
-        valid_dates: List[dt.date] = []
-        for d_s, row in existing_history.items():
-            if not isinstance(row, dict) or parse_float(row.get(col)) is None:
-                continue
-            try:
-                d_obj = dt.date.fromisoformat(d_s[:10])
-            except ValueError:
-                continue
-            if d_obj <= lat_d:
-                valid_dates.append(d_obj)
-        if not valid_dates:
-            return False
-        has_wow_anchor = any(5 <= (lat_d - d_obj).days <= 10 for d_obj in valid_dates)
-        latest_gap = (lat_d - max(valid_dates)).days
-        if not has_wow_anchor or latest_gap > max_gap_days:
-            return False
-    return True
-
-
 def fetch_tauric_credit_spreads(
     api_key: str,
     *,
@@ -3176,51 +3106,29 @@ def fetch_tauric_credit_spreads(
             )
         return None
     try:
-        payload = json.loads(tauric_http_get("/v1/markets/credit/spreads", api_key).decode("utf-8"))
-        parsed = parse_tauric_credit_spreads(payload)
+        parsed = _common_fetch_tauric_credit_ladder(
+            api_key,
+            parse_fn=parse_tauric_credit_spreads,
+            fetch_history=fetch_history,
+            existing_history=existing_history,
+            history_limit=35,
+            history_cols=_TAURIC_OAS_HISTORY_COLS,
+            obs_timeout=10,
+            tauric_get=tauric_http_get,
+            on_obs_error=lambda lbl, slug, exc: print(
+                f"[warn] Tauric OAS history fetch failed for {lbl} ({slug}): {exc}",
+                file=sys.stderr,
+            ),
+        )
         age = _csv_row_age_days(parsed.get("date", ""), ref_date)
         stale = bool(age is not None and age > TAURIC_OAS_MAX_AGE_DAYS)
         parsed["age_days"] = age
         parsed["stale"] = stale
 
-        # Backfill-only 35-day daily OAS history (AA/BBB/B/CCC); skipped when local CSV already has fresh 1W anchors
-        history_bp: Dict[str, Dict[str, float]] = {}
-        chg_1w_bp: Dict[str, Optional[float]] = {}
-        chg_1m_bp: Dict[str, Optional[float]] = {}
-        oas_d = parsed.get("date", "")
-        csv_covered = bool(fetch_history and _history_has_recent_oas(existing_history, oas_d))
-        if fetch_history and not csv_covered:
-            s_keys = parsed.get("series_keys") or {}
-
-            def _fetch_one_obs(lbl: str, slug: str) -> Optional[Dict[str, float]]:
-                try:
-                    obs_raw = tauric_http_get(
-                        f"/v1/series/{urllib.parse.quote(slug)}/observations?limit=35",
-                        api_key,
-                        timeout=10,
-                    )
-                    return parse_tauric_oas_observations(json.loads(obs_raw.decode("utf-8")))
-                except Exception as exc:
-                    print(f"[warn] Tauric OAS history fetch failed for {lbl} ({slug}): {exc}", file=sys.stderr)
-                    return None
-
-            obs_tasks = {
-                lbl: (lambda l_val=lbl, s_val=s_keys[lbl]: _fetch_one_obs(l_val, s_val))
-                for lbl, _ in _TAURIC_OAS_HISTORY_COLS
-                if s_keys.get(lbl)
-            }
-            if obs_tasks:
-                obs_results = run_parallel(obs_tasks, max_workers=min(4, len(obs_tasks)))
-                for lbl, obs_map in obs_results.items():
-                    if obs_map:
-                        history_bp[lbl] = obs_map
-                        latest_obs_d = max(obs_map.keys())
-                        ref_obs_d = oas_d if oas_d in obs_map else latest_obs_d
-                        chg_1w_bp[lbl] = _series_calendar_delta(obs_map, ref_obs_d, 5, 10, 7)
-                        chg_1m_bp[lbl] = _series_calendar_delta(obs_map, ref_obs_d, 22, 36, 30)
-        parsed["history_bp"] = history_bp
-        parsed["chg_1w_bp"] = chg_1w_bp
-        parsed["chg_1m_bp"] = chg_1m_bp
+        history_bp: Dict[str, Dict[str, float]] = parsed.setdefault("history_bp", {})
+        parsed.setdefault("chg_1w_bp", {})
+        parsed.setdefault("chg_1m_bp", {})
+        csv_covered = bool(parsed.pop("csv_covered", False))
 
         if feed_states is not None:
             tiers = parsed["tiers_bp"]

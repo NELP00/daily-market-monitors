@@ -74,6 +74,13 @@ from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.svg import render_svg_document
 from scripts.common.tauric import TAURIC_MAX_BYTES, fetch_tauric_move_series, parse_tauric_http_error
 from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
+from scripts.common.tauric_feeds import (
+    TAURIC_DEFAULT_OHLCV_LIMIT,
+    extract_options_breakdown_totals,
+    fetch_tauric_credit_ladder,
+    fetch_tauric_ohlcv_series,
+    fetch_tauric_options_bundle,
+)
 from scripts.common.time_utils import HKT, iso_date_age_days
 from scripts.common.time_utils import us_market_date as _common_us_market_date
 
@@ -1777,8 +1784,12 @@ def fetch_tauric_credit_spreads(
             )
         return None
     try:
-        payload = json.loads(tauric_http_get("/v1/markets/credit/spreads", api_key).decode("utf-8"))
-        cs = parse_tauric_credit_spreads(payload)
+        cs = fetch_tauric_credit_ladder(
+            api_key,
+            parse_fn=parse_tauric_credit_spreads,
+            fetch_history=False,
+            tauric_get=tauric_http_get,
+        )
         if feed_states is not None:
             feed_states["tauric_credit_oas"] = make_feed_state(
                 "Tauric (`Corporate OAS Ladder`)",
@@ -1949,8 +1960,11 @@ def fetch_tauric_etf_history(
     latest_date = ""
     def _fetch_one(tk: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]], tuple[str, bool] | None]:
         try:
-            payload = json.loads(
-                tauric_http_get(f"/v1/securities/{urllib.parse.quote(tk)}/history?interval=1d&limit=260", api_key).decode("utf-8")
+            payload = fetch_tauric_ohlcv_series(
+                tk,
+                api_key,
+                limit=TAURIC_DEFAULT_OHLCV_LIMIT,
+                tauric_get=tauric_http_get,
             )
             return parse_tauric_ohlcv_bars(payload), (payload.get("data") or []), None
         except Exception as exc:
@@ -2019,24 +2033,7 @@ def parse_tauric_options_positioning(
     exp_rows.sort(key=lambda r: str(r.get("expiry") or ""))
 
     # Total volume & OI across all expiries (prefer explicit total_payload if supplied, else sum expiry rows)
-    tot_vol = 0
-    tot_call_oi = 0
-    tot_put_oi = 0
-    if isinstance(total_payload, dict) and isinstance(total_payload.get("data"), list) and total_payload["data"]:
-        trow = total_payload["data"][0]
-        if isinstance(trow, dict):
-            vobj = trow.get("volume") if isinstance(trow.get("volume"), dict) else {}
-            oobj = trow.get("open_interest") if isinstance(trow.get("open_interest"), dict) else {}
-            tot_vol = int(_parse_float(vobj.get("call")) or 0) + int(_parse_float(vobj.get("put")) or 0)
-            tot_call_oi = int(_parse_float(oobj.get("call")) or 0)
-            tot_put_oi = int(_parse_float(oobj.get("put")) or 0)
-    else:
-        for erow in exp_rows:
-            vobj = erow.get("volume") if isinstance(erow.get("volume"), dict) else {}
-            oobj = erow.get("open_interest") if isinstance(erow.get("open_interest"), dict) else {}
-            tot_vol += int(_parse_float(vobj.get("call")) or 0) + int(_parse_float(vobj.get("put")) or 0)
-            tot_call_oi += int(_parse_float(oobj.get("call")) or 0)
-            tot_put_oi += int(_parse_float(oobj.get("put")) or 0)
+    tot_vol, tot_call_oi, tot_put_oi = extract_options_breakdown_totals(total_payload, exp_rows)
 
     nearest = exp_rows[0] if exp_rows else {}
     near_exp = str(nearest.get("expiry") or "").strip()
@@ -2131,51 +2128,23 @@ def fetch_tauric_options_positioning(
 
     def _fetch_one(sym: str) -> tuple[dict[str, Any] | None, tuple[str, bool] | None]:
         try:
-            q_sym = urllib.parse.quote(sym)
-            # Round-trip 1: by=expiry yields exact totals when unpaginated and fails fast on unsupported symbols.
-            exp_p = json.loads(
-                tauric_http_get(f"/v1/securities/{q_sym}/options/breakdown?by=expiry&limit=50", api_key).decode("utf-8")
-            )
-
-            def _fetch_near() -> Any:
-                try:
-                    return json.loads(
-                        tauric_http_get(
-                            f"/v1/securities/{q_sym}/options?expiry=nearest&sort=moneyness&limit=60",
-                            api_key,
-                        ).decode("utf-8")
-                    )
-                except Exception as exc_near:
-                    print(f"[warn] Tauric near-expiry Greeks unavailable ({sym}): {exc_near}", file=sys.stderr)
-                    return None
-
-            def _fetch_total() -> Any:
-                try:
-                    return json.loads(
-                        tauric_http_get(f"/v1/securities/{q_sym}/options/breakdown", api_key).decode("utf-8")
-                    )
-                except Exception:
-                    return None
-
-            sub_tasks: dict[str, Any] = {
-                "strike": lambda: json.loads(
-                    tauric_http_get(
-                        f"/v1/securities/{q_sym}/options/breakdown?by=strike&sort=open_interest&limit=30",
-                        api_key,
-                    ).decode("utf-8")
+            tot_p, exp_p, stk_p, chains = fetch_tauric_options_bundle(
+                sym,
+                api_key,
+                chain_mode="nearest",
+                chain_limit=60,
+                tauric_get=tauric_http_get,
+                on_chain_error=lambda exc_near, _lbl, s=sym: print(
+                    f"[warn] Tauric near-expiry Greeks unavailable ({s}): {exc_near}",
+                    file=sys.stderr,
                 ),
-                "near": _fetch_near,
-            }
-            if exp_p.get("next_cursor"):
-                sub_tasks["total"] = _fetch_total
-
-            sub_res = run_parallel(sub_tasks, max_workers=len(sub_tasks))
+            )
             parsed = parse_tauric_options_positioning(
                 sym,
-                sub_res.get("total"),
+                tot_p,
                 exp_p,
-                sub_res["strike"],
-                sub_res.get("near"),
+                stk_p,
+                chains[0] if chains else None,
             )
             return parsed, None
         except Exception as exc:

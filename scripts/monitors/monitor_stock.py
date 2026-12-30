@@ -52,6 +52,13 @@ from scripts.common.parsing import safe_median
 from scripts.common.tauric import TAURIC_MAX_BYTES
 from scripts.common.tauric import parse_tauric_http_error as _common_parse_tauric_http_error
 from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
+from scripts.common.tauric_feeds import (
+    TAURIC_DEFAULT_OHLCV_LIMIT,
+    extract_options_breakdown_totals,
+    fetch_tauric_ohlcv_series,
+    fetch_tauric_options_bundle,
+    fetch_tauric_security_enrichment,
+)
 from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
 
 USER_AGENT = (
@@ -2732,12 +2739,14 @@ def fetch_tauric_ohlcv(
     """Fetch 260D split/dividend-adjusted daily OHLCV bars from Tauric API (with optional $0 Yahoo chart fallback)."""
     tauric_err: tuple[str, bool] | None = None
     if api_key:
-        sym = urllib.parse.quote(ticker.strip().upper())
         try:
-            payload = json.loads(
-                tauric_http_get(f"/v1/securities/{sym}/history?interval=1d&limit={int(limit)}", api_key).decode("utf-8")
+            res = fetch_tauric_ohlcv_series(
+                ticker,
+                api_key,
+                limit=limit,
+                parse_fn=parse_tauric_ohlcv_history,
+                tauric_get=tauric_http_get,
             )
-            res = parse_tauric_ohlcv_history(payload)
             if feed_states is not None:
                 rv_s = f" · C2C 21D RV {res['rv_21d']:.1f}%" if res.get("rv_21d") is not None else ""
                 feed_states["tauric_ohlcv"] = make_feed_state(
@@ -2803,7 +2812,7 @@ def fetch_benchmark_ohlcv_series(
     api_key: str = "",
     *,
     ref_date: dt.date | None = None,
-    limit: int = 260,
+    limit: int = TAURIC_DEFAULT_OHLCV_LIMIT,
     feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, list[tuple[str, float]]]:
     """Fetch daily close series for factor-beta benchmarks (SPY + primary theme ETF), cached per day in /tmp."""
@@ -2823,13 +2832,13 @@ def fetch_benchmark_ohlcv_series(
         series: list[tuple[str, float]] = []
         if api_key:
             try:
-                payload = json.loads(
-                    tauric_http_get(
-                        f"/v1/securities/{urllib.parse.quote(sym)}/history?interval=1d&limit={int(limit)}",
-                        api_key,
-                    ).decode("utf-8")
+                parsed = fetch_tauric_ohlcv_series(
+                    sym,
+                    api_key,
+                    limit=limit,
+                    parse_fn=parse_tauric_ohlcv_history,
+                    tauric_get=tauric_http_get,
                 )
-                parsed = parse_tauric_ohlcv_history(payload)
                 series = parsed.get("close_series") or []
             except Exception as exc:
                 errors.append(_classify_fetch_error(exc))
@@ -4965,22 +4974,7 @@ def parse_tauric_options_positioning(
     exp_rows = [r for r in (expiry_payload.get("data") or []) if isinstance(r, dict) and r.get("expiry")]
     exp_rows.sort(key=lambda r: str(r.get("expiry") or ""))
 
-    tot_vol = tot_call_oi = tot_put_oi = 0
-    if isinstance(total_payload, dict) and isinstance(total_payload.get("data"), list) and total_payload["data"]:
-        trow = total_payload["data"][0]
-        if isinstance(trow, dict):
-            vobj = trow.get("volume") if isinstance(trow.get("volume"), dict) else {}
-            oobj = trow.get("open_interest") if isinstance(trow.get("open_interest"), dict) else {}
-            tot_vol = int(_parse_float(vobj.get("call")) or 0) + int(_parse_float(vobj.get("put")) or 0)
-            tot_call_oi = int(_parse_float(oobj.get("call")) or 0)
-            tot_put_oi = int(_parse_float(oobj.get("put")) or 0)
-    else:
-        for erow in exp_rows:
-            vobj = erow.get("volume") if isinstance(erow.get("volume"), dict) else {}
-            oobj = erow.get("open_interest") if isinstance(erow.get("open_interest"), dict) else {}
-            tot_vol += int(_parse_float(vobj.get("call")) or 0) + int(_parse_float(vobj.get("put")) or 0)
-            tot_call_oi += int(_parse_float(oobj.get("call")) or 0)
-            tot_put_oi += int(_parse_float(oobj.get("put")) or 0)
+    tot_vol, tot_call_oi, tot_put_oi = extract_options_breakdown_totals(total_payload, exp_rows)
 
     nearest = exp_rows[0] if exp_rows else {}
     near_exp = _clean_text(nearest.get("expiry"))
@@ -5080,56 +5074,16 @@ def fetch_tauric_options(
                 retryable=False,
             )
         return None
-    sym = urllib.parse.quote(ticker.strip().upper())
     try:
-        # Round-trip 1: by=expiry fails fast in 1 call on unsupported tickers and yields exact totals when unpaginated.
-        exp_p = json.loads(
-            tauric_http_get(f"/v1/securities/{sym}/options/breakdown?by=expiry&limit=50", api_key).decode("utf-8")
+        tot_p, exp_p, stk_p, chains = fetch_tauric_options_bundle(
+            ticker,
+            api_key,
+            chain_mode="two_expiry",
+            chain_limit=100,
+            tauric_get=tauric_http_get,
         )
-        exp_dates = sorted(
-            str(r.get("expiry") or "") for r in (exp_p.get("data") or []) if isinstance(r, dict) and r.get("expiry")
-        )
-
-        def _fetch_opt_chain(exp_date: str) -> Any:
-            try:
-                return json.loads(
-                    tauric_http_get(
-                        f"/v1/securities/{sym}/options?expiry={urllib.parse.quote(exp_date)}&limit=100",
-                        api_key,
-                    ).decode("utf-8")
-                )
-            except Exception:
-                return None
-
-        def _fetch_opt_total() -> Any:
-            try:
-                return json.loads(tauric_http_get(f"/v1/securities/{sym}/options/breakdown", api_key).decode("utf-8"))
-            except Exception:
-                return None
-
-        # Round-trip 2: fetch strike OI walls + nearest 2 expiry chains (and total fallback only if expiry page truncated) in parallel.
-        sub_tasks: dict[str, Any] = {
-            "strike": lambda: json.loads(
-                tauric_http_get(
-                    f"/v1/securities/{sym}/options/breakdown?by=strike&sort=open_interest&limit=30",
-                    api_key,
-                ).decode("utf-8")
-            ),
-        }
-        if exp_p.get("next_cursor"):
-            sub_tasks["total"] = _fetch_opt_total
-        if exp_dates:
-            d0 = exp_dates[0]
-            sub_tasks["front"] = lambda d=d0: _fetch_opt_chain(d)
-        if len(exp_dates) >= 2:
-            d1 = exp_dates[1]
-            sub_tasks["next"] = lambda d=d1: _fetch_opt_chain(d)
-
-        sub_res = run_parallel(sub_tasks, max_workers=len(sub_tasks))
-        stk_p = sub_res["strike"]
-        tot_p = sub_res.get("total")
-        front_ch = sub_res.get("front")
-        next_ch = sub_res.get("next")
+        front_ch = chains[0] if len(chains) >= 1 else None
+        next_ch = chains[1] if len(chains) >= 2 else None
 
         res = parse_tauric_options_positioning(
             ticker,
@@ -5422,6 +5376,19 @@ def parse_tauric_thesis(payload: Any) -> dict[str, Any]:
     }
 
 
+def _fetch_tauric_enrichment_payload(ticker: str, api_key: str, key: str) -> Any:
+    """Fetch a single Tauric security enrichment payload via the shared registry (ADR-03 mock-compatible)."""
+    payload, exc = fetch_tauric_security_enrichment(
+        ticker,
+        api_key,
+        include=(key,),
+        tauric_get=tauric_http_get,
+    )[key]
+    if exc is not None:
+        raise exc
+    return payload
+
+
 def fetch_tauric_digest(
     ticker: str,
     api_key: str,
@@ -5439,9 +5406,8 @@ def fetch_tauric_digest(
                 retryable=False,
             )
         return None
-    sym = urllib.parse.quote(ticker.strip().upper())
     try:
-        payload = json.loads(tauric_http_get(f"/v1/securities/{sym}/digest", api_key).decode("utf-8"))
+        payload = _fetch_tauric_enrichment_payload(ticker, api_key, "digest")
         digest = parse_tauric_digest(payload)
         as_of = digest.get("digest_date") or digest.get("generated_at", "")[:10] or "live"
         is_stale, age = _is_iso_date_stale(as_of, ref_date, 14)
@@ -5497,9 +5463,8 @@ def fetch_tauric_thesis(
                 retryable=False,
             )
         return None
-    sym = urllib.parse.quote(ticker.strip().upper())
     try:
-        payload = json.loads(tauric_http_get(f"/v1/securities/{sym}/thesis", api_key).decode("utf-8"))
+        payload = _fetch_tauric_enrichment_payload(ticker, api_key, "thesis")
         thesis = parse_tauric_thesis(payload)
         as_of = thesis.get("generated_at", "")[:10] or "live"
         is_stale, age = _is_iso_date_stale(as_of, ref_date, 30)
@@ -5607,9 +5572,8 @@ def fetch_tauric_analyst(
                 retryable=False,
             )
         return None
-    sym = urllib.parse.quote(ticker.strip().upper())
     try:
-        payload = json.loads(tauric_http_get(f"/v1/securities/{sym}/analyst", api_key).decode("utf-8"))
+        payload = _fetch_tauric_enrichment_payload(ticker, api_key, "analyst")
         data = parse_tauric_analyst(payload)
         if feed_states is not None:
             n_s = f"{data['num_analysts']} analysts" if data.get("num_analysts") else "consensus"
@@ -5682,9 +5646,8 @@ def fetch_tauric_calendar(
                 retryable=False,
             )
         return None
-    sym = urllib.parse.quote(ticker.strip().upper())
     try:
-        payload = json.loads(tauric_http_get(f"/v1/securities/{sym}/calendar", api_key).decode("utf-8"))
+        payload = _fetch_tauric_enrichment_payload(ticker, api_key, "calendar")
         cal = parse_tauric_calendar(payload)
         if feed_states is not None:
             feed_states["tauric_calendar"] = make_feed_state(
@@ -5751,9 +5714,8 @@ def fetch_tauric_research(
                 retryable=False,
             )
         return None
-    sym = urllib.parse.quote(ticker.strip().upper())
     try:
-        payload = json.loads(tauric_http_get(f"/v1/securities/{sym}/research", api_key).decode("utf-8"))
+        payload = _fetch_tauric_enrichment_payload(ticker, api_key, "research")
         res = parse_tauric_research(payload)
         as_of = res.get("prepared_for") or res.get("generated_at", "")[:10] or "live"
         is_stale, age = _is_iso_date_stale(as_of, ref_date, 30)

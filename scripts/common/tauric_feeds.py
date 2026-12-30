@@ -1,0 +1,364 @@
+"""Layer 1 shared Tauric dataset fetchers and canonical normalization helpers.
+
+Preserves ADR-03 thin monitor-level bindings: every transport function accepts
+an injectable ``tauric_get`` callable defaulting to ``tauric_http_get`` so
+monitor unit tests can continue patching ``mock.patch.object(mod, "tauric_http_get", ...)``.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import math
+import urllib.parse
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+from scripts.common.http import run_parallel
+from scripts.common.parsing import clean_text, parse_float
+from scripts.common.tauric import tauric_http_get
+
+TAURIC_DEFAULT_OHLCV_LIMIT = 260
+
+TAURIC_OAS_HISTORY_COLS: tuple[tuple[str, str], ...] = (
+    ("AA", "tauric_aa_oas_bp"),
+    ("BBB", "tauric_bbb_oas_bp"),
+    ("B", "tauric_b_oas_bp"),
+    ("CCC", "tauric_ccc_oas_bp"),
+)
+
+TAURIC_SECURITY_ENRICHMENT_ENDPOINTS: dict[str, str] = {
+    "digest": "/v1/securities/{symbol}/digest",
+    "thesis": "/v1/securities/{symbol}/thesis",
+    "analyst": "/v1/securities/{symbol}/analyst",
+    "calendar": "/v1/securities/{symbol}/calendar",
+    "research": "/v1/securities/{symbol}/research",
+}
+
+
+def _sum_breakdown_row(row: Mapping[str, Any]) -> tuple[int, int, int]:
+    raw_v = row.get("volume")
+    raw_o = row.get("open_interest")
+    vobj: Mapping[str, Any] = raw_v if isinstance(raw_v, Mapping) else {}
+    oobj: Mapping[str, Any] = raw_o if isinstance(raw_o, Mapping) else {}
+    vol = int(parse_float(vobj.get("call")) or 0) + int(parse_float(vobj.get("put")) or 0)
+    call_oi = int(parse_float(oobj.get("call")) or 0)
+    put_oi = int(parse_float(oobj.get("put")) or 0)
+    return vol, call_oi, put_oi
+
+
+def extract_options_breakdown_totals(
+    total_payload: Any,
+    exp_rows: Sequence[Mapping[str, Any]],
+) -> tuple[int, int, int]:
+    """Return (total_vol, total_call_oi, total_put_oi) across all expiries.
+
+    Prefers an explicit ungrouped ``total_payload`` when supplied (used as the
+    pagination fallback when ``by=expiry`` returns ``next_cursor``); otherwise
+    sums the unpaginated ``by=expiry`` rows exactly.
+    """
+    if isinstance(total_payload, dict) and isinstance(total_payload.get("data"), list) and total_payload["data"]:
+        trow = total_payload["data"][0]
+        if isinstance(trow, Mapping):
+            return _sum_breakdown_row(trow)
+
+    tot_vol = 0
+    tot_call_oi = 0
+    tot_put_oi = 0
+    for erow in exp_rows:
+        v, c_oi, p_oi = _sum_breakdown_row(erow)
+        tot_vol += v
+        tot_call_oi += c_oi
+        tot_put_oi += p_oi
+    return tot_vol, tot_call_oi, tot_put_oi
+
+
+def parse_tauric_oas_observations(payload: Any) -> dict[str, float]:
+    """Parse Tauric ``/v1/series/{slug}/observations`` into ``date -> OAS (bp)``."""
+    if not isinstance(payload, dict):
+        return {}
+    rows = payload.get("data")
+    if not isinstance(rows, list):
+        return {}
+    out: dict[str, float] = {}
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        period = item.get("period")
+        end_s = clean_text(period.get("end")) if isinstance(period, dict) else ""
+        val = item.get("value")
+        if end_s and isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+            out[end_s[:10]] = round(float(val) * 100.0, 1)
+    return out
+
+
+def series_calendar_delta(
+    series_bp: Mapping[str, float],
+    ref_iso: str,
+    min_days: int,
+    max_days: int,
+    target_days: int,
+) -> float | None:
+    """Compute value change relative to the observation closest to ``target_days`` within ``[min_days, max_days]``."""
+    if not series_bp or not ref_iso or ref_iso[:10] not in series_bp:
+        return None
+    cur_v = series_bp[ref_iso[:10]]
+    try:
+        ref_d = dt.date.fromisoformat(ref_iso[:10])
+    except ValueError:
+        return None
+    cands: list[tuple[int, float]] = []
+    for d_s, v in series_bp.items():
+        try:
+            delta = (ref_d - dt.date.fromisoformat(d_s[:10])).days
+        except ValueError:
+            continue
+        if min_days <= delta <= max_days:
+            cands.append((abs(delta - target_days), v))
+    if not cands:
+        return None
+    cands.sort(key=lambda x: x[0])
+    return round(cur_v - cands[0][1], 1)
+
+
+def history_has_recent_oas(
+    existing_history: Mapping[str, Mapping[str, Any]] | None,
+    oas_date: str,
+    *,
+    max_gap_days: int = 4,
+    cols: Sequence[tuple[str, str]] = TAURIC_OAS_HISTORY_COLS,
+) -> bool:
+    """Return True if local CSV history covers all tracked OAS tiers with a 5-10d 1W anchor and no >``max_gap_days`` gap."""
+    if not existing_history or not oas_date:
+        return False
+    try:
+        lat_d = dt.date.fromisoformat(oas_date[:10])
+    except ValueError:
+        return False
+    for _, col in cols:
+        valid_dates: list[dt.date] = []
+        for d_s, row in existing_history.items():
+            if not isinstance(row, Mapping) or parse_float(row.get(col)) is None:
+                continue
+            try:
+                d_obj = dt.date.fromisoformat(d_s[:10])
+            except ValueError:
+                continue
+            if d_obj <= lat_d:
+                valid_dates.append(d_obj)
+        if not valid_dates:
+            return False
+        has_wow_anchor = any(5 <= (lat_d - d_obj).days <= 10 for d_obj in valid_dates)
+        latest_gap = (lat_d - max(valid_dates)).days
+        if not has_wow_anchor or latest_gap > max_gap_days:
+            return False
+    return True
+
+
+def fetch_tauric_ohlcv_series(
+    symbol: str,
+    api_key: str,
+    *,
+    limit: int = TAURIC_DEFAULT_OHLCV_LIMIT,
+    parse_fn: Callable[[Any], dict[str, Any]] | None = None,
+    tauric_get: Callable[[str, str], bytes] = tauric_http_get,
+) -> dict[str, Any]:
+    """Fetch canonical daily OHLCV history for ``symbol`` (default ``limit=260`` for cross-monitor cache reuse).
+
+    Returns ``parse_fn(payload)`` when supplied, otherwise the validated raw JSON dict.
+    """
+    sym = symbol.strip().upper()
+    q_sym = urllib.parse.quote(sym)
+    raw = tauric_get(f"/v1/securities/{q_sym}/history?interval=1d&limit={int(limit)}", api_key)
+    payload = json.loads(raw.decode("utf-8"))
+    if parse_fn is not None:
+        return parse_fn(payload)
+    if not isinstance(payload, dict):
+        raise ValueError(f"Tauric OHLCV payload not a dict for {sym}")
+    return payload
+
+
+def fetch_tauric_options_bundle(
+    symbol: str,
+    api_key: str,
+    *,
+    chain_mode: str = "two_expiry",
+    chain_limit: int = 100,
+    expiry_limit: int = 50,
+    strike_limit: int = 30,
+    tauric_get: Callable[[str, str], bytes] = tauric_http_get,
+    on_chain_error: Callable[[Exception, str], None] | None = None,
+) -> tuple[Any, dict[str, Any], Any, list[Any]]:
+    """Fetch Tauric options breakdown + near-expiry chain(s) in 2 round-trips.
+
+    RTT 1 queries ``by=expiry`` to fail fast on unsupported symbols and yield exact totals
+    when unpaginated. RTT 2 fans out ``by=strike``, the requested chain(s), and an
+    ungrouped ``/options/breakdown`` fallback only when ``next_cursor`` is set.
+
+    Returns ``(total_payload, expiry_payload, strike_payload, chain_payloads)``.
+    """
+    if chain_mode not in ("two_expiry", "nearest"):
+        raise ValueError(f"Unsupported chain_mode: {chain_mode!r}")
+
+    sym = symbol.strip().upper()
+    q_sym = urllib.parse.quote(sym)
+
+    exp_p = json.loads(
+        tauric_get(f"/v1/securities/{q_sym}/options/breakdown?by=expiry&limit={int(expiry_limit)}", api_key).decode(
+            "utf-8"
+        )
+    )
+    if not isinstance(exp_p, dict):
+        raise ValueError(f"Tauric options expiry payload malformed for {sym}")
+
+    def _fetch_total() -> Any:
+        try:
+            return json.loads(tauric_get(f"/v1/securities/{q_sym}/options/breakdown", api_key).decode("utf-8"))
+        except Exception:
+            return None
+
+    def _fetch_chain(path: str, label: str) -> Any:
+        try:
+            return json.loads(tauric_get(path, api_key).decode("utf-8"))
+        except Exception as exc:
+            if on_chain_error is not None:
+                on_chain_error(exc, label)
+            return None
+
+    sub_tasks: dict[str, Callable[[], Any]] = {
+        "strike": lambda: json.loads(
+            tauric_get(
+                f"/v1/securities/{q_sym}/options/breakdown?by=strike&sort=open_interest&limit={int(strike_limit)}",
+                api_key,
+            ).decode("utf-8")
+        ),
+    }
+    if exp_p.get("next_cursor"):
+        sub_tasks["total"] = _fetch_total
+
+    def _make_chain_task(path: str, label: str) -> Callable[[], Any]:
+        return lambda: _fetch_chain(path, label)
+
+    if chain_mode == "nearest":
+        near_path = f"/v1/securities/{q_sym}/options?expiry=nearest&sort=moneyness&limit={int(chain_limit)}"
+        sub_tasks["near"] = _make_chain_task(near_path, "nearest")
+    else:
+        exp_dates = sorted(
+            str(r.get("expiry") or "") for r in (exp_p.get("data") or []) if isinstance(r, dict) and r.get("expiry")
+        )
+        if exp_dates:
+            d0 = exp_dates[0]
+            p0 = f"/v1/securities/{q_sym}/options?expiry={urllib.parse.quote(d0)}&limit={int(chain_limit)}"
+            sub_tasks["front"] = _make_chain_task(p0, d0)
+        if len(exp_dates) >= 2:
+            d1 = exp_dates[1]
+            p1 = f"/v1/securities/{q_sym}/options?expiry={urllib.parse.quote(d1)}&limit={int(chain_limit)}"
+            sub_tasks["next"] = _make_chain_task(p1, d1)
+
+    sub_res = run_parallel(sub_tasks, max_workers=len(sub_tasks))
+    chains = [sub_res.get("near")] if chain_mode == "nearest" else [sub_res.get("front"), sub_res.get("next")]
+    return sub_res.get("total"), exp_p, sub_res["strike"], chains
+
+
+def fetch_tauric_credit_ladder(
+    api_key: str,
+    *,
+    parse_fn: Callable[[Any], dict[str, Any]],
+    fetch_history: bool = True,
+    existing_history: Mapping[str, Mapping[str, Any]] | None = None,
+    history_limit: int = 35,
+    history_cols: Sequence[tuple[str, str]] = TAURIC_OAS_HISTORY_COLS,
+    obs_timeout: int | float | None = 10,
+    tauric_get: Callable[..., bytes] = tauric_http_get,
+    on_obs_error: Callable[[str, str, Exception], None] | None = None,
+) -> dict[str, Any]:
+    """Fetch corporate OAS rating ladder and optional backfill-only observation history (never ``BB`` by default)."""
+    payload = json.loads(tauric_get("/v1/markets/credit/spreads", api_key).decode("utf-8"))
+    parsed = parse_fn(payload)
+    if not fetch_history:
+        return parsed
+
+    history_bp: dict[str, dict[str, float]] = {}
+    chg_1w_bp: dict[str, float | None] = {}
+    chg_1m_bp: dict[str, float | None] = {}
+    oas_d = str(parsed.get("date") or "")
+    csv_covered = history_has_recent_oas(existing_history, oas_d, cols=history_cols)
+    if not csv_covered:
+        s_keys = parsed.get("series_keys") or {}
+
+        def _fetch_one_obs(lbl: str, slug: str) -> dict[str, float] | None:
+            path = f"/v1/series/{urllib.parse.quote(slug)}/observations?limit={int(history_limit)}"
+            try:
+                obs_raw = (
+                    tauric_get(path, api_key, timeout=obs_timeout)
+                    if obs_timeout is not None
+                    else tauric_get(path, api_key)
+                )
+                return parse_tauric_oas_observations(json.loads(obs_raw.decode("utf-8")))
+            except Exception as exc:
+                if on_obs_error is not None:
+                    on_obs_error(lbl, slug, exc)
+                return None
+
+        def _make_obs_task(lbl: str, slug: str) -> Callable[[], dict[str, float] | None]:
+            return lambda: _fetch_one_obs(lbl, slug)
+
+        obs_tasks: dict[str, Callable[[], dict[str, float] | None]] = {
+            lbl: _make_obs_task(lbl, s_keys[lbl])
+            for lbl, _ in history_cols
+            if s_keys.get(lbl)
+        }
+        if obs_tasks:
+            obs_results = run_parallel(obs_tasks, max_workers=min(4, len(obs_tasks)))
+            for lbl, obs_map in obs_results.items():
+                if obs_map:
+                    history_bp[lbl] = obs_map
+                    latest_obs_d = max(obs_map.keys())
+                    ref_obs_d = oas_d if oas_d in obs_map else latest_obs_d
+                    chg_1w_bp[lbl] = series_calendar_delta(obs_map, ref_obs_d, 5, 10, 7)
+                    chg_1m_bp[lbl] = series_calendar_delta(obs_map, ref_obs_d, 22, 36, 30)
+
+    parsed["history_bp"] = history_bp
+    parsed["chg_1w_bp"] = chg_1w_bp
+    parsed["chg_1m_bp"] = chg_1m_bp
+    parsed["csv_covered"] = csv_covered
+    return parsed
+
+
+def fetch_tauric_security_enrichment(
+    symbol: str,
+    api_key: str,
+    *,
+    include: Sequence[str] = ("digest", "thesis", "analyst", "calendar", "research"),
+    tauric_get: Callable[[str, str], bytes] = tauric_http_get,
+    max_workers: int = 4,
+) -> dict[str, tuple[Any | None, Exception | None]]:
+    """Fetch any subset of Tauric per-security enrichment endpoints in parallel.
+
+    Returns ``{key: (parsed_json_or_none, exception_or_none)}`` for each requested key.
+    """
+    keys: list[str] = []
+    for key in include:
+        if key not in TAURIC_SECURITY_ENRICHMENT_ENDPOINTS:
+            raise ValueError(
+                f"Unknown Tauric security enrichment key {key!r}; "
+                f"expected one of {sorted(TAURIC_SECURITY_ENRICHMENT_ENDPOINTS)}"
+            )
+        if key not in keys:
+            keys.append(key)
+    if not keys:
+        return {}
+
+    q_sym = urllib.parse.quote(symbol.strip().upper())
+
+    def _fetch_one(key: str) -> tuple[Any | None, Exception | None]:
+        path = TAURIC_SECURITY_ENRICHMENT_ENDPOINTS[key].format(symbol=q_sym)
+        try:
+            return json.loads(tauric_get(path, api_key).decode("utf-8")), None
+        except Exception as exc:
+            return None, exc
+
+    if len(keys) == 1:
+        k = keys[0]
+        return {k: _fetch_one(k)}
+    return run_parallel({k: (lambda key=k: _fetch_one(key)) for k in keys}, max_workers=max(1, min(max_workers, len(keys))))
