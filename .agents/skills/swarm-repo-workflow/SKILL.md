@@ -38,7 +38,7 @@ git pull --rebase --autostash origin main
 ```
 
 Before landing `/swarm` output to `main`, the `qa` worker (read-only) runs, in order:
-1. `uv sync --frozen && uv run python -m py_compile scripts/monitors/*.py scripts/common/*.py scripts/ops/*.py`
+1. `uv sync --frozen && uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/ops/*.py`
 2. `uv run ruff check scripts tests && uv run mypy scripts/common scripts/ops && uv run pytest -v`
 3. `python3 scripts/ops/verify_gates.py` — any `FAIL` blocks (it replaces the hand-run `.gitignore`/SVG/cron/secrets/dependency-policy greps).
 4. `node --check web/server.js && node --check web/app.js && node tests/web/check_summary_contract.js && node tests/web/test_portfolio_reconciliation.js`

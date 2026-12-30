@@ -24,13 +24,11 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
-import json
 import math
 import re
 import statistics
 import sys
 import time
-import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -52,8 +50,24 @@ from scripts.common.parsing import fmt_num, safe_median
 from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.protocols import HysteresisPolicy
 from scripts.common.rss import build_google_news_rss_url, parse_rss_feed
-from scripts.common.svg import render_svg_document
 from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
+from scripts.monitors.cybersecurity.render import (
+    CyberRenderDeps,
+    CyberReportContext,
+    render_cyber_markdown,
+)
+from scripts.monitors.cybersecurity.render import render_cyber_svg as render_cyber_svg
+from scripts.monitors.cybersecurity.threats import (
+    CyberThreatsDeps,
+    _normalize_sec,
+    _within,
+)
+from scripts.monitors.cybersecurity.threats import analyze_cisa_kev as analyze_cisa_kev
+from scripts.monitors.cybersecurity.threats import analyze_ransomware as analyze_ransomware
+from scripts.monitors.cybersecurity.threats import fetch_cisa_kev as _threats_fetch_cisa_kev
+from scripts.monitors.cybersecurity.threats import fetch_ransomware as _threats_fetch_ransomware
+from scripts.monitors.cybersecurity.threats import fetch_sec_cyber_filings as _threats_fetch_sec_cyber_filings
+from scripts.monitors.cybersecurity.threats import parse_sec_hits as parse_sec_hits
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -62,9 +76,6 @@ USER_AGENT = (
 SEC_USER_AGENT = "DailyMarketMonitors/1.0 (nelson@daily-market-monitors.local)"
 API_USER_AGENT = "DailyMarketMonitors/1.0 (+https://github.com/NELP00/daily-market-monitors)"
 
-CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
-SEC_EFTS_URL = "https://efts.sec.gov/LATEST/search-index"
-RANSOMWARE_MONTH_URL = "https://api.ransomware.live/v2/victims/{year}/{month:02d}"
 
 # Finviz custom view (v=152) column indices (exact 23 fields; Finviz truncates >~35 columns).
 # 144=enterpriseValue, 146=evSales.
@@ -97,39 +108,6 @@ CYBER_UNIVERSE: list[tuple[str, str, str]] = [
     ("QLYS", "Qualys", "Mid-Cap / Exposure"),
     ("TENB", "Tenable", "Mid-Cap / Exposure"),
 ]
-
-# KEV vendorProject regex -> (ticker tag, is covered by the 14-stock universe)
-TRACKED_VENDORS: list[tuple[str, str, bool]] = [
-    (r"palo alto", "PANW", True),
-    (r"fortinet", "FTNT", True),
-    (r"check point", "CHKP", True),
-    (r"crowdstrike", "CRWD", True),
-    (r"zscaler", "ZS", True),
-    (r"cloudflare", "NET", True),
-    (r"netskope", "NTSK", True),
-    (r"okta", "OKTA", True),
-    (r"sailpoint", "SAIL", True),
-    (r"rubrik", "RBRK", True),
-    (r"varonis", "VRNS", True),
-    (r"sentinelone", "S", True),
-    (r"qualys", "QLYS", True),
-    (r"tenable", "TENB", True),
-    (r"cisco", "CSCO", False),
-    (r"microsoft", "MSFT", False),
-    (r"^f5\b", "FFIV", False),
-    (r"juniper", "HPE (Juniper)", False),
-    (r"ivanti", "Ivanti (Private)", False),
-    (r"citrix", "Citrix (Private)", False),
-    (r"sonicwall", "SonicWall (Private)", False),
-    (r"vmware|broadcom", "AVGO (VMware)", False),
-]
-
-# Internet-facing perimeter vendors: exploitation waves here drive firewall-refresh / SASE-displacement narratives
-EDGE_VENDOR_RE = re.compile(
-    r"fortinet|palo alto|cisco|ivanti|citrix|sonicwall|^f5\b|juniper|check point|zyxel|watchguard|sophos|"
-    r"barracuda|array networks|versa|netscaler|pulse secure|forcepoint|sangfor",
-    re.I,
-)
 
 HISTORY_COLUMNS = [
     "date",
@@ -169,7 +147,6 @@ HISTORY_COLUMNS = [
 ]
 
 COMPS_HISTORY_COLUMNS = ["date", "ticker", "price", "fwd_pe", "fwd_eps", "ps", "ev_sales", "sales_qoq", "target", "recom"]
-RANSOM_CACHE_COLUMNS = ["month", "victims", "us_victims", "fetched_at"]
 
 NEWS_NOISE_RE = re.compile(
     r"\b(top \d+|career|careers|jobs?|salary|webinar|how to|guide|podcast|course|certification|"
@@ -210,19 +187,6 @@ def _median(vals: list[float]) -> float | None:
 
 def _f(v: float | None, spec: str = ".1f", suffix: str = "", dash: str = "—") -> str:
     return fmt_num(v, fmt=spec, suffix=suffix, default=dash)
-
-
-def _months_back(ref_date: dt.date, n: int) -> list[str]:
-    """Return n YYYY-MM keys ending at ref_date's month (oldest first)."""
-    out: list[str] = []
-    y, m = ref_date.year, ref_date.month
-    for _ in range(n):
-        out.append(f"{y:04d}-{m:02d}")
-        m -= 1
-        if m == 0:
-            m, y = 12, y - 1
-    out.reverse()
-    return out
 
 
 def _upsert_rows(path: Path, columns: list[str], rows_new: list[dict[str, Any]], key_cols: tuple[str, ...]) -> list[dict[str, str]]:
@@ -411,305 +375,29 @@ def etf_trigger_levels(rec: dict[str, str]) -> dict[str, float | None]:
 # --------------------------------------------------------------------------------------
 # 2. CISA KEV
 # --------------------------------------------------------------------------------------
-def _tracked_vendor(vendor: str) -> tuple[str, bool] | None:
-    vl = vendor.lower().strip()
-    for pattern, tag, covered in TRACKED_VENDORS:
-        if re.search(pattern, vl):
-            return tag, covered
-    return None
-
-
-def analyze_cisa_kev(vulns: list[dict[str, Any]], ref_date: dt.date) -> dict[str, Any]:
-    """KEV velocity (raw & batch-adjusted), fresh vs. backlog, edge share, ransomware & vendor attack surface.
-
-    Windows: 7D = last 7 days, 30D = last 30 days (inclusive of today). Baseline = trailing 12 *completed*
-    calendar months (current partial month excluded), scaled to a 30-day window.
-    """
-    months = _months_back(ref_date, 13)  # 12 completed + current
-    baseline_months = months[:-1]
-    monthly_counts = {mk: 0 for mk in months}
-    monthly_clusters: dict[str, set[tuple[str, str]]] = {mk: set() for mk in months}
-
-    v7: list[dict[str, Any]] = []
-    v30: list[dict[str, Any]] = []
-    surface: dict[str, dict[str, Any]] = {}
-
-    for v in vulns:
-        d_raw = str(v.get("dateAdded") or "")[:10]
-        try:
-            d_obj = dt.date.fromisoformat(d_raw)
-        except ValueError:
-            continue
-        delta = (ref_date - d_obj).days
-        vendor = str(v.get("vendorProject") or "Unknown").strip()
-        if 0 <= delta < 7:
-            v7.append(v)
-        if 0 <= delta < 30:
-            v30.append(v)
-        mk = d_raw[:7]
-        if mk in monthly_counts:
-            monthly_counts[mk] += 1
-            monthly_clusters[mk].add((d_raw, vendor.lower()))
-        tv = _tracked_vendor(vendor)
-        if tv and 0 <= delta < 365:
-            tag, covered = tv
-            s = surface.setdefault(tag, {"ticker": tag, "covered": covered, "c30": 0, "c90": 0, "c365": 0, "last_date": "", "last_cve": "", "last_product": ""})
-            s["c365"] += 1
-            if delta < 90:
-                s["c90"] += 1
-            if delta < 30:
-                s["c30"] += 1
-            if d_raw > s["last_date"]:
-                s["last_date"], s["last_cve"], s["last_product"] = d_raw, str(v.get("cveID") or ""), str(v.get("product") or "")
-
-    base_counts = [monthly_counts[mk] for mk in baseline_months]
-    avg_monthly = round(sum(base_counts) / len(base_counts), 1) if base_counts else 0.0
-    window_scale = 30.0 / 30.44
-    velocity_ratio = round(len(v30) / (avg_monthly * window_scale), 2) if avg_monthly > 0 else 1.0
-
-    clusters_30 = {(str(v.get("dateAdded") or "")[:10], str(v.get("vendorProject") or "").strip().lower()) for v in v30}
-    base_clusters = [len(monthly_clusters[mk]) for mk in baseline_months]
-    avg_clusters = round(sum(base_clusters) / len(base_clusters), 1) if base_clusters else 0.0
-    cluster_velocity = round(len(clusters_30) / (avg_clusters * window_scale), 2) if avg_clusters > 0 else 1.0
-
-    def cve_year(v: dict[str, Any]) -> int | None:
-        m = re.match(r"CVE-(\d{4})-", str(v.get("cveID") or ""))
-        return int(m.group(1)) if m else None
-
-    fresh_30d = sum(1 for v in v30 if (y := cve_year(v)) is not None and y >= ref_date.year - 1)
-    edge_30d = sum(1 for v in v30 if EDGE_VENDOR_RE.search(str(v.get("vendorProject") or "")))
-    ransom_30d = sum(1 for v in v30 if str(v.get("knownRansomwareCampaignUse") or "").lower() == "known")
-
-    vendor_counts: dict[str, int] = {}
-    cyber_vendor_hits: list[dict[str, str]] = []
-    for v in v30:
-        vp = str(v.get("vendorProject") or "Unknown").strip()
-        vendor_counts[vp] = vendor_counts.get(vp, 0) + 1
-        tv = _tracked_vendor(vp)
-        if tv:
-            cyber_vendor_hits.append(
-                {
-                    "date": str(v.get("dateAdded") or "")[:10],
-                    "cve": str(v.get("cveID") or ""),
-                    "vendor": vp,
-                    "product": str(v.get("product") or ""),
-                    "ticker": tv[0],
-                    "covered": "yes" if tv[1] else "no",
-                    "ransomware": str(v.get("knownRansomwareCampaignUse") or "Unknown"),
-                }
-            )
-    cyber_vendor_hits.sort(key=lambda h: h["date"], reverse=True)
-
-    return {
-        "total": len(vulns),
-        "count_7d": len(v7),
-        "count_30d": len(v30),
-        "avg_monthly_12m": avg_monthly,
-        "velocity_ratio": velocity_ratio,
-        "clusters_30d": len(clusters_30),
-        "avg_clusters_12m": avg_clusters,
-        "cluster_velocity": cluster_velocity,
-        "fresh_30d": fresh_30d,
-        "backlog_30d": len(v30) - fresh_30d,
-        "edge_30d": edge_30d,
-        "ransom_30d": ransom_30d,
-        "monthly_series": [(mk, monthly_counts[mk]) for mk in months[1:]],
-        "top_vendors": sorted(vendor_counts.items(), key=lambda x: (-x[1], x[0]))[:6],
-        "cyber_vendor_hits": cyber_vendor_hits,
-        "vendor_surface": sorted(surface.values(), key=lambda s: (-s["c90"], -s["c365"], s["ticker"])),
-        "recent_kevs": sorted(v30, key=lambda x: str(x.get("dateAdded") or ""), reverse=True)[:5],
-    }
+def _make_threats_deps() -> CyberThreatsDeps:
+    """Bind HTTP transport, User-Agents, and CSV cache helper at call time."""
+    return CyberThreatsDeps(
+        http_get=http_get,
+        api_user_agent=API_USER_AGENT,
+        sec_user_agent=SEC_USER_AGENT,
+        upsert_rows=_upsert_rows,
+    )
 
 
 def fetch_cisa_kev(ref_date: dt.date) -> dict[str, Any] | None:
-    """Fetch official CISA KEV JSON catalog and compute threat velocity telemetry."""
-    try:
-        raw = json.loads(http_get(CISA_KEV_URL, timeout=25).decode("utf-8"))
-        res = analyze_cisa_kev(raw.get("vulnerabilities") or [], ref_date)
-        res["released"] = str(raw.get("dateReleased") or "")[:10]
-        return res
-    except Exception as exc:
-        print(f"[warn] CISA KEV catalog unavailable: {exc}", file=sys.stderr)
-        return None
-
-
-# --------------------------------------------------------------------------------------
-# 3. Ransomware leak-site telemetry (ransomware.live)
-# --------------------------------------------------------------------------------------
-def _dedupe_victims(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    seen: set[tuple[str, str]] = set()
-    out: list[dict[str, Any]] = []
-    for r in records:
-        k = (str(r.get("victim") or "").strip().lower(), str(r.get("group") or "").strip().lower())
-        if not k[0] or k in seen:
-            continue
-        seen.add(k)
-        out.append(r)
-    return out
-
-
-def analyze_ransomware(records: list[dict[str, Any]], monthly_counts: dict[str, int], ref_date: dt.date) -> dict[str, Any]:
-    """30D/7D leak-site victim postings (by `discovered`) vs. trailing 12 completed attack-months baseline."""
-    recs = _dedupe_victims(records)
-    v30: list[dict[str, Any]] = []
-    v7 = 0
-    for r in recs:
-        try:
-            d = dt.date.fromisoformat(str(r.get("discovered") or r.get("attackdate") or "")[:10])
-        except ValueError:
-            continue
-        delta = (ref_date - d).days
-        if 0 <= delta < 30:
-            v30.append(r)
-            if delta < 7:
-                v7 += 1
-    months = _months_back(ref_date, 13)
-    base = [monthly_counts[mk] for mk in months[:-1] if monthly_counts.get(mk)]
-    avg = round(sum(base) / len(base), 1) if base else 0.0
-    velocity = round(len(v30) / (avg * 30.0 / 30.44), 2) if avg > 0 else None
-    us = sum(1 for r in v30 if str(r.get("country") or "").upper() == "US")
-
-    def top(field: str, k: int = 4) -> list[tuple[str, int]]:
-        c: dict[str, int] = {}
-        for r in v30:
-            val = str(r.get(field) or "").strip()
-            if val and val.lower() not in ("not found", "unknown", "n/a"):
-                c[val] = c.get(val, 0) + 1
-        return sorted(c.items(), key=lambda x: (-x[1], x[0]))[:k]
-
-    return {
-        "count_30d": len(v30),
-        "count_7d": v7,
-        "avg_monthly_12m": avg,
-        "baseline_months": len(base),
-        "velocity": velocity,
-        "us_share": round(100.0 * us / len(v30), 0) if v30 else None,
-        "top_groups": top("group"),
-        "top_sectors": top("activity"),
-        "monthly_series": [(mk, monthly_counts.get(mk, 0)) for mk in months[1:]],
-    }
-
-
-def _read_ransom_cache(path: Path) -> dict[str, dict[str, str]]:
-    if not path or not path.exists():
-        return {}
-    with path.open("r", encoding="utf-8", newline="") as f:
-        return {r["month"]: r for r in csv.DictReader(f) if r.get("month")}
+    """Fetch & analyze CISA Known Exploited Vulnerabilities (KEV) catalog."""
+    return _threats_fetch_cisa_kev(ref_date, deps=_make_threats_deps())
 
 
 def fetch_ransomware(ref_date: dt.date, cache_path: Path | None) -> dict[str, Any] | None:
-    """Fetch monthly leak-site victims; completed months >3 back are cached in CSV to stay polite to the API."""
-    months = _months_back(ref_date, 13)
-    refresh = set(months[-3:])
-    cache = _read_ransom_cache(cache_path) if cache_path else {}
-    recent: list[dict[str, Any]] = []
-    for mk in months:
-        if mk in cache and mk not in refresh:
-            continue
-        y, m = int(mk[:4]), int(mk[5:7])
-        try:
-            data = json.loads(http_get(RANSOMWARE_MONTH_URL.format(year=y, month=m), headers={"User-Agent": API_USER_AGENT}, timeout=40).decode("utf-8"))
-            if not isinstance(data, list):
-                raise ValueError("unexpected payload")
-            uniq = _dedupe_victims(data)
-            cache[mk] = {
-                "month": mk,
-                "victims": str(len(uniq)),
-                "us_victims": str(sum(1 for r in uniq if str(r.get("country") or "").upper() == "US")),
-                "fetched_at": ref_date.isoformat(),
-            }
-            if mk in refresh:
-                recent.extend(data)
-        except Exception as exc:
-            print(f"[warn] ransomware.live {mk} unavailable: {exc}", file=sys.stderr)
-        time.sleep(1.0)
-    if not recent:
-        return None
-    if cache_path:
-        keep = sorted(cache.keys())[-36:]
-        _upsert_rows(cache_path, RANSOM_CACHE_COLUMNS, [cache[k] for k in keep], ("month",))
-    counts = {mk: int(r.get("victims") or 0) for mk, r in cache.items()}
-    return analyze_ransomware(recent, counts, ref_date)
-
-
-# --------------------------------------------------------------------------------------
-# 4. SEC EDGAR cyber disclosures
-# --------------------------------------------------------------------------------------
-def _efts_hits(query: str, forms: str, start: dt.date, end: dt.date) -> list[dict[str, Any]]:
-    q = urllib.parse.urlencode({"q": query, "forms": forms, "dateRange": "custom", "startdt": start.isoformat(), "enddt": end.isoformat()})
-    raw = json.loads(
-        http_get(f"{SEC_EFTS_URL}?{q}", headers={"User-Agent": SEC_USER_AGENT, "Accept": "application/json"}, timeout=18).decode("utf-8")
-    )
-    return (raw.get("hits") or {}).get("hits") or []
-
-
-def parse_sec_hits(hits: list[dict[str, Any]], item: str) -> list[dict[str, str]]:
-    """Normalize EFTS hits to filings with the requested Item; 8.01 matches must be in the primary 8-K document."""
-    out: list[dict[str, str]] = []
-    seen: set[str] = set()
-    for hit in hits:
-        src = hit.get("_source") or {}
-        items = [str(x).strip() for x in (src.get("items") or [])]
-        if item not in items:
-            continue
-        filename = str(hit.get("_id") or "").split(":", 1)[-1].lower()
-        if item == "8.01":
-            if "1.05" in items or re.search(r"(?:^|[^a-z])d?ex[-_]?\d|ex99|exhibit", filename):
-                continue
-        names = src.get("display_names") or []
-        company = str(names[0]).strip() if names else "Unknown Issuer"
-        adsh = str(src.get("adsh") or "")
-        key = adsh or f"{src.get('file_date')}:{company[:35]}"
-        if key in seen:
-            continue
-        seen.add(key)
-        tk_m = re.search(r"\(([A-Z.\-]{1,6})(?:,|\))", company)
-        ciks = src.get("ciks") or []
-        cik_num = str(int(ciks[0])) if ciks and str(ciks[0]).isdigit() else ""
-        link = (
-            f"https://www.sec.gov/Archives/edgar/data/{cik_num}/{adsh.replace('-', '')}/{adsh}-index.htm"
-            if (cik_num and adsh)
-            else "https://www.sec.gov/edgar/searchedgar/companysearch"
-        )
-        out.append(
-            {
-                "date": str(src.get("file_date") or "")[:10],
-                "company": re.sub(r"\s+\(CIK.*$", "", company).strip(),
-                "ticker": tk_m.group(1) if tk_m else "",
-                "form": str(src.get("form") or "8-K"),
-                "item": item,
-                "url": link,
-            }
-        )
-    out.sort(key=lambda x: x["date"], reverse=True)
-    return out
+    """Fetch & analyze ransomware.live leak-site victim counts with local monthly CSV cache."""
+    return _threats_fetch_ransomware(ref_date, cache_path, deps=_make_threats_deps())
 
 
 def fetch_sec_cyber_filings(ref_date: dt.date, lookback_days: int = 90) -> dict[str, list[dict[str, str]]]:
-    """Item 1.05 material incidents (incl. 8-K/A updates) + Item 8.01 voluntary cyber-incident candidates."""
-    start = ref_date - dt.timedelta(days=lookback_days)
-    res: dict[str, list[dict[str, str]]] = {"item105": [], "item801": []}
-    try:
-        res["item105"] = parse_sec_hits(_efts_hits('"Item 1.05"', "8-K", start, ref_date), "1.05")
-    except Exception as exc:
-        print(f"[warn] SEC EDGAR Item 1.05 query unavailable: {exc}", file=sys.stderr)
-    time.sleep(0.3)
-    try:
-        res["item801"] = parse_sec_hits(_efts_hits('"cybersecurity incident" "unauthorized"', "8-K", start, ref_date), "8.01")
-    except Exception as exc:
-        print(f"[warn] SEC EDGAR Item 8.01 cyber query unavailable: {exc}", file=sys.stderr)
-    return res
-
-
-def _normalize_sec(sec: Any) -> dict[str, list[dict[str, str]]]:
-    if isinstance(sec, dict):
-        return {"item105": list(sec.get("item105") or []), "item801": list(sec.get("item801") or [])}
-    return {"item105": list(sec or []), "item801": []}
-
-
-def _within(rows: list[dict[str, str]], ref_date: dt.date, days: int) -> list[dict[str, str]]:
-    cutoff = (ref_date - dt.timedelta(days=days)).isoformat()
-    return [r for r in rows if r.get("date", "") >= cutoff]
+    """Fetch SEC EDGAR EFTS Form 8-K Item 1.05 / Item 8.01 cyber-incident filings."""
+    return _threats_fetch_sec_cyber_filings(ref_date, lookback_days=lookback_days, deps=_make_threats_deps())
 
 
 # --------------------------------------------------------------------------------------
@@ -1057,118 +745,6 @@ def update_history_csv(history_path: Path, row: dict[str, Any]) -> list[dict[str
     return _upsert_rows(history_path, HISTORY_COLUMNS, [row], ("date",))
 
 
-def render_cyber_svg(
-    kev: dict[str, Any] | None,
-    etfs: dict[str, dict[str, str]],
-    out_path: Path,
-    ransomware: dict[str, Any] | None = None,
-) -> None:
-    """Dual-panel dark SVG: Top = 12M KEV adds (bars) + ransomware leak-site victims (line); Bottom = Cyber vs IGV/QQQ."""
-    w, h = 840, 440
-    pad_l, pad_r = 56, 56
-    pw = w - pad_l - pad_r
-
-    els: list[str] = [
-        f'<rect width="{w}" height="{h}" rx="12" fill="#0f172a" />',
-        f'<line x1="{pad_l}" y1="216" x2="{w - pad_r}" y2="216" stroke="#1e293b" stroke-width="1" />',
-    ]
-
-    if kev and kev.get("monthly_series"):
-        ms = kev["monthly_series"]
-        avg_m = kev.get("avg_monthly_12m") or 0.0
-        max_v = max([c for _, c in ms] + [avg_m, 10.0])
-        y_max = math.ceil((max_v + 5) / 10.0) * 10.0
-        y_top, ph = 44, 140
-        els.append(
-            f'<text x="{pad_l}" y="26" fill="#f8fafc" font-family="system-ui, sans-serif" font-size="13" font-weight="700">'
-            f'CISA KEV Known-Exploited CVEs (12M): 30D={kev["count_30d"]} ({kev["velocity_ratio"]:.2f}x raw · '
-            f'{kev.get("cluster_velocity", kev["velocity_ratio"]):.2f}x batch-adj) vs Avg={avg_m:.1f}/mo</text>'
-        )
-        for step in range(4):
-            val = y_max * (step / 3.0)
-            yy = y_top + ph - (val / y_max) * ph
-            els.append(f'<line x1="{pad_l}" y1="{yy:.1f}" x2="{w - pad_r}" y2="{yy:.1f}" stroke="#1e293b" stroke-width="1" />')
-            els.append(f'<text x="{pad_l - 8}" y="{yy + 4:.1f}" fill="#94a3b8" font-size="10.5" text-anchor="end">{val:.0f}</text>')
-
-        slot_w = pw / len(ms)
-        bar_w = max(14.0, slot_w * 0.56)
-        for i, (mk, cnt) in enumerate(ms):
-            bx = pad_l + i * slot_w + (slot_w - bar_w) / 2.0
-            bh = (cnt / y_max) * ph
-            by = y_top + ph - bh
-            col = "#f97316" if (avg_m > 0 and cnt >= avg_m * 1.3) else ("#38bdf8" if i == len(ms) - 1 else "#334155")
-            els.append(f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bar_w:.1f}" height="{bh:.1f}" rx="3" fill="{col}" />')
-            els.append(f'<text x="{bx + bar_w / 2:.1f}" y="{by - 4:.1f}" fill="#cbd5e1" font-size="10" text-anchor="middle">{cnt}</text>')
-            els.append(f'<text x="{bx + bar_w / 2:.1f}" y="{y_top + ph + 16}" fill="#94a3b8" font-size="10" text-anchor="middle">{mk[2:]}</text>')
-
-        if avg_m > 0:
-            avg_y = y_top + ph - (avg_m / y_max) * ph
-            els.append(f'<line x1="{pad_l}" y1="{avg_y:.1f}" x2="{w - pad_r}" y2="{avg_y:.1f}" stroke="#fbbf24" stroke-width="1.6" stroke-dasharray="5,4" />')
-            els.append(f'<text x="{pad_l + 4}" y="{avg_y - 5:.1f}" fill="#fbbf24" font-size="10">KEV 12M Avg ({avg_m:.1f})</text>')
-
-        # Ransomware leak-site victims overlay (right axis)
-        rs = (ransomware or {}).get("monthly_series") or []
-        rs_map = dict(rs)
-        pts_vals = [(i, rs_map.get(mk)) for i, (mk, _) in enumerate(ms)]
-        pts_vals = [(i, v) for i, v in pts_vals if v]
-        if len(pts_vals) >= 2:
-            r_max = math.ceil(max(v for _, v in pts_vals) * 1.15 / 100.0) * 100.0
-            pts = []
-            for i, v in pts_vals:
-                cx = pad_l + i * slot_w + slot_w / 2.0
-                cy = y_top + ph - (v / r_max) * ph
-                pts.append(f"{cx:.1f},{cy:.1f}")
-                els.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="2.6" fill="#f472b6" />')
-            els.append(f'<polyline points="{" ".join(pts)}" fill="none" stroke="#f472b6" stroke-width="1.8" />')
-            for step in range(4):
-                val = r_max * (step / 3.0)
-                yy = y_top + ph - (val / r_max) * ph
-                els.append(f'<text x="{w - pad_r + 6}" y="{yy + 4:.1f}" fill="#f9a8d4" font-size="10">{val:.0f}</text>')
-            els.append(f'<text x="{w - pad_r}" y="{y_top - 6}" fill="#f9a8d4" font-size="10" text-anchor="end">● Ransomware leak-site victims / mo (right)</text>')
-
-    etf_order = [("BUG", "BUG (Pure Cyber)"), ("HACK", "HACK (Broad)"), ("CIBR", "CIBR (Core)"), ("QQQ", "QQQ (Tech)"), ("IGV", "IGV (Software)")]
-    bars: list[tuple[str, float, float]] = []
-    for tk, lbl in etf_order:
-        rec = etfs.get(tk) or {}
-        p1m = _parse_float(rec.get("perf4w"))
-        pytd = _parse_float(rec.get("perfYtd"))
-        if p1m is not None or pytd is not None:
-            bars.append((lbl, p1m or 0.0, pytd or 0.0))
-
-    if bars:
-        y_top2, ph2 = 252, 148
-        els.append(
-            f'<text x="{pad_l}" y="238" fill="#f8fafc" font-family="system-ui, sans-serif" font-size="13.5" font-weight="700">'
-            f'Theme Relative Strength: Cyber ETFs vs. Software (IGV) &amp; Nasdaq (QQQ)</text>'
-        )
-        els.append(f'<rect x="{w - 205}" y="227" width="10" height="10" rx="2" fill="#38bdf8" />')
-        els.append(f'<text x="{w - 190}" y="236" fill="#cbd5e1" font-size="11">1M %</text>')
-        els.append(f'<rect x="{w - 130}" y="227" width="10" height="10" rx="2" fill="#34d399" />')
-        els.append(f'<text x="{w - 115}" y="236" fill="#cbd5e1" font-size="11">YTD %</text>')
-
-        all_p = [v for _, a, b in bars for v in (a, b)] + [0.0]
-        p_min = min(-5.0, math.floor(min(all_p) / 10.0) * 10.0)
-        p_max = max(20.0, math.ceil((max(all_p) + 8.0) / 10.0) * 10.0)
-        zero_y = y_top2 + ph2 - ((0.0 - p_min) / (p_max - p_min)) * ph2
-
-        els.append(f'<line x1="{pad_l}" y1="{zero_y:.1f}" x2="{w - pad_r}" y2="{zero_y:.1f}" stroke="#475569" stroke-width="1.2" />')
-        slot_w = pw / len(bars)
-        bw = min(38.0, slot_w * 0.28)
-        for i, (lbl, p1m, pytd) in enumerate(bars):
-            cx = pad_l + i * slot_w + slot_w / 2.0
-            for offset, val, col in ((-bw - 2, p1m, "#38bdf8"), (2, pytd, "#34d399")):
-                y_val = y_top2 + ph2 - ((val - p_min) / (p_max - p_min)) * ph2
-                ry = min(y_val, zero_y)
-                rh = max(2.0, abs(zero_y - y_val))
-                els.append(f'<rect x="{cx + offset:.1f}" y="{ry:.1f}" width="{bw:.1f}" height="{rh:.1f}" rx="3" fill="{col}" />')
-                ty = ry - 4 if val >= 0 else ry + rh + 11
-                els.append(f'<text x="{cx + offset + bw / 2:.1f}" y="{ty:.1f}" fill="#e2e8f0" font-size="9.5" text-anchor="middle">{val:+.0f}%</text>')
-            els.append(f'<text x="{cx:.1f}" y="{h - 14}" fill="#cbd5e1" font-size="10.5" text-anchor="middle">{lbl}</text>')
-
-    svg = render_svg_document(w, h, els, background=None)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(svg, encoding="utf-8")
-
 
 # --------------------------------------------------------------------------------------
 # 9. Markdown
@@ -1198,37 +774,6 @@ def _cyber_call_rank(call: str) -> int | None:
     return None
 
 
-@dataclass(frozen=True)
-class CyberReportContext:
-    """Bundled snapshot inputs for rendering the Cybersecurity executive & scorecard sections."""
-
-    now_hkt: dt.datetime
-    regime: str
-    stance: str
-    score: dict[str, Any]
-    trig: dict[str, float | None]
-    cibr_1m: float | None
-    cibr_vs_igv_1m: float | None
-    cibr_vs_igv_ytd: float | None
-    cibr_vs_qqq_1m: float | None
-    cibr_sma50: float | None
-    hack: dict[str, str]
-    bug: dict[str, str]
-    u: dict[str, Any]
-    med_rev: float | None
-    real_10y: float | None
-    us10y: float | None
-    real_chg: float | None
-    kev: dict[str, Any] | None
-    ransomware: dict[str, Any] | None
-    sec105_30: list[dict[str, str]]
-    sec105_90: list[dict[str, str]]
-    sec801_30: list[dict[str, str]]
-    positioning: dict[str, Any]
-    chart_url: str
-    hysteresis_note: str = ""
-
-
 _CYBER_HYSTERESIS_POLICY = HysteresisPolicy(
     directive_col="pm_call",
     score_col="pm_score",
@@ -1240,303 +785,21 @@ _CYBER_HYSTERESIS_POLICY = HysteresisPolicy(
 )
 
 
-def _render_cyber_executive_and_scorecard(ctx: CyberReportContext) -> list[str]:
-    now_hkt, regime, stance, score, trig = ctx.now_hkt, ctx.regime, ctx.stance, ctx.score, ctx.trig
-    cibr_1m, cibr_vs_igv_1m, cibr_vs_igv_ytd = ctx.cibr_1m, ctx.cibr_vs_igv_1m, ctx.cibr_vs_igv_ytd
-    cibr_vs_qqq_1m, cibr_sma50, hack, bug, u = ctx.cibr_vs_qqq_1m, ctx.cibr_sma50, ctx.hack, ctx.bug, ctx.u
-    med_rev, real_10y, us10y, real_chg = ctx.med_rev, ctx.real_10y, ctx.us10y, ctx.real_chg
-    kev, ransomware = ctx.kev, ctx.ransomware
-    sec105_30, sec105_90, sec801_30 = ctx.sec105_30, ctx.sec105_90, ctx.sec801_30
-    positioning, chart_url, hysteresis_note = ctx.positioning, ctx.chart_url, ctx.hysteresis_note
-    med_ps, med_fpe, med_gm, med_rsi, med_sf = u["med_ps"], u["med_fpe"], u["med_gm"], u["med_rsi"], u["med_sf"]
-    trigger_txt = ""
-    if trig.get("sma20") and trig.get("sma50"):
-        trigger_txt = f" · Add zone `CIBR` ≤ **${trig['sma20']:.2f}** (20-DMA) · Risk-off trigger close < **${trig['sma50']:.2f}** (50-DMA)"
-        if trig.get("wk_sigma_usd"):
-            trigger_txt += f" · 1σ week ≈ ±${trig['wk_sigma_usd']:.2f} ({trig['wk_sigma_pct']:.1f}%)"
-
-    lines: list[str] = [
-        f"## Cybersecurity Theme Daily Briefing — {now_hkt.strftime('%Y-%m-%d %H:%M HKT')}",
-        "",
-        f"**Theme Regime: `{regime}`**",
-        f"> **Desk Stance:** {stance}",
-        ">",
-        f"> **PM Sizing Call: `{score['call']}`** (Scorecard **{score['total']:+d}** of ±{score['max']}){trigger_txt}",
-    ]
-    if hysteresis_note:
-        lines.append(f"> **Hysteresis / Confirmation:** {hysteresis_note}")
-    lines.extend([
-        "",
-        "### Executive Theme Snapshot",
-        "| Pillar | Live Signal | Institutional Read |",
-        "| :--- | :--- | :--- |",
-    ])
-    if cibr_1m is not None:
-        vs_igv_s = f" · vs `IGV` **{cibr_vs_igv_1m:+.1f}%** 1M (**{cibr_vs_igv_ytd:+.1f}%** YTD)" if (cibr_vs_igv_1m is not None and cibr_vs_igv_ytd is not None) else ""
-        vs_qqq_s = f" · vs `QQQ` **{cibr_vs_qqq_1m:+.1f}%** 1M" if cibr_vs_qqq_1m is not None else ""
-        read = "**AI-safe-haven software rotation active**" if (cibr_vs_igv_1m is not None and cibr_vs_igv_1m >= 5.0) else ("Outperforming broad software" if (cibr_vs_igv_1m or 0) > 0 else "Lagging broad SaaS")
-        lines.append(
-            f"| **Theme Leadership** | `CIBR` **{cibr_1m:+.1f}%** 1M (`HACK` {hack.get('perf4w', '—')}, `BUG` {bug.get('perf4w', '—')}){vs_igv_s}{vs_qqq_s} | {read} |"
-        )
-    if med_ps is not None:
-        rate_txt = f" · 10Y Real **{real_10y:.2f}%** (UST {us10y:.2f}%)" if (real_10y is not None and us10y is not None) else ""
-        eg = u["med_evs_to_growth"]
-        eg_txt = f" · EV/S÷Growth **{eg:.2f}x**" if eg is not None else ""
-        val_read = (
-            "**Rich multiples vs. high real rates — selective entry / pullback discipline**"
-            if (med_ps >= 12.0 or (real_10y is not None and real_10y >= 2.50))
-            else "Reasonable valuation vs. SaaS growth"
-        )
-        if med_fpe is not None and med_gm is not None and med_rsi is not None and med_sf is not None:
-            lines.append(f"| **Valuation & Crowding** | Median P/S **{med_ps:.1f}x**{eg_txt} · Fwd P/E **{med_fpe:.1f}x** · GM **{med_gm:.1f}%** · RSI **{med_rsi:.0f}** · SI **{med_sf:.1f}%**{rate_txt} | {val_read} |")
-        else:
-            lines.append(f"| **Valuation & Crowding** | Median P/S **{med_ps:.1f}x**{eg_txt}{rate_txt} | {val_read} |")
-    if u["med_growth"] is not None or u["med_tgt_upside"] is not None:
-        tu = u["med_tgt_upside"]
-        rev_txt = f" · Fwd EPS 4W Δ **{med_rev:+.1f}%**" if med_rev is not None else " · Fwd EPS revisions: _building history_"
-        f_read = (
-            "**Price running ahead of sell-side — rerating, not estimate-driven**"
-            if (tu is not None and tu < 0)
-            else ("Fundamentals support multiples" if (u["med_rule40"] or 0) >= 40 else "Growth-adjusted upside intact")
-        )
-        lines.append(
-            f"| **Fundamentals & Sell-Side** | Med Sales Growth **{_f(u['med_growth'], '.1f', '%')}** · Med FCF Mgn **{_f(u['med_fcf_margin'], '.1f', '%')}** · Med Rule of 40 **{_f(u['med_rule40'], '.0f')}** · Med vs Target **{_f(tu, '+.1f', '%')}** ({u['n_above_target']}/{u['n_with_target']} above target){rev_txt} | {f_read} |"
-        )
-    if u["breadth_50"] is not None:
-        b_read = (
-            "**Broad, stretched advance — adds only on pullbacks**"
-            if (u["breadth_50"] >= 75 and (cibr_sma50 or 0) >= 10)
-            else ("Healthy participation" if u["breadth_50"] >= 60 else "**Narrowing leadership — watch for failure**")
-        )
-        lines.append(
-            f"| **Breadth & Extension** | **{u['breadth_50']:.0f}%** > 50-DMA · **{_f(u['breadth_200'], '.0f', '%')}** > 200-DMA · {_f(u['pct_rsi_70'], '.0f', '%')} RSI≥70 · 1M dispersion σ **{_f(u['dispersion_1m'], '.1f', 'pp')}** · `CIBR` **{_f(cibr_sma50, '+.1f', '%')}** vs 50-DMA | {b_read} |"
-        )
-    if kev:
-        v_read = (
-            "**Elevated exploitation wave — CISO budget & IR tailwind (lagging)**"
-            if kev.get("cluster_velocity", kev["velocity_ratio"]) >= 1.25
-            else ("Raw spike is batch-driven — steady underlying tempo" if kev["velocity_ratio"] >= 1.25 else "Steady baseline federal KEV tempo")
-        )
-        lines.append(
-            f"| **CISA KEV Threat Velocity** | **30D: {kev['count_30d']}** (7D: {kev['count_7d']}) vs. 12M Avg **{kev['avg_monthly_12m']:.1f}/mo** (**{kev['velocity_ratio']:.2f}x** raw · **{kev.get('cluster_velocity', 0):.2f}x** batch-adj) · Fresh {kev.get('fresh_30d', 0)} / Backlog {kev.get('backlog_30d', 0)} · Edge {kev.get('edge_30d', 0)} · Ransomware: {kev['ransom_30d']} | {v_read} |"
-        )
-    if ransomware:
-        rv = ransomware.get("velocity")
-        r_read = (
-            "**Extortion volume surging — MDR / IR / backup demand tailwind**" if (rv or 0) >= 1.25
-            else ("Extortion tempo normalizing" if (rv or 1.0) < 0.8 else "Extortion tempo near baseline")
-        )
-        lines.append(
-            f"| **Ransomware Leak-Site Victims** | **{ransomware['count_30d']}** posted 30D (7D: {ransomware['count_7d']}) vs. 12M Avg **{ransomware['avg_monthly_12m']:.0f}/mo** (**{_f(rv, '.2f', 'x')}**) · US share {_f(ransomware.get('us_share'), '.0f', '%')} | {r_read} |"
-        )
-    breach_names = ", ".join(b["company"].split("(")[0].strip()[:22] for b in sec105_30[:3]) if sec105_30 else "None"
-    lines.append(
-        f"| **SEC 8-K Item 1.05 Breaches** | **{len(sec105_30)}** material public-company breach filing(s) (30D) · 90D: {len(sec105_90)} · Item 8.01 voluntary cyber: {len(sec801_30)} (30D) | {breach_names} |"
-    )
-    pos_txt = f" · Positioning `{positioning['regime']}`" if positioning.get("regime") else ""
-    if real_10y is not None or pos_txt:
-        m_read = "**Macro veto on adding long-duration beta**" if (score["rows"][-1][2] <= -2) else ("Macro headwind — size down" if score["rows"][-1][2] < 0 else "Macro neutral")
-        lines.append(f"| **Macro & Positioning** | 10Y Real **{_f(real_10y, '.2f', '%')}** ({_f(real_chg, '+.2f', 'pp')} 4W){pos_txt} | {m_read} |")
-    dq_bits = [f"Coverage **{u['n']}/{u['n_total']}** names"]
-    if u["missing"]:
-        dq_bits.append("missing " + ", ".join(f"`{t}`" for t in u["missing"]))
-    if u["ytd_suspect"]:
-        dq_bits.append("⚠️ YTD 0.00% stale field: " + ", ".join(f"`{t}`" for t in u["ytd_suspect"]) + " (excluded from YTD aggregates)")
-    if u["upcoming_earnings"]:
-        dq_bits.append("Next prints: " + ", ".join(f"`{tk}` {d.strftime('%b %d')}" for tk, d in u["upcoming_earnings"]))
-    lines.append(f"| **Data Quality & Calendar** | {' · '.join(dq_bits)} | {'Clean' if not (u['missing'] or u['ytd_suspect']) else 'Review flagged fields'} |")
-    lines.append("")
-
-    if chart_url:
-        lines.append(f"![Cybersecurity Threat Velocity & Theme Strength]({chart_url})")
-        lines.append("")
-
-    lines.append("### PM Decision Scorecard (Sizing Transmission)")
-    lines.append("| Signal | Live Read | Score | Why It Matters |")
-    lines.append("| :--- | :--- | :---: | :--- |")
-    for name, live, sc, why in score["rows"]:
-        icon = "🟢" if sc > 0 else ("🔴" if sc < 0 else "⚪")
-        lines.append(f"| **{name}** | {live} | {icon} **{sc:+d}** | {why} |")
-    lines.append(f"| **Net** | **`{score['call']}`** | **{score['total']:+d}** | ≥+5 press · +2..+4 hold/add dips · −1..+1 no new gross · ≤−2 de-gross |")
-    lines.append("")
-    return lines
-
-
-def _render_cyber_etf_and_subsector_sections(
-    etfs: dict[str, dict[str, str]],
-    stocks: dict[str, dict[str, str]],
-    u: dict[str, Any],
-    trig: dict[str, float | None],
-    igv_1m: float | None,
-    igv_ytd: float | None,
-) -> list[str]:
-    derived = u["derived"]
-    lines: list[str] = [
-        "### 1. Theme ETF Benchmarks vs. Broad Software (`IGV`) & Tech (`QQQ`)",
-        "| ETF | Focus | Price | 1W | 1M | YTD | vs 50 / 200-DMA | RSI (14) | Excess vs `IGV` (1M / YTD) |",
-        "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-    ]
-    for tk, name, role in THEME_ETFS:
-        r = etfs.get(tk) or {}
-        p1m = _parse_float(r.get("perf4w"))
-        pytd = _parse_float(r.get("perfYtd"))
-        ex_1m = f"{p1m - igv_1m:+.1f}%" if (p1m is not None and igv_1m is not None and tk != "IGV") else "—"
-        ex_ytd = f"{pytd - igv_ytd:+.1f}%" if (pytd is not None and igv_ytd is not None and tk != "IGV") else "—"
-        lines.append(
-            f"| **`{tk}`** | {name} ({role}) | **${r.get('price', '—')}** | {r.get('perf1w', '—')} | **{r.get('perf4w', '—')}** | **{r.get('perfYtd', '—')}** | {r.get('sma50', '—')} / {r.get('sma200', '—')} | {r.get('rsi', '—')} | {ex_1m} / {ex_ytd} |"
-        )
-    if trig.get("price"):
-        lines.append("")
-        lines.append(
-            f"**`CIBR` Trigger Map:** Spot **${trig['price']:.2f}** · 20-DMA **${_f(trig.get('sma20'), '.2f')}** ({_f(trig.get('sma20_pct'), '+.1f', '%')}) · "
-            f"50-DMA **${_f(trig.get('sma50'), '.2f')}** ({_f(trig.get('sma50_pct'), '+.1f', '%')}) · 200-DMA **${_f(trig.get('sma200'), '.2f')}** ({_f(trig.get('sma200_pct'), '+.1f', '%')}) · "
-            f"Weekly 1σ ≈ **±{_f(trig.get('wk_sigma_pct'), '.1f', '%')}** (Parkinson approx. from avg daily range)"
-        )
-    lines.append("")
-
-    sub_groups: dict[str, list[tuple[str, dict[str, str]]]] = {}
-    for tk, _name, sub in CYBER_UNIVERSE:
-        if tk in stocks:
-            sub_groups.setdefault(sub, []).append((tk, stocks[tk]))
-    if sub_groups:
-        lines.append("### 2. Sub-Sector Dispersion (Platformization vs. Point Solutions)")
-        lines.append("| Sub-Sector | Tickers | Med 1M | Med YTD | Med P/S | Med Sales Growth | Med Rule of 40 | Med vs Target | Sub-Sector Read |")
-        lines.append("| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |")
-        for sub, members in sub_groups.items():
-            m1s = [v for _, r in members if (v := _parse_float(r.get("perf4w"))) is not None]
-            ytds = [v for tk, r in members if (v := _parse_float(r.get("perfYtd"))) is not None and tk not in u["ytd_suspect"]]
-            pss = [v for _, r in members if (v := _parse_float(r.get("PS"))) is not None]
-            grs = [derived[tk]["growth"] for tk, _ in members if derived.get(tk, {}).get("growth") is not None]
-            r40s = [derived[tk]["rule40"] for tk, _ in members if derived.get(tk, {}).get("rule40") is not None]
-            tus = [derived[tk]["tgt_upside"] for tk, _ in members if derived.get(tk, {}).get("tgt_upside") is not None]
-            a1m = safe_median(m1s) or 0.0
-            aytd = safe_median(ytds)
-            mps = safe_median(pss)
-            mg = safe_median(grs)
-            mr = safe_median(r40s)
-            mt = safe_median(tus)
-            if a1m >= 20.0 and mt is not None and mt < 0:
-                read = "Leading breakout — through targets"
-            elif a1m >= 20.0:
-                read = "Leading breakout"
-            elif a1m >= 5.0:
-                read = "Solid momentum"
-            else:
-                read = "Lagging / value dispersion"
-            tks_str = ", ".join(f"`{t}`" for t, _ in members)
-            lines.append(
-                f"| **{sub}** | {tks_str} | **{a1m:+.1f}%** | **{_f(aytd, '+.1f', '%')}** | {_f(mps, '.1f', 'x')} | {_f(mg, '.1f', '%')} | {_f(mr, '.0f')} | {_f(mt, '+.1f', '%')} | {read} |"
-            )
-        lines.append("")
-    return lines
-
-
-def _render_cyber_comps_and_threat_sections(
-    stocks: dict[str, dict[str, str]],
-    derived: dict[str, dict[str, Any]],
-    revisions: dict[str, dict[str, Any]],
-    kev: dict[str, Any] | None,
-    ransomware: dict[str, Any] | None,
-    sec_n: dict[str, list[dict[str, str]]],
-    sec105_30: list[dict[str, str]],
-    sec105_90: list[dict[str, str]],
-    sec801_30: list[dict[str, str]],
-    ref_date: dt.date,
-) -> list[str]:
-    lines: list[str] = [
-        "### 3. Institutional Cybersecurity Comps — Growth-Adjusted Valuation & Positioning",
-        "| Ticker | Sub-Sector | Mkt Cap | Price (1M / YTD) | vs 50D / 200D | EV/S | Sales Gr | FCF Mgn | Rule of 40 | EV/S÷Gr | Fwd P/E | vs Target | Fwd EPS 4W Δ | Short Flt | RSI | Earnings |",
-        "| :--- | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
-    ]
-    for tk, _name, sub in CYBER_UNIVERSE:
-        r = stocks.get(tk)
-        if not r:
-            continue
-        d = derived[tk]
-        ytd_s = f"{r.get('perfYtd', '—')}{' ⚠️' if d['ytd_suspect'] else ''}"
-        rev = revisions.get(tk, {}).get("fwd_eps_chg")
-        r40_s = f"{d['rule40']:.0f}{'ᴼᴹ' if d['rule40_basis'] == 'OM' else ''}" if d["rule40"] is not None else "—"
-        mult_s = r.get("evSales") or (f"{r.get('PS')} (P/S)" if r.get("PS") else "—")
-        lines.append(
-            f"| **`{tk}`** | {sub} | {r.get('marketCap', '—')} | **${r.get('price', '—')}** ({r.get('perf4w', '—')} / {ytd_s}) | {r.get('sma50', '—')} / {r.get('sma200', '—')} | **{mult_s}** | {r.get('salesQoQ', '—')} | {_f(d['fcf_margin'], '.1f', '%')} | **{r40_s}** | {_f(d['evs_to_growth'], '.2f', 'x')} | {r.get('forwardPE', '—')} | {_f(d['tgt_upside'], '+.1f', '%')} | {_f(rev, '+.1f', '%')} | {r.get('shortInterestShare', '—')} | {r.get('rsi', '—')} | {d['earnings_label']} |"
-        )
-    lines.append("")
-    lines.append("_Notes: Sales Gr = latest quarter YoY (Finviz `Sales Q/Q`). FCF Mgn = P/S ÷ P/FCF. Rule of 40 = Sales Gr + FCF Mgn (ᴼᴹ = operating-margin fallback). EV/S÷Gr > 1.0x = paying more than 1 turn of sales per point of growth. vs Target < 0 = trading above mean consensus target. `CYBR` omitted post-acquisition; `RBRK` = AI data-security / cyber resilience._")
-    lines.append("")
-
-    lines.append("### 4. Real-World Threat & Breach Demand Telemetry (CISA KEV · Ransomware Leak Sites · SEC)")
-    if kev:
-        top_v_str = ", ".join(f"**{v}** ({c})" for v, c in kev["top_vendors"]) if kev["top_vendors"] else "—"
-        lines.append(
-            f"- **CISA KEV Catalog (`{kev.get('released', '')}`):** **{kev['count_30d']}** known-exploited CVEs added in last 30D (**{kev['count_7d']}** in 7D) vs. 12M baseline **{kev['avg_monthly_12m']:.1f}/mo** → **{kev['velocity_ratio']:.2f}x** raw. "
-            f"Collapsing same-day single-vendor batches: **{kev.get('clusters_30d', 0)}** vendor-day clusters vs. **{kev.get('avg_clusters_12m', 0):.1f}/mo** → **{kev.get('cluster_velocity', 0):.2f}x** batch-adjusted. "
-            f"Fresh (CVE ≥ {ref_date.year - 1}) **{kev.get('fresh_30d', 0)}** vs. backlog **{kev.get('backlog_30d', 0)}** · Edge-device **{kev.get('edge_30d', 0)}** · Ransomware-linked **{kev['ransom_30d']}** _(CISA updates ransomware attribution with a lag)_. Top vendors (30D): {top_v_str}."
-        )
-        if kev["recent_kevs"]:
-            lines.append("- **Latest CISA KEV Additions:**")
-            for v in kev["recent_kevs"][:4]:
-                lines.append(f"  - `{v.get('dateAdded')}` **`{v.get('cveID')}`** — {v.get('vendorProject')} {v.get('product')}: {str(v.get('vulnerabilityName') or '')[:95]}")
-    else:
-        lines.append("- _CISA KEV catalog temporarily unavailable._")
-    if ransomware:
-        grp = ", ".join(f"**{g}** ({c})" for g, c in ransomware["top_groups"]) or "—"
-        sect = ", ".join(f"{s} ({c})" for s, c in ransomware["top_sectors"]) or "—"
-        lines.append(
-            f"- **Ransomware Leak-Site Postings (ransomware.live):** **{ransomware['count_30d']}** victims posted in 30D (**{ransomware['count_7d']}** in 7D) vs. **{ransomware['avg_monthly_12m']:.0f}/mo** over {ransomware['baseline_months']} completed months → **{_f(ransomware.get('velocity'), '.2f', 'x')}**; US share **{_f(ransomware.get('us_share'), '.0f', '%')}**. Top groups: {grp}. Top sectors: {sect}."
-        )
-    else:
-        lines.append("- _Ransomware leak-site telemetry temporarily unavailable._")
-    if sec105_90:
-        lines.append(f"- **SEC Form 8-K Item 1.05 Material Cyber Incidents — 30D: {len(sec105_30)} · 90D: {len(sec105_90)} (incl. 8-K/A updates):**")
-        for b in sec105_90[:5]:
-            lines.append(f"  - `{b['date']}` [{b['company']}]({b['url']}) — `{b['form']}` Item 1.05")
-    else:
-        lines.append("- **SEC Form 8-K Item 1.05 (90D):** 0 material public-company breach disclosures found.")
-    if sec_n["item801"]:
-        lines.append(f"- **Item 8.01 Voluntary Cyber-Incident Candidates (keyword-matched primary 8-K, verify) — 30D: {len(sec801_30)} · 90D: {len(sec_n['item801'])}:** _Post-2024 SEC guidance pushed non-material incidents to 8.01, so 1.05 alone undercounts._")
-        for b in sec_n["item801"][:4]:
-            lines.append(f"  - `{b['date']}` [{b['company']}]({b['url']}) — `{b['form']}` Item 8.01")
-    lines.append("")
-    return lines
-
-
-def _render_cyber_vendor_news_and_boundary(
-    kev: dict[str, Any] | None,
-    news: list[dict[str, Any]],
-) -> list[str]:
-    lines: list[str] = []
-    if kev and kev.get("vendor_surface"):
-        lines.append("### 5. Vendor Attack-Surface Risk (Security Vendors' Own Products in KEV)")
-        lines.append("_A KEV on a security vendor's own product is a **negative** idiosyncratic signal (patch fatigue, displacement risk, headline risk), not a demand tailwind._")
-        lines.append("")
-        lines.append("| Vendor | In Universe | KEVs 30D | 90D | 12M | Latest CVE | Latest Product | PM Read |")
-        lines.append("| :--- | :---: | ---: | ---: | ---: | :--- | :--- | :--- |")
-        for s in kev["vendor_surface"][:8]:
-            p_read = "**Elevated — watch for churn / SASE displacement**" if s["c90"] >= 3 else ("Monitor" if s["c90"] >= 1 else "Quiet")
-            lines.append(
-                f"| **`{s['ticker']}`** | {'✅' if s['covered'] else '—'} | **{s['c30']}** | {s['c90']} | {s['c365']} | `{s['last_cve']}` ({s['last_date']}) | {s['last_product'][:60]} | {p_read} |"
-            )
-        lines.append("")
-
-    lines.append("### 6. Ticker-Tagged Cybersecurity Earnings, M&A, Rating & Breach Headlines (7d)")
-    if news:
-        for item in news:
-            ts = item["published"].astimezone(HKT).strftime("%b %d") if item["published"] else ""
-            title_safe = item["title"].replace("[", "(").replace("]", ")")
-            tags = " ".join(f"`{t}`" for t in item.get("tickers") or [])
-            lines.append(f"- `{ts}` {tags + ' ' if tags else ''}[{title_safe}]({item['link']}) — _{item['source']}_")
-    else:
-        lines.append("_No recent cybersecurity headlines found._")
-    lines.append("")
-
-    lines.append("### 7. Coverage Boundary — What Free Data Cannot See")
+def build_coverage_boundary() -> list[str]:
+    """Build Coverage Boundary disclosure (kept in monitor script for verify_gates.py detection)."""
+    lines = ["### 7. Coverage Boundary — What Free Data Cannot See"]
     for b in COVERAGE_BOUNDARY:
         lines.append(f"- {b}")
-
-    lines.append("")
-    lines.append("---")
-    lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitors/monitor_cybersecurity.py`). Sources: Finviz Custom Screener (ETFs & 14-stock comps), CISA Official KEV Catalog (`cisa.gov`), ransomware.live public API, SEC EDGAR EFTS (`8-K Items 1.05 / 8.01`), `data/fedwatch-history.csv`, `data/positioning-history.csv`, Google News RSS. Not investment advice._")
     return lines
+
+
+def _make_render_deps() -> CyberRenderDeps:
+    """Bind universe constants and Coverage Boundary for acyclic rendering."""
+    return CyberRenderDeps(
+        theme_etfs=THEME_ETFS,
+        cyber_universe=CYBER_UNIVERSE,
+        build_coverage_boundary=build_coverage_boundary,
+    )
 
 
 def build_markdown(
@@ -1632,27 +895,27 @@ def build_markdown(
         unavailable=bool(regime == "DATA UNAVAILABLE" or "HOLD / VERIFY" in score["call"].upper()),
     )
 
-    lines: list[str] = []
-    lines.extend(
-        _render_cyber_executive_and_scorecard(
-            CyberReportContext(
-                now_hkt=now_hkt, regime=regime, stance=stance, score=score, trig=trig,
-                cibr_1m=cibr_1m, cibr_vs_igv_1m=cibr_vs_igv_1m, cibr_vs_igv_ytd=cibr_vs_igv_ytd,
-                cibr_vs_qqq_1m=cibr_vs_qqq_1m, cibr_sma50=cibr_sma50, hack=hack, bug=bug, u=u,
-                med_rev=med_rev, real_10y=real_10y, us10y=us10y, real_chg=real_chg,
-                kev=kev, ransomware=ransomware, sec105_30=sec105_30, sec105_90=sec105_90,
-                sec801_30=sec801_30, positioning=positioning, chart_url=chart_url,
-                hysteresis_note=hysteresis_note,
-            )
-        )
+    report_ctx = CyberReportContext(
+        now_hkt=now_hkt, regime=regime, stance=stance, score=score, trig=trig,
+        cibr_1m=cibr_1m, cibr_vs_igv_1m=cibr_vs_igv_1m, cibr_vs_igv_ytd=cibr_vs_igv_ytd,
+        cibr_vs_qqq_1m=cibr_vs_qqq_1m, cibr_sma50=cibr_sma50, hack=hack, bug=bug, u=u,
+        med_rev=med_rev, real_10y=real_10y, us10y=us10y, real_chg=real_chg,
+        kev=kev, ransomware=ransomware, sec105_30=sec105_30, sec105_90=sec105_90,
+        sec801_30=sec801_30, positioning=positioning, chart_url=chart_url,
+        hysteresis_note=hysteresis_note,
     )
-    lines.extend(_render_cyber_etf_and_subsector_sections(etfs, stocks, u, trig, igv_1m, igv_ytd))
-    lines.extend(
-        _render_cyber_comps_and_threat_sections(
-            stocks, u["derived"], revisions, kev, ransomware, sec_n, sec105_30, sec105_90, sec801_30, ref_date
-        )
+    md = render_cyber_markdown(
+        report_ctx,
+        _make_render_deps(),
+        etfs=etfs,
+        stocks=stocks,
+        revisions=revisions,
+        sec_n=sec_n,
+        news=news,
+        igv_1m=igv_1m,
+        igv_ytd=igv_ytd,
+        ref_date=ref_date,
     )
-    lines.extend(_render_cyber_vendor_news_and_boundary(kev, news))
 
     hist_row = {
         "date": hist_date,
@@ -1689,7 +952,7 @@ def build_markdown(
         "pm_score": str(score["total"]),
         "pm_call": score["call"],
     }
-    return "\n".join(lines) + "\n", hist_row
+    return md, hist_row
 
 
 @dataclass(frozen=True)

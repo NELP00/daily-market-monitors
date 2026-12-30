@@ -219,7 +219,7 @@ Each `scripts/monitors/monitor_*.py` script preserves its standalone `sys.path` 
 - **Jobs:**
   - `python-and-web` (`ubuntu-latest`, `astral-sh/setup-uv@v5` cached Python `3.12`, Node `22`):
     1. `uv sync --frozen` (installs runtime + dev groups strictly matching `uv.lock`)
-    2. `uv run python -m py_compile scripts/monitors/*.py scripts/common/*.py scripts/ops/*.py`
+    2. `uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/ops/*.py`
     3. `uv run ruff check scripts tests` (`select = ["E4", "E7", "E9", "F", "I", "B"]`, `target-version = "py312"`, `line-length = 120`, `E402` allowed only on standalone `sys.path`-guarded entrypoints)
     4. `uv run mypy scripts/common scripts/ops` *(strict shared/ops typing scope across all **27** files; legacy multi-thousand-line monitor scripts are excluded from blocking `mypy` until incrementally annotated)*
     5. `uv run pytest -v` (`testpaths = ["tests/python"]`, `pythonpath = ["."]`)

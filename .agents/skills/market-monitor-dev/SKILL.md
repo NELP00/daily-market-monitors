@@ -40,7 +40,7 @@ Run the executable gates first; they cover most boxes below mechanically:
 
 ```bash
 uv sync --frozen
-uv run python -m py_compile scripts/monitors/*.py scripts/common/*.py scripts/ops/*.py
+uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/ops/*.py
 uv run ruff check scripts tests
 uv run mypy scripts/common scripts/ops
 uv run pytest -v
