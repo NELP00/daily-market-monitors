@@ -2014,7 +2014,11 @@ def parse_tauric_options_positioning(
         raise ValueError(f"Tauric options payload missing positive spot close for {symbol}")
     session_date = str(expiry_payload.get("session_date") or strike_payload.get("session_date") or "").strip()
 
-    # Total volume & OI across all expiries
+    # Nearest expiry rows (also yield exact totals across expiries when unpaginated)
+    exp_rows = [r for r in (expiry_payload.get("data") or []) if isinstance(r, dict) and r.get("expiry")]
+    exp_rows.sort(key=lambda r: str(r.get("expiry") or ""))
+
+    # Total volume & OI across all expiries (prefer explicit total_payload if supplied, else sum expiry rows)
     tot_vol = 0
     tot_call_oi = 0
     tot_put_oi = 0
@@ -2026,10 +2030,14 @@ def parse_tauric_options_positioning(
             tot_vol = int(_parse_float(vobj.get("call")) or 0) + int(_parse_float(vobj.get("put")) or 0)
             tot_call_oi = int(_parse_float(oobj.get("call")) or 0)
             tot_put_oi = int(_parse_float(oobj.get("put")) or 0)
+    else:
+        for erow in exp_rows:
+            vobj = erow.get("volume") if isinstance(erow.get("volume"), dict) else {}
+            oobj = erow.get("open_interest") if isinstance(erow.get("open_interest"), dict) else {}
+            tot_vol += int(_parse_float(vobj.get("call")) or 0) + int(_parse_float(vobj.get("put")) or 0)
+            tot_call_oi += int(_parse_float(oobj.get("call")) or 0)
+            tot_put_oi += int(_parse_float(oobj.get("put")) or 0)
 
-    # Nearest expiry share & max pain
-    exp_rows = [r for r in (expiry_payload.get("data") or []) if isinstance(r, dict) and r.get("expiry")]
-    exp_rows.sort(key=lambda r: str(r.get("expiry") or ""))
     nearest = exp_rows[0] if exp_rows else {}
     near_exp = str(nearest.get("expiry") or "").strip()
     near_v = nearest.get("volume") if isinstance(nearest.get("volume"), dict) else {}
@@ -2121,27 +2129,75 @@ def fetch_tauric_options_positioning(
             )
         return {}
 
+    def _fetch_one(sym: str) -> tuple[dict[str, Any] | None, tuple[str, bool] | None]:
+        try:
+            q_sym = urllib.parse.quote(sym)
+            # Round-trip 1: by=expiry yields exact totals when unpaginated and fails fast on unsupported symbols.
+            exp_p = json.loads(
+                tauric_http_get(f"/v1/securities/{q_sym}/options/breakdown?by=expiry&limit=50", api_key).decode("utf-8")
+            )
+
+            def _fetch_near() -> Any:
+                try:
+                    return json.loads(
+                        tauric_http_get(
+                            f"/v1/securities/{q_sym}/options?expiry=nearest&sort=moneyness&limit=60",
+                            api_key,
+                        ).decode("utf-8")
+                    )
+                except Exception as exc_near:
+                    print(f"[warn] Tauric near-expiry Greeks unavailable ({sym}): {exc_near}", file=sys.stderr)
+                    return None
+
+            def _fetch_total() -> Any:
+                try:
+                    return json.loads(
+                        tauric_http_get(f"/v1/securities/{q_sym}/options/breakdown", api_key).decode("utf-8")
+                    )
+                except Exception:
+                    return None
+
+            sub_tasks: dict[str, Any] = {
+                "strike": lambda: json.loads(
+                    tauric_http_get(
+                        f"/v1/securities/{q_sym}/options/breakdown?by=strike&sort=open_interest&limit=30",
+                        api_key,
+                    ).decode("utf-8")
+                ),
+                "near": _fetch_near,
+            }
+            if exp_p.get("next_cursor"):
+                sub_tasks["total"] = _fetch_total
+
+            sub_res = run_parallel(sub_tasks, max_workers=len(sub_tasks))
+            parsed = parse_tauric_options_positioning(
+                sym,
+                sub_res.get("total"),
+                exp_p,
+                sub_res["strike"],
+                sub_res.get("near"),
+            )
+            return parsed, None
+        except Exception as exc:
+            print(f"[warn] Tauric options breakdown unavailable ({sym}): {exc}", file=sys.stderr)
+            return None, parse_tauric_http_error(exc)
+
+    results = run_parallel(
+        {sym: (lambda s=sym: _fetch_one(s)) for sym in tickers},
+        max_workers=max(1, min(2, len(tickers))),
+    )
     out: dict[str, dict[str, Any]] = {}
     last_err: tuple[str, bool] = ("", False)
     latest_date = ""
     for sym in tickers:
-        try:
-            q_sym = urllib.parse.quote(sym)
-            tot_p = json.loads(tauric_http_get(f"/v1/securities/{q_sym}/options/breakdown", api_key).decode("utf-8"))
-            exp_p = json.loads(tauric_http_get(f"/v1/securities/{q_sym}/options/breakdown?by=expiry&limit=10", api_key).decode("utf-8"))
-            stk_p = json.loads(tauric_http_get(f"/v1/securities/{q_sym}/options/breakdown?by=strike&sort=open_interest&limit=30", api_key).decode("utf-8"))
-            near_p = None
-            try:
-                near_p = json.loads(tauric_http_get(f"/v1/securities/{q_sym}/options?expiry=nearest&sort=moneyness&limit=60", api_key).decode("utf-8"))
-            except Exception as exc_near:
-                print(f"[warn] Tauric near-expiry Greeks unavailable ({sym}): {exc_near}", file=sys.stderr)
-            parsed = parse_tauric_options_positioning(sym, tot_p, exp_p, stk_p, near_p)
+        parsed, err = results[sym]
+        if err is not None:
+            last_err = err
+            continue
+        if parsed is not None:
             out[sym] = parsed
             if parsed.get("date") and str(parsed["date"]) > latest_date:
                 latest_date = str(parsed["date"])
-        except Exception as exc:
-            last_err = parse_tauric_http_error(exc)
-            print(f"[warn] Tauric options breakdown unavailable ({sym}): {exc}", file=sys.stderr)
 
     if feed_states is not None:
         n_ok, n_exp = len(out), len(tickers)

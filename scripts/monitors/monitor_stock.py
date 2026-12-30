@@ -4962,6 +4962,9 @@ def parse_tauric_options_positioning(
         raise ValueError(f"Tauric options payload missing positive spot close for {symbol}")
     session_date = _clean_text(expiry_payload.get("session_date") or strike_payload.get("session_date"))
 
+    exp_rows = [r for r in (expiry_payload.get("data") or []) if isinstance(r, dict) and r.get("expiry")]
+    exp_rows.sort(key=lambda r: str(r.get("expiry") or ""))
+
     tot_vol = tot_call_oi = tot_put_oi = 0
     if isinstance(total_payload, dict) and isinstance(total_payload.get("data"), list) and total_payload["data"]:
         trow = total_payload["data"][0]
@@ -4971,9 +4974,14 @@ def parse_tauric_options_positioning(
             tot_vol = int(_parse_float(vobj.get("call")) or 0) + int(_parse_float(vobj.get("put")) or 0)
             tot_call_oi = int(_parse_float(oobj.get("call")) or 0)
             tot_put_oi = int(_parse_float(oobj.get("put")) or 0)
+    else:
+        for erow in exp_rows:
+            vobj = erow.get("volume") if isinstance(erow.get("volume"), dict) else {}
+            oobj = erow.get("open_interest") if isinstance(erow.get("open_interest"), dict) else {}
+            tot_vol += int(_parse_float(vobj.get("call")) or 0) + int(_parse_float(vobj.get("put")) or 0)
+            tot_call_oi += int(_parse_float(oobj.get("call")) or 0)
+            tot_put_oi += int(_parse_float(oobj.get("put")) or 0)
 
-    exp_rows = [r for r in (expiry_payload.get("data") or []) if isinstance(r, dict) and r.get("expiry")]
-    exp_rows.sort(key=lambda r: str(r.get("expiry") or ""))
     nearest = exp_rows[0] if exp_rows else {}
     near_exp = _clean_text(nearest.get("expiry"))
     next_exp = _clean_text(exp_rows[1].get("expiry")) if len(exp_rows) >= 2 else ""
@@ -5074,30 +5082,54 @@ def fetch_tauric_options(
         return None
     sym = urllib.parse.quote(ticker.strip().upper())
     try:
-        tot_p = json.loads(tauric_http_get(f"/v1/securities/{sym}/options/breakdown", api_key).decode("utf-8"))
-        exp_p = json.loads(tauric_http_get(f"/v1/securities/{sym}/options/breakdown?by=expiry&limit=10", api_key).decode("utf-8"))
-        stk_p = json.loads(
-            tauric_http_get(f"/v1/securities/{sym}/options/breakdown?by=strike&sort=open_interest&limit=30", api_key).decode("utf-8")
+        # Round-trip 1: by=expiry fails fast in 1 call on unsupported tickers and yields exact totals when unpaginated.
+        exp_p = json.loads(
+            tauric_http_get(f"/v1/securities/{sym}/options/breakdown?by=expiry&limit=50", api_key).decode("utf-8")
         )
-        # Only fetch contract-level Greeks for the nearest 2 expiries after breakdown succeeds (0 extra credits on unsupported tickers)
         exp_dates = sorted(
             str(r.get("expiry") or "") for r in (exp_p.get("data") or []) if isinstance(r, dict) and r.get("expiry")
         )
-        front_ch = next_ch = None
+
+        def _fetch_opt_chain(exp_date: str) -> Any:
+            try:
+                return json.loads(
+                    tauric_http_get(
+                        f"/v1/securities/{sym}/options?expiry={urllib.parse.quote(exp_date)}&limit=100",
+                        api_key,
+                    ).decode("utf-8")
+                )
+            except Exception:
+                return None
+
+        def _fetch_opt_total() -> Any:
+            try:
+                return json.loads(tauric_http_get(f"/v1/securities/{sym}/options/breakdown", api_key).decode("utf-8"))
+            except Exception:
+                return None
+
+        # Round-trip 2: fetch strike OI walls + nearest 2 expiry chains (and total fallback only if expiry page truncated) in parallel.
+        sub_tasks: dict[str, Any] = {
+            "strike": lambda: json.loads(
+                tauric_http_get(
+                    f"/v1/securities/{sym}/options/breakdown?by=strike&sort=open_interest&limit=30",
+                    api_key,
+                ).decode("utf-8")
+            ),
+        }
+        if exp_p.get("next_cursor"):
+            sub_tasks["total"] = _fetch_opt_total
         if exp_dates:
-            try:
-                front_ch = json.loads(
-                    tauric_http_get(f"/v1/securities/{sym}/options?expiry={urllib.parse.quote(exp_dates[0])}&limit=100", api_key).decode("utf-8")
-                )
-            except Exception:
-                front_ch = None
+            d0 = exp_dates[0]
+            sub_tasks["front"] = lambda d=d0: _fetch_opt_chain(d)
         if len(exp_dates) >= 2:
-            try:
-                next_ch = json.loads(
-                    tauric_http_get(f"/v1/securities/{sym}/options?expiry={urllib.parse.quote(exp_dates[1])}&limit=100", api_key).decode("utf-8")
-                )
-            except Exception:
-                next_ch = None
+            d1 = exp_dates[1]
+            sub_tasks["next"] = lambda d=d1: _fetch_opt_chain(d)
+
+        sub_res = run_parallel(sub_tasks, max_workers=len(sub_tasks))
+        stk_p = sub_res["strike"]
+        tot_p = sub_res.get("total")
+        front_ch = sub_res.get("front")
+        next_ch = sub_res.get("next")
 
         res = parse_tauric_options_positioning(
             ticker,

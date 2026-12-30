@@ -1,8 +1,10 @@
 import datetime as dt
+import json
 import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from scripts.monitors import monitor_positioning as mp
 
@@ -1243,6 +1245,65 @@ class TestMonitorPositioning(unittest.TestCase):
         )
         self.assertIn("Elevated vol-of-vol (`VVIX` 120.0)", s_vvix)
         self.assertIn("avoid buying expensive `VIX` calls", s_vvix)
+
+    def test_tauric_options_expiry_totals_and_parallel_fanout(self):
+        seen: list[str] = []
+
+        def _make_fake(next_cursor: str | None):
+            def _fake_get(path: str, api_key: str, **kwargs) -> bytes:
+                seen.append(path)
+                if path.endswith("/options/breakdown"):
+                    return json.dumps(
+                        {
+                            "session_date": "2026-12-29",
+                            "data": [{"volume": {"call": 8000, "put": 2000}, "open_interest": {"call": 60000, "put": 30000}}],
+                        }
+                    ).encode("utf-8")
+                if "by=expiry" in path:
+                    return json.dumps(
+                        {
+                            "session_date": "2026-12-29",
+                            "underlying": {"close": 700.0},
+                            "next_cursor": next_cursor,
+                            "data": [
+                                {"expiry": "2026-12-30", "volume": {"call": 600, "put": 400}, "open_interest": {"call": 2000, "put": 1000}, "max_pain": 698.0},
+                                {"expiry": "2027-01-15", "volume": {"call": 500, "put": 500}, "open_interest": {"call": 3000, "put": 1500}, "max_pain": 695.0},
+                            ],
+                        }
+                    ).encode("utf-8")
+                if "by=strike" in path:
+                    return json.dumps(
+                        {
+                            "session_date": "2026-12-29",
+                            "data": [
+                                {"strike": 720.0, "open_interest": {"call": 5000, "put": 100}},
+                                {"strike": 680.0, "open_interest": {"call": 100, "put": 4500}},
+                            ],
+                        }
+                    ).encode("utf-8")
+                return json.dumps({"data": []}).encode("utf-8")
+
+            return _fake_get
+
+        # 1. Unpaginated -> 3 calls per ticker (6 total for SPY + QQQ), exact totals summed from expiries
+        st: dict = {}
+        with mock.patch.object(mp, "tauric_http_get", side_effect=_make_fake(None)):
+            res = mp.fetch_tauric_options_positioning("dummy-key", ("SPY", "QQQ"), feed_states=st)
+        self.assertEqual(list(res.keys()), ["SPY", "QQQ"])
+        self.assertEqual(len(seen), 6)
+        self.assertFalse(any(p.endswith("/options/breakdown") for p in seen))
+        self.assertEqual(res["SPY"]["total_vol"], 2000)
+        self.assertAlmostEqual(res["SPY"]["oi_pc"], 0.5, places=2)
+        self.assertAlmostEqual(res["SPY"]["nearest_vol_share_pct"], 50.0, places=1)
+        self.assertEqual(st["tauric_options"]["status"], "ok")
+
+        # 2. Paginated -> includes ungrouped /options/breakdown fallback (4 calls for 1 ticker)
+        seen.clear()
+        with mock.patch.object(mp, "tauric_http_get", side_effect=_make_fake("page-2")):
+            res_pag = mp.fetch_tauric_options_positioning("dummy-key", ("SPY",))
+        self.assertEqual(len(seen), 4)
+        self.assertTrue(any(p.endswith("/options/breakdown") for p in seen))
+        self.assertEqual(res_pag["SPY"]["total_vol"], 10000)
 
 
 if __name__ == "__main__":

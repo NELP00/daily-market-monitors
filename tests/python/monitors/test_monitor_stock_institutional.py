@@ -2737,6 +2737,71 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         self.assertEqual(st_ohlcv["tauric_ohlcv"]["status"], "ok")
         self.assertIn("fallback after Tauric rate_limited (HTTP 429)", st_ohlcv["tauric_ohlcv"]["detail"])
 
+    def test_tauric_options_expiry_totals_and_parallel_fanout(self) -> None:
+        seen: list[str] = []
+
+        def _make_fake(next_cursor: str | None):
+            def _fake_get(path: str, api_key: str, **kwargs) -> bytes:
+                seen.append(path)
+                if path.endswith("/options/breakdown"):
+                    return json.dumps(
+                        {
+                            "session_date": "2026-12-29",
+                            "data": [{"volume": {"call": 9000, "put": 1000}, "open_interest": {"call": 50000, "put": 25000}}],
+                        }
+                    ).encode("utf-8")
+                if "by=expiry" in path:
+                    return json.dumps(
+                        {
+                            "session_date": "2026-12-29",
+                            "underlying": {"close": 140.0},
+                            "next_cursor": next_cursor,
+                            "data": [
+                                {"expiry": "2027-01-02", "volume": {"call": 600, "put": 400}, "open_interest": {"call": 2000, "put": 1000}, "max_pain": 139.0},
+                                {"expiry": "2027-01-09", "volume": {"call": 500, "put": 500}, "open_interest": {"call": 3000, "put": 1500}, "max_pain": 140.0},
+                            ],
+                        }
+                    ).encode("utf-8")
+                if "by=strike" in path:
+                    return json.dumps(
+                        {
+                            "session_date": "2026-12-29",
+                            "data": [
+                                {"strike": 150.0, "open_interest": {"call": 4000, "put": 100}},
+                                {"strike": 130.0, "open_interest": {"call": 100, "put": 3500}},
+                            ],
+                        }
+                    ).encode("utf-8")
+                return json.dumps({"data": []}).encode("utf-8")
+
+            return _fake_get
+
+        # 1. Unpaginated by=expiry -> 4 calls total (no ungrouped /options/breakdown), totals summed from expiries
+        st_unpag: dict[str, dict] = {}
+        with mock.patch.object(ms, "tauric_http_get", side_effect=_make_fake(None)):
+            res = ms.fetch_tauric_options("NVDA", "dummy-key", feed_states=st_unpag)
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertEqual(len(seen), 4)
+        self.assertFalse(any(p.endswith("/options/breakdown") for p in seen))
+        self.assertEqual(res["total_vol"], 2000)
+        self.assertEqual(res["total_oi"], 7500)
+        self.assertAlmostEqual(res["pc_oi_ratio"], 0.5, places=2)
+        self.assertAlmostEqual(res["nearest_vol_share_pct"], 50.0, places=1)
+        self.assertEqual(res["call_wall"], 150.0)
+        self.assertEqual(res["put_wall"], 130.0)
+
+        # 2. Paginated by=expiry (next_cursor set) -> fetches ungrouped /options/breakdown fallback (5 calls)
+        seen.clear()
+        with mock.patch.object(ms, "tauric_http_get", side_effect=_make_fake("cursor-2")):
+            res_pag = ms.fetch_tauric_options("NVDA", "dummy-key")
+        self.assertIsNotNone(res_pag)
+        assert res_pag is not None
+        self.assertEqual(len(seen), 5)
+        self.assertTrue(any(p.endswith("/options/breakdown") for p in seen))
+        self.assertEqual(res_pag["total_vol"], 10000)
+        self.assertEqual(res_pag["total_oi"], 75000)
+
 
 if __name__ == "__main__":
     unittest.main()

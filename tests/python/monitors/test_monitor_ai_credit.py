@@ -1360,6 +1360,61 @@ class TestMonitorAiCredit(unittest.TestCase):
         self.assertIsNotNone(mv)
         self.assertEqual(seen_paths, ["/v1/series/us.volatility_index.move/history?interval=1d&limit=60"])
 
+    def test_tauric_oas_backfill_only_and_drop_bb(self):
+        spreads_payload = {
+            "data": [
+                {"label": "AA", "series": {"key": "series:oas.aa"}, "latest": {"value": 0.68, "period": {"end": "2026-12-29"}}},
+                {"label": "BBB", "series": {"key": "series:oas.bbb"}, "latest": {"value": 1.21, "period": {"end": "2026-12-29"}}},
+                {"label": "BB", "series": {"key": "series:oas.bb"}, "latest": {"value": 2.15, "period": {"end": "2026-12-29"}}},
+                {"label": "B", "series": {"key": "series:oas.b"}, "latest": {"value": 3.93, "period": {"end": "2026-12-29"}}},
+                {"label": "CCC", "series": {"key": "series:oas.ccc"}, "latest": {"value": 13.39, "period": {"end": "2026-12-29"}}},
+            ]
+        }
+        seen: list[str] = []
+
+        def _fake_get(path: str, api_key: str, **kwargs) -> bytes:
+            seen.append(path)
+            if path == "/v1/markets/credit/spreads":
+                return json.dumps(spreads_payload).encode("utf-8")
+            return json.dumps(
+                {"data": [{"period": {"end": "2026-12-22"}, "value": 1.15}, {"period": {"end": "2026-12-29"}, "value": 1.21}]}
+            ).encode("utf-8")
+
+        # 1. Existing CSV has fresh 5-10d anchor and <=4d latest gap -> skips ALL /observations calls (1 call total)
+        fresh_csv = {
+            "2026-12-22": {"tauric_aa_oas_bp": "68.0", "tauric_bbb_oas_bp": "122.0", "tauric_b_oas_bp": "399.0", "tauric_ccc_oas_bp": "1341.0"},
+            "2026-12-28": {"tauric_aa_oas_bp": "68.0", "tauric_bbb_oas_bp": "121.0", "tauric_b_oas_bp": "393.0", "tauric_ccc_oas_bp": "1339.0"},
+        }
+        fs_skip: dict = {}
+        with mock.patch.object(mac, "tauric_http_get", side_effect=_fake_get):
+            res_skip = mac.fetch_tauric_credit_spreads(
+                "dummy-key",
+                ref_date=dt.date(2026, 12, 29),
+                feed_states=fs_skip,
+                existing_history=fresh_csv,
+            )
+        self.assertIsNotNone(res_skip)
+        self.assertEqual(seen, ["/v1/markets/credit/spreads"])
+        self.assertIn("csv hist", fs_skip["tauric_credit_oas"]["detail"])
+
+        # 2. Gapped CSV (>4d since last OAS print) -> backfills AA/BBB/B/CCC only (never BB)
+        seen.clear()
+        gapped_csv = {
+            "2026-12-22": {"tauric_aa_oas_bp": "68.0", "tauric_bbb_oas_bp": "122.0", "tauric_b_oas_bp": "399.0", "tauric_ccc_oas_bp": "1341.0"},
+        }
+        fs_bf: dict = {}
+        with mock.patch.object(mac, "tauric_http_get", side_effect=_fake_get):
+            res_bf = mac.fetch_tauric_credit_spreads(
+                "dummy-key",
+                ref_date=dt.date(2026, 12, 29),
+                feed_states=fs_bf,
+                existing_history=gapped_csv,
+            )
+        self.assertIsNotNone(res_bf)
+        self.assertEqual(len(seen), 5)  # 1 spreads + 4 observations (AA, BBB, B, CCC)
+        self.assertFalse(any("/oas.bb/" in p for p in seen))
+        self.assertIn("4 hist", fs_bf["tauric_credit_oas"]["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

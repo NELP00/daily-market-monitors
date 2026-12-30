@@ -3116,14 +3116,56 @@ def _series_calendar_delta(series_bp: Dict[str, float], ref_iso: str, min_days: 
     return round(cur_v - cands[0][1], 1)
 
 
+_TAURIC_OAS_HISTORY_COLS: Tuple[Tuple[str, str], ...] = (
+    ("AA", "tauric_aa_oas_bp"),
+    ("BBB", "tauric_bbb_oas_bp"),
+    ("B", "tauric_b_oas_bp"),
+    ("CCC", "tauric_ccc_oas_bp"),
+)
+
+
+def _history_has_recent_oas(
+    existing_history: Optional[Dict[str, Dict[str, str]]],
+    oas_date: str,
+    *,
+    max_gap_days: int = 4,
+) -> bool:
+    """Return True if local CSV history already covers all 4 tracked OAS tiers with a 5-10d 1W anchor and no >4d gap."""
+    if not existing_history or not oas_date:
+        return False
+    try:
+        lat_d = dt.date.fromisoformat(oas_date[:10])
+    except ValueError:
+        return False
+    for _, col in _TAURIC_OAS_HISTORY_COLS:
+        valid_dates: List[dt.date] = []
+        for d_s, row in existing_history.items():
+            if not isinstance(row, dict) or parse_float(row.get(col)) is None:
+                continue
+            try:
+                d_obj = dt.date.fromisoformat(d_s[:10])
+            except ValueError:
+                continue
+            if d_obj <= lat_d:
+                valid_dates.append(d_obj)
+        if not valid_dates:
+            return False
+        has_wow_anchor = any(5 <= (lat_d - d_obj).days <= 10 for d_obj in valid_dates)
+        latest_gap = (lat_d - max(valid_dates)).days
+        if not has_wow_anchor or latest_gap > max_gap_days:
+            return False
+    return True
+
+
 def fetch_tauric_credit_spreads(
     api_key: str,
     *,
     ref_date: Optional[dt.date] = None,
     feed_states: Optional[Dict[str, Dict[str, Any]]] = None,
     fetch_history: bool = True,
+    existing_history: Optional[Dict[str, Dict[str, str]]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Fetch broad US corporate OAS rating ladder (AAA-CCC) & 35d observation history from Tauric API."""
+    """Fetch broad US corporate OAS rating ladder (AAA-CCC) & backfill-only 35d observation history from Tauric API."""
     if not api_key:
         if feed_states is not None:
             feed_states["tauric_credit_oas"] = make_feed_state(
@@ -3141,28 +3183,41 @@ def fetch_tauric_credit_spreads(
         parsed["age_days"] = age
         parsed["stale"] = stale
 
-        # Optional 35-day daily OAS history for day-1 1W/1M macro-vs-idiosyncratic attribution
+        # Backfill-only 35-day daily OAS history (AA/BBB/B/CCC); skipped when local CSV already has fresh 1W anchors
         history_bp: Dict[str, Dict[str, float]] = {}
         chg_1w_bp: Dict[str, Optional[float]] = {}
         chg_1m_bp: Dict[str, Optional[float]] = {}
-        if fetch_history:
+        oas_d = parsed.get("date", "")
+        csv_covered = bool(fetch_history and _history_has_recent_oas(existing_history, oas_d))
+        if fetch_history and not csv_covered:
             s_keys = parsed.get("series_keys") or {}
-            oas_d = parsed.get("date", "")
-            for lbl in ("AA", "BBB", "BB", "B", "CCC"):
-                slug = s_keys.get(lbl)
-                if not slug:
-                    continue
+
+            def _fetch_one_obs(lbl: str, slug: str) -> Optional[Dict[str, float]]:
                 try:
-                    obs_raw = tauric_http_get(f"/v1/series/{urllib.parse.quote(slug)}/observations?limit=35", api_key, timeout=10)
-                    obs_map = parse_tauric_oas_observations(json.loads(obs_raw.decode("utf-8")))
+                    obs_raw = tauric_http_get(
+                        f"/v1/series/{urllib.parse.quote(slug)}/observations?limit=35",
+                        api_key,
+                        timeout=10,
+                    )
+                    return parse_tauric_oas_observations(json.loads(obs_raw.decode("utf-8")))
+                except Exception as exc:
+                    print(f"[warn] Tauric OAS history fetch failed for {lbl} ({slug}): {exc}", file=sys.stderr)
+                    return None
+
+            obs_tasks = {
+                lbl: (lambda l_val=lbl, s_val=s_keys[lbl]: _fetch_one_obs(l_val, s_val))
+                for lbl, _ in _TAURIC_OAS_HISTORY_COLS
+                if s_keys.get(lbl)
+            }
+            if obs_tasks:
+                obs_results = run_parallel(obs_tasks, max_workers=min(4, len(obs_tasks)))
+                for lbl, obs_map in obs_results.items():
                     if obs_map:
                         history_bp[lbl] = obs_map
                         latest_obs_d = max(obs_map.keys())
                         ref_obs_d = oas_d if oas_d in obs_map else latest_obs_d
                         chg_1w_bp[lbl] = _series_calendar_delta(obs_map, ref_obs_d, 5, 10, 7)
                         chg_1m_bp[lbl] = _series_calendar_delta(obs_map, ref_obs_d, 22, 36, 30)
-                except Exception as exc:
-                    print(f"[warn] Tauric OAS history fetch failed for {lbl} ({slug}): {exc}", file=sys.stderr)
         parsed["history_bp"] = history_bp
         parsed["chg_1w_bp"] = chg_1w_bp
         parsed["chg_1m_bp"] = chg_1m_bp
@@ -3181,6 +3236,8 @@ def fetch_tauric_credit_spreads(
                 bits.append(f"CCC {ccc:.0f}bp")
             if history_bp:
                 bits.append(f"{len(history_bp)} hist")
+            elif csv_covered:
+                bits.append("csv hist")
             feed_states["tauric_credit_oas"] = make_feed_state(
                 "Tauric (`Corporate OAS Ladder`)",
                 "degraded" if stale else "ok",
@@ -4887,6 +4944,8 @@ def _collect_ai_credit_feeds(
     now_utc: dt.datetime,
     mkt_date: dt.date,
     feed_states: Dict[str, Dict[str, Any]],
+    *,
+    existing_history: Optional[Dict[str, Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     def _fetch_gloom_group() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
         fs: Dict[str, Dict[str, Any]] = {}
@@ -4920,7 +4979,12 @@ def _collect_ai_credit_feeds(
 
     def _fetch_tauric_group() -> Dict[str, Tuple[Any, Dict[str, Dict[str, Any]]]]:
         tasks: Dict[str, Any] = {
-            "credit": lambda: _run_with_fs(fetch_tauric_credit_spreads, cfg.tauric_api_key, ref_date=mkt_date),
+            "credit": lambda: _run_with_fs(
+                fetch_tauric_credit_spreads,
+                cfg.tauric_api_key,
+                ref_date=mkt_date,
+                existing_history=existing_history,
+            ),
             "move": lambda: (fetch_tauric_move(cfg.tauric_api_key, ref_date=mkt_date), {}),
         }
         for tkr in TAURIC_CREDIT_THESIS_TICKERS:
@@ -5157,10 +5221,10 @@ def main() -> int:
     )
     now_utc = dt.datetime.now(dt.timezone.utc)
     mkt_date = us_market_date(now_utc)
-    feed_states: Dict[str, Dict[str, Any]] = {}
-    feeds = _collect_ai_credit_feeds(cfg, now_utc, mkt_date, feed_states)
-
     rows = load_history(cfg.history_path)
+    feed_states: Dict[str, Dict[str, Any]] = {}
+    feeds = _collect_ai_credit_feeds(cfg, now_utc, mkt_date, feed_states, existing_history=rows)
+
     _merge_ai_credit_history(rows, feeds["series_map"], feeds["peers"], feeds["bond_data"], feeds["tauric_credit"])
     ordered_preview = [rows[d] for d in sorted(rows.keys())]
 
