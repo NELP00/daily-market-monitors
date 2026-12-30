@@ -16,7 +16,6 @@ import httpx
 
 from scripts.common.errors import classify_fetch_error
 from scripts.common.http import get_http_client, read_bounded
-from scripts.common.protocols import TauricRateLimiter, TauricResponseCache
 from scripts.common.tauric_cache import (
     TAURIC_DEFAULT_CACHE_TTL_SEC,
     TAURIC_NEG_CACHE_MAX_BYTES,
@@ -26,6 +25,7 @@ from scripts.common.tauric_cache import (
     default_cache_ttl,
     extract_tauric_error_envelope,
 )
+from scripts.common.tauric_ports import TauricRateLimiter, TauricResponseCache
 from scripts.common.tauric_rate_limit import (
     TAURIC_RATE_LIMIT_MAX_CALLS,
     TAURIC_RATE_LIMIT_WINDOW_SEC,

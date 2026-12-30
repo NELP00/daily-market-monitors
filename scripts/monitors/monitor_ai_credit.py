@@ -53,13 +53,13 @@ from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
 from scripts.common.feed_state import make_feed_state
 from scripts.common.finviz import fetch_finviz_screener_views
+from scripts.common.gloom import GloomCdsSnapshot
 from scripts.common.html_parsers import (
     extract_html_tables,
     extract_jsonld_scripts,
 )
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
 from scripts.common.http import http_get_text as _common_http_get_text
-from scripts.common.models import GloomCdsSnapshot
 from scripts.common.monitor_io import emit_report_output
 from scripts.common.parsing import clean_text as _clean_text
 from scripts.common.parsing import parse_float as _common_parse_float

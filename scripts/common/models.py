@@ -1,4 +1,4 @@
-"""Validated Pydantic v2 schemas for monitor ingestion boundaries and artifacts."""
+"""Layer 0 provider-neutral Pydantic v2 boundary schemas for monitor provenance and artifacts."""
 
 from __future__ import annotations
 
@@ -16,24 +16,6 @@ class FeedState(BaseModel):
     reason: str = ""
     retryable: bool = False
     detail: str = ""
-
-
-class TauricErrorDetail(BaseModel):
-    """Inner error payload from api.tauric.ai error envelopes."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    code: str = ""
-    retry: str = ""
-    message: str = ""
-
-
-class TauricErrorEnvelope(BaseModel):
-    """Top-level JSON error envelope returned by api.tauric.ai."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    error: TauricErrorDetail
 
 
 class WatchlistItem(BaseModel):
@@ -67,14 +49,3 @@ class ReportIndexEntry(BaseModel):
     issueNumber: int = Field(ge=0)
     issueUrl: str
     updatedAt: str
-
-
-class GloomCdsSnapshot(BaseModel):
-    """Validated single-day 5Y CDS print parsed from Gloom Data HTML or JSON-LD."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    date: str
-    spread_bp: float
-    change_bp: float | None = None
-    trades: int | None = None

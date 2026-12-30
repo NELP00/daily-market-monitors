@@ -19,7 +19,6 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from scripts.common.concurrency import run_parallel
-from scripts.common.protocols import IssueTracker, MonitorStage, ReportPublisher
 from scripts.common.tauric import format_tauric_run_stats, reset_tauric_run_stats
 from scripts.ops.github_issues import (
     GitHubIssueTracker,
@@ -27,6 +26,7 @@ from scripts.ops.github_issues import (
     load_open_issues_map,
     make_cached_issue_resolver,
 )
+from scripts.ops.protocols import IssueTracker, MonitorStage, ReportPublisher
 from scripts.ops.publish_report import publish_report
 from scripts.ops.run_stocks_watchlist import (
     StockMonitorRunner,
