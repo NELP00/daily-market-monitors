@@ -3,7 +3,7 @@
 **Document Version:** `1.6`  
 **Effective Date:** `2026-12-30`  
 **Status:** Normative operational and architectural specification for the automated daily monitor loop, runtime HTTP/retry/provenance pipeline, and developer/CI quality-gate loop  
-**Companion Architecture Spec:** [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) *(4-layer architecture w/ selective ports, provider-neutral `core_analysis/`, SOLID compliance, AST Layer 0+1 purity, ADRs, and Clean Code standards)*  
+**Companion Architecture Spec:** [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) *(concise 4-layer architecture, provider-neutral `core_analysis/`, core design rules, AST Layer 0+1 purity, and `INV-CA-1..10`)*  
 **Primary Entry Points:**
 - Composite Actions: [`.github/actions/setup-monitor-env/action.yml`](../../.github/actions/setup-monitor-env/action.yml), [`.github/actions/publish-monitor-issue/action.yml`](../../.github/actions/publish-monitor-issue/action.yml), [`.github/actions/commit-monitor-data/action.yml`](../../.github/actions/commit-monitor-data/action.yml)
 - Workflows: [`.github/workflows/daily-monitors-dag.yml`](../../.github/workflows/daily-monitors-dag.yml) *(unified scheduled 5-wave DAG)*; manual `workflow_dispatch`-only: [`.github/workflows/gpu-rent-daily-monitor.yml`](../../.github/workflows/gpu-rent-daily-monitor.yml), [`.github/workflows/fedwatch-daily-monitor.yml`](../../.github/workflows/fedwatch-daily-monitor.yml), [`.github/workflows/ai-credit-daily-monitor.yml`](../../.github/workflows/ai-credit-daily-monitor.yml), [`.github/workflows/positioning-daily-monitor.yml`](../../.github/workflows/positioning-daily-monitor.yml), [`.github/workflows/cybersecurity-daily-monitor.yml`](../../.github/workflows/cybersecurity-daily-monitor.yml), [`.github/workflows/stocks-daily-monitor.yml`](../../.github/workflows/stocks-daily-monitor.yml); CI: [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)
@@ -166,7 +166,7 @@ Each `scripts/monitors/monitor_*.py` entrypoint preserves its standalone `sys.pa
 | `scripts/monitors/positioning/` | `render.py` | SVG vol/dispersion chart & Markdown briefing (incl. provenance table) |
 | `scripts/monitors/stock/` | `news.py`, `render.py`, `sec.py`, `tauric.py` | News dedup/tagging, SEC EDGAR/XBRL/Form 4/8-K parsers, Tauric options/enrichment adapters & Markdown sections (incl. provenance table) |
 
-See [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) for the AST-enforced Layer 0 + Layer 1 purity rule, SOLID compliance matrix, and ADRs.
+See [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) for the 4-layer dependency rule, provider-neutral `core_analysis/` standard, core design rules (`ADR-03`), and `INV-CA-1..10`.
 
 ### 3.2 `httpx` + `tenacity` Retry, Concurrency & Caching Mechanics
 
@@ -321,7 +321,7 @@ To add or remove a Python dependency:
 | `INV-CI-1` | `uv sync --frozen` in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) + `test_dependency_policy_gate` (`uv.lock` missing) |
 | `INV-CI-2`, `INV-CI-3`, `INV-CI-4` | `gate_dependency_policy` + `test_dependency_policy_gate` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) |
 | `INV-CI-5` | `gate_agents_md` + `test_agents_md_gate_flags_missing_path_and_command_not_in_ci` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) |
-| `INV-CA-1..8` | `gate_architecture_and_docs` + `test_architecture_and_docs_gate` + `test_gates_uniform_spec_and_run_clean` + `test_repo_workflows_pass_against_real_tree` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) + `test_time_utils_dst_and_age`, `test_parsing_helpers`, `test_analytics_helpers`, `test_publish_report_fresh_update_and_corrupt_recovery`, `test_run_stocks_watchlist_helpers`, `test_protocols_and_hysteresis_replay`, `test_concurrency_collect_feeds_parallel`, `test_tauric_client_dip_injection`, `test_rss_finviz_csv_snapshot_and_monitor_io`, `test_dag_custom_stage_ocp_and_github_issue_tracker` in [`tests/python/test_common.py`](../../tests/python/test_common.py) |
+| `INV-CA-1..10` | `gate_architecture_and_docs` + `test_architecture_and_docs_gate` + `test_layer0_provider_tokens_extra_imports_and_unclassified_module` + `test_gates_uniform_spec_and_run_clean` + `test_repo_workflows_pass_against_real_tree` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) + [`tests/python/test_layer0_parity.py`](../../tests/python/test_layer0_parity.py) + `test_time_utils_dst_and_age`, `test_parsing_helpers`, `test_analytics_helpers`, `test_publish_report_fresh_update_and_corrupt_recovery`, `test_run_stocks_watchlist_helpers`, `test_protocols_and_hysteresis_replay`, `test_concurrency_collect_feeds_parallel`, `test_tauric_client_dip_injection`, `test_rss_finviz_csv_snapshot_and_monitor_io`, `test_dag_custom_stage_ocp_and_github_issue_tracker` in [`tests/python/test_common.py`](../../tests/python/test_common.py) |
 
 ### 6.2 Peer-Review Sign-Off Checklist
 
