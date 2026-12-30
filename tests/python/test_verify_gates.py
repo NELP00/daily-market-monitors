@@ -141,14 +141,22 @@ class TestVerifyGates(unittest.TestCase):
             "[broken](./specs/alpha/missing.md)\n"
         )
 
-        # Violate Layer 0 with external import and outward Layer 1 import
+        # Violate Layer 0 (protocols.py included) with external import and outward Layer 1 import
         (common_dir / "analytics.py").write_text(
             "import httpx\nfrom scripts.common import http\nfrom .errors import classify_fetch_error\n"
         )
+        (common_dir / "protocols.py").write_text("from scripts.ops import run_daily_dag\n")
+        # Violate Layer 1 outward dependency via absolute and relative imports
+        (common_dir / "rss.py").write_text("import scripts.monitors.monitor_stock\nfrom ..ops import github_issues\n")
+        (common_dir / "finviz.py").write_text("from scripts import monitors\n")
         msgs = " | ".join(m for _, m in vg.gate_architecture_and_docs(root))
         self.assertIn("imports forbidden adapter `httpx`", msgs)
         self.assertIn("imports Layer 1 adapter `scripts.common.http`", msgs)
         self.assertIn("imports Layer 1 adapter `.errors`", msgs)
+        self.assertIn("scripts/common/protocols.py: Layer 0 domain module imports outward layer `scripts.ops`", msgs)
+        self.assertIn("scripts/common/rss.py: Layer 1 adapter imports outward layer `scripts.monitors.monitor_stock`", msgs)
+        self.assertIn("scripts/common/rss.py: Layer 1 adapter imports outward layer `..ops`", msgs)
+        self.assertIn("scripts/common/finviz.py: Layer 1 adapter imports outward layer `scripts.monitors`", msgs)
         self.assertIn("broken relative link `./specs/alpha/missing.md`", msgs)
         self.assertNotIn("not-a-real-file.md", msgs)
         self.assertIn("monitor_beta.py: missing spec docs under docs/specs/beta/", msgs)
@@ -158,6 +166,9 @@ class TestVerifyGates(unittest.TestCase):
 
         # Fix all violations -> clean pass
         (common_dir / "analytics.py").write_text("from scripts.common.parsing import clean_text\n")
+        (common_dir / "protocols.py").write_text("from typing import Protocol\n")
+        (common_dir / "rss.py").write_text("import xml.etree.ElementTree as ET\n")
+        (common_dir / "finviz.py").write_text("from scripts.common.errors import is_http_auth_or_blocked\n")
         (spec_alpha / "spec.md").write_text("# Alpha\nSee [clean](../../architecture/clean.md)\n")
         (root / "docs" / "specs" / "orphan.md").unlink()
         spec_beta = root / "docs" / "specs" / "beta"
@@ -169,6 +180,15 @@ class TestVerifyGates(unittest.TestCase):
             "[beta](./specs/beta/spec.md)\n"
         )
         self.assertEqual(vg.gate_architecture_and_docs(root), [])
+
+    def test_gates_uniform_spec_and_run_clean(self):
+        self.assertGreaterEqual(len(vg.GATES), 10)
+        for spec in vg.GATES:
+            self.assertIsInstance(spec, vg.GateSpec)
+            self.assertTrue(spec.name)
+            self.assertTrue(callable(spec.check))
+        root = Path(__file__).resolve().parents[2]
+        self.assertEqual(vg.run(root), 0)
 
     def test_workflow_gate_dag_mode_accepts_good_and_flags_duplicate_cron_or_drift(self):
         dag_good = (

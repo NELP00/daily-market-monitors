@@ -1,14 +1,14 @@
 # Workflow Loops, Shared Architecture & Dependency Governance Specification
 
-**Document Version:** `1.3`  
-**Effective Date:** `2026-12-29`  
+**Document Version:** `1.4`  
+**Effective Date:** `2026-12-30`  
 **Status:** Normative operational and architectural specification for the automated daily monitor loop, runtime HTTP/retry/provenance pipeline, and developer/CI quality-gate loop  
-**Companion Architecture Spec:** [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) *(4-layer Clean Architecture, AST Layer 0 purity, ADRs, and Clean Code standards)*  
+**Companion Architecture Spec:** [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) *(4-layer Clean Architecture, SOLID compliance, AST Layer 0+1 purity, ADRs, and Clean Code standards)*  
 **Primary Entry Points:**
 - Composite Actions: [`.github/actions/setup-monitor-env/action.yml`](../../.github/actions/setup-monitor-env/action.yml), [`.github/actions/publish-monitor-issue/action.yml`](../../.github/actions/publish-monitor-issue/action.yml), [`.github/actions/commit-monitor-data/action.yml`](../../.github/actions/commit-monitor-data/action.yml)
 - Workflows: [`.github/workflows/daily-monitors-dag.yml`](../../.github/workflows/daily-monitors-dag.yml) *(unified scheduled 5-wave DAG)*; manual `workflow_dispatch`-only: [`.github/workflows/gpu-rent-daily-monitor.yml`](../../.github/workflows/gpu-rent-daily-monitor.yml), [`.github/workflows/fedwatch-daily-monitor.yml`](../../.github/workflows/fedwatch-daily-monitor.yml), [`.github/workflows/ai-credit-daily-monitor.yml`](../../.github/workflows/ai-credit-daily-monitor.yml), [`.github/workflows/positioning-daily-monitor.yml`](../../.github/workflows/positioning-daily-monitor.yml), [`.github/workflows/cybersecurity-daily-monitor.yml`](../../.github/workflows/cybersecurity-daily-monitor.yml), [`.github/workflows/stocks-daily-monitor.yml`](../../.github/workflows/stocks-daily-monitor.yml); CI: [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)
 - Shared Runtime Layer: [`scripts/common/`](../../scripts/common/__init__.py), [`scripts/templates/`](../../scripts/templates)
-- Orchestrators & Gates: [`scripts/ops/run_daily_dag.py`](../../scripts/ops/run_daily_dag.py), [`scripts/ops/run_stocks_watchlist.py`](../../scripts/ops/run_stocks_watchlist.py), [`scripts/ops/publish_report.py`](../../scripts/ops/publish_report.py), [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py)
+- Orchestrators & Gates: [`scripts/ops/run_daily_dag.py`](../../scripts/ops/run_daily_dag.py), [`scripts/ops/run_stocks_watchlist.py`](../../scripts/ops/run_stocks_watchlist.py), [`scripts/ops/github_issues.py`](../../scripts/ops/github_issues.py), [`scripts/ops/publish_report.py`](../../scripts/ops/publish_report.py), [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py)
 - Dependency & Tooling Manifest: [`pyproject.toml`](../../pyproject.toml), [`uv.lock`](../../uv.lock)
 
 **Verified By:** [`tests/python/test_common.py`](../../tests/python/test_common.py), [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py), [`tests/web/check_summary_contract.js`](../../tests/web/check_summary_contract.js), [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py)
@@ -85,10 +85,10 @@ All scheduled runs execute inside a single workflow, [`.github/workflows/daily-m
    - Fails immediately if `pyproject.toml` and `uv.lock` are out of sync.
 
 2. **Stage 2 — Ordered Wave Orchestration ([`scripts/ops/run_daily_dag.py`](../../scripts/ops/run_daily_dag.py))**
-   - Fetches open GitHub Issues **once** via `load_open_issues_map` (`make_cached_issue_resolver` / `resolve_or_create_title_issue` guarded by `threading.Lock`).
-   - Runs Wave 1 (`gpu-rent`, `fedwatch`) concurrently via `run_parallel(..., max_workers=2)`, then sequentially executes `ai-credit` (W2), `positioning` (W3), `cybersecurity` (W4), and `stocks` (W5).
-   - Macro monitors run via `sys.executable`, post to their rolling GitHub Issue, append to `$GITHUB_STEP_SUMMARY`, and call `publish_report(...)` in-process (serialized by `publish_lock`).
-   - The `stocks` stage delegates to [`scripts/ops/run_stocks_watchlist.py`](../../scripts/ops/run_stocks_watchlist.py), which validates `data/watchlist.json` with `WatchlistItem`, runs `monitor_stock.run_stock_monitor` **in-process** (via `importlib.import_module`, reusing the pooled `httpx.Client` across all watchlist tickers), invokes `publish_report(...)` **in-process**, appends to `$GITHUB_STEP_SUMMARY`, and posts the per-ticker rolling Issue comment.
+   - Fetches open GitHub Issues **once** via [`scripts/ops/github_issues.py`](../../scripts/ops/github_issues.py) (`load_open_issues_map`, thread-safe `GitHubIssueTracker`, `make_cached_issue_resolver`, `append_step_summary`).
+   - Builds a `DagExecutionContext` and executes Wave 1 (`gpu-rent`, `fedwatch`) concurrently via `run_parallel(..., max_workers=2)` over a polymorphic `MonitorStage` registry (`MacroMonitorStage`, `StocksWatchlistStage`), then sequentially executes `ai-credit` (W2), `positioning` (W3), `cybersecurity` (W4), and `stocks` (W5).
+   - Macro monitors run via `sys.executable`, post to their rolling GitHub Issue via `GitHubIssueTracker`, append to `$GITHUB_STEP_SUMMARY`, and call `publish_report(...)` in-process (serialized by `publish_lock`).
+   - The `stocks` stage delegates to [`scripts/ops/run_stocks_watchlist.py`](../../scripts/ops/run_stocks_watchlist.py), which validates `data/watchlist.json` with `WatchlistItem`, runs `monitor_stock.run_stock_monitor` **in-process** behind the injectable `StockMonitorRunner` seam (via lazy `importlib.import_module`, reusing the pooled `httpx.Client` across all watchlist tickers), invokes `publish_report(...)` **in-process**, appends to `$GITHUB_STEP_SUMMARY`, and posts the per-ticker rolling Issue comment.
    - Each monitor and watchlist ticker is fault-isolated: an upstream failure logs `::error::` and lets downstream waves continue with prior-day stale-guarded CSVs; `main()` exits `1` if any monitor failed.
    - Manual `workflow_dispatch` on individual `*-daily-monitor.yml` files continues to reuse [`.github/actions/publish-monitor-issue/action.yml`](../../.github/actions/publish-monitor-issue/action.yml) (standard Issues API `--limit 100` + quote-safe `jq --arg`).
 
@@ -126,24 +126,32 @@ All scheduled runs execute inside a single workflow, [`.github/workflows/daily-m
 | Module | Layer | Normative Responsibility | External Runtime Dep(s) |
 | :--- | :-: | :--- | :--- |
 | [`scripts/common/models.py`](../../scripts/common/models.py) | L0 | Pydantic v2 schemas: `FeedState`, `TauricErrorDetail`, `TauricErrorEnvelope`, `WatchlistItem`, `ReportIndexEntry`, `GloomCdsSnapshot` | `pydantic` |
+| [`scripts/common/protocols.py`](../../scripts/common/protocols.py) | L0 | `@runtime_checkable` segregated protocols (`TauricRateLimiter`, `TauricResponseCache`, `IssueTracker`, `ReportPublisher`, `MonitorStage`) & frozen `HysteresisPolicy` | *(stdlib only)* |
 | [`scripts/common/time_utils.py`](../../scripts/common/time_utils.py) | L0 | `HKT` (`UTC+8`), DST-aware `us_market_date` (`America/New_York` w/ `UTC-5` fallback), `format_hkt_timestamp`, `iso_date_age_days` | *(stdlib only)* |
 | [`scripts/common/parsing.py`](../../scripts/common/parsing.py) | L0 | `clean_text`, finite-guarded `parse_float`, `safe_median`, `fmt_num` | *(stdlib only)* |
-| [`scripts/common/analytics.py`](../../scripts/common/analytics.py) | L0 | `compute_percentile`, `compute_ohlcv_core(rv_decimals=...)`, `parse_tauric_move_bars`, `parse_tauric_credit_ladder` | *(stdlib only)* |
-| [`scripts/common/errors.py`](../../scripts/common/errors.py) | L1 | `classify_fetch_error(exc, style=...)` and `is_http_auth_or_blocked(exc)` (HTTP `401`/`403` fail-fast signal) for both `httpx.*` and `urllib.error.*` | `httpx` |
-| [`scripts/common/http.py`](../../scripts/common/http.py) | L1 | Thread-safe lazy pooled `httpx.Client` (`max_connections=24`, `max_keepalive_connections=12`), `run_parallel` deterministic executor, `tenacity` retry loop, streaming `max_bytes` reader, `http_request`, `http_get_bytes`, `http_get_text`, `send_webhook` | `httpx`, `tenacity` |
-| [`scripts/common/tauric.py`](../../scripts/common/tauric.py) | L1 | `TAURIC_BASE_URL`, `TAURIC_MAX_BYTES = 1_500_000`, `tauric_http_get`, `parse_tauric_http_error`, injectable `fetch_tauric_move_series` | `httpx`, `pydantic` |
+| [`scripts/common/analytics.py`](../../scripts/common/analytics.py) | L0 | `compute_percentile`, `rms_annualized_vol`, `compute_ohlcv_core(rv_decimals=...)`, `parse_tauric_move_bars`, `parse_tauric_credit_ladder`, `evaluate_hysteresis`, `replay_hysteresis_note` | *(stdlib only)* |
+| [`scripts/common/errors.py`](../../scripts/common/errors.py) | L1 | `ErrorStyle` / `_STYLE_HANDLERS`, `classify_fetch_error(exc, style=...)`, and `is_http_auth_or_blocked(exc)` (HTTP `401`/`403` fail-fast signal) for both `httpx.*` and `urllib.error.*` | `httpx` |
+| [`scripts/common/http.py`](../../scripts/common/http.py) | L1 | Thread-safe lazy pooled `httpx.Client` (`max_connections=24`, `max_keepalive_connections=12`), `tenacity` retry loop, streaming `max_bytes` reader (`read_bounded`), `http_request`, `http_get_bytes`, `http_get_text`, `send_webhook`; re-exports `run_parallel` | `httpx`, `tenacity` |
+| [`scripts/common/concurrency.py`](../../scripts/common/concurrency.py) | L1 | Deterministic `run_parallel` executor and `collect_feeds_parallel` (per-worker isolated `feed_states` merged in input key order) | *(stdlib only)* |
+| [`scripts/common/tauric_rate_limit.py`](../../scripts/common/tauric_rate_limit.py) | L1 | Thread + POSIX `flock` sliding-window limiter (`FileBackedTauricRateLimiter`, `55 / 62s`) and Tauric run-stats telemetry | *(stdlib only)* |
+| [`scripts/common/tauric_cache.py`](../../scripts/common/tauric_cache.py) | L1 | Canonical cache keys, `extract_tauric_error_envelope`, atomic `FileTauricCache` (`1800s` positive & terminal-404 `retry == "never"` negative cache) | `pydantic` (via `models`) |
+| [`scripts/common/tauric.py`](../../scripts/common/tauric.py) | L1 | `TAURIC_BASE_URL`, `TAURIC_MAX_BYTES = 1_500_000`, `TauricRequestConfig`, DIP-compliant `TauricClient`, `tauric_http_get`, `tauric_http_post`, `parse_tauric_http_error`, lazy forwarding `fetch_tauric_move_series` | `httpx`, `pydantic` |
+| [`scripts/common/tauric_feeds.py`](../../scripts/common/tauric_feeds.py) | L1 | Shared Tauric dataset adapters: `fetch_tauric_move_series`, `fetch_tauric_ohlcv_series`, `fetch_tauric_options_bundle`, `fetch_tauric_credit_ladder`, `fetch_tauric_security_enrichment` | `httpx`, `pydantic` |
 | [`scripts/common/feed_state.py`](../../scripts/common/feed_state.py) | L1 | `make_feed_state`, `format_feed_status_badge`, `format_feed_provenance_rows`, `render_feed_provenance_markdown`; re-exports `clean_text`, `classify_fetch_error` | `pydantic`, `jinja2` |
 | [`scripts/common/html_parsers.py`](../../scripts/common/html_parsers.py) | L1 | `extract_html_tables`, `extract_visible_text`, `parse_finviz_screener_html`, `extract_finviz_snapshot_cells`, `extract_jsonld_scripts` | `beautifulsoup4` |
+| [`scripts/common/finviz.py`](../../scripts/common/finviz.py) | L1 | `build_finviz_screener_url` and `fetch_finviz_screener_views` (injectable `fetch_html`, `sleep_fn`, `on_error`, 401/403 short-circuit) | `beautifulsoup4`, `httpx` |
+| [`scripts/common/rss.py`](../../scripts/common/rss.py) | L1 | `RssEntry`, `build_google_news_rss_url`, and `parse_rss_feed` (UTC RFC-2822 timestamps, optional unescape & suffix strip) | *(stdlib only)* |
+| [`scripts/common/monitor_io.py`](../../scripts/common/monitor_io.py) | L1 | `emit_report_output` (UTF-8 file or stdout) and `dispatch_webhook_safe` (fault-isolated sender injection) | `httpx` (via `http`) |
 | [`scripts/common/templates.py`](../../scripts/common/templates.py) | L1 | Cached `jinja2.Environment` rooted at `scripts/templates/` and `render_template(...)` | `jinja2` |
-| [`scripts/common/csv_history.py`](../../scripts/common/csv_history.py) | L1 | `write_csv_rows`, idempotent `upsert_csv_rows`, schema-projected `load_csv_by_date`; re-exports `parse_float` | *(stdlib only)* |
+| [`scripts/common/csv_history.py`](../../scripts/common/csv_history.py) | L1 | `Sequence`/`Mapping`-typed `write_csv_rows`, `upsert_csv_rows`, `load_csv_by_date`, `load_dated_csv_rows`, `find_prior_csv_value`, `load_latest_csv_snapshot` | *(stdlib only)* |
 | [`scripts/common/svg.py`](../../scripts/common/svg.py) | L1 | `svg_escape` and `render_svg_document(..., background=..., stroke=..., extra_attrs=...)` (via `svg_document.svg.j2`) | `jinja2` |
 
-Each `scripts/monitors/monitor_*.py` script preserves its standalone `sys.path` bootstrap (`_REPO_ROOT` inserted before `from scripts.common...`) and retains thin module-level transport bindings (`http_get`, `tauric_http_get`) so existing monitor unit tests patching `mock.patch.object(mod, "http_get" | "tauric_http_get", ...)` remain isolated from network code. See [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) for the AST-enforced Layer 0 purity rule and ADRs.
+Each `scripts/monitors/monitor_*.py` script preserves its standalone `sys.path` bootstrap (`_REPO_ROOT` inserted before `from scripts.common...`) and retains thin module-level transport bindings (`http_get`, `tauric_http_get`) so existing monitor unit tests patching `mock.patch.object(mod, "http_get" | "tauric_http_get", ...)` remain isolated from network code. See [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) for the AST-enforced Layer 0 + Layer 1 purity rule, SOLID compliance matrix, and ADRs.
 
 ### 3.2 `httpx` + `tenacity` Retry, Concurrency & Caching Mechanics
 
 - **Client lifecycle:** `get_http_client()` lazily initializes a process-wide `httpx.Client(follow_redirects=True, http2=False, limits=httpx.Limits(max_connections=24, max_keepalive_connections=12))` guarded by `_CLIENT_LOCK` (`threading.Lock`) and registered with `atexit.register(close_http_client)`. Callers may pass an explicit `client=` override for deterministic testing.
-- **Bounded cross-host concurrency (`run_parallel`):** All 6 monitors execute independent upstream host groups concurrently via `run_parallel(tasks, max_workers=...)`, returning results in deterministic input key order while passing a **per-worker local `feed_states` dict** merged back in canonical provenance order after join. Rate-sensitive single hosts remain strictly serialized within their worker (`Finviz`, `SEC EDGAR` 10 req/s Fair Access, and `Gloom Data` `pace_sec=0.25`).
+- **Bounded cross-host concurrency (`run_parallel` / `collect_feeds_parallel`):** All 6 monitors execute independent upstream host groups concurrently via `collect_feeds_parallel` / `run_parallel(tasks, max_workers=...)`, returning results in deterministic input key order while isolating a **per-worker local `feed_states` dict** merged back in canonical input order after join. Rate-sensitive single hosts remain strictly serialized within their worker (`Finviz`, `SEC EDGAR` 10 req/s Fair Access, and `Gloom Data` `pace_sec=0.25`).
 - **Finviz 401/403 short-circuit & `/tmp` daily cache:** `is_http_auth_or_blocked(exc)` halts fallback screener views and `quote.ashx` loops immediately on HTTP `401`/`403` across `stock`, `fedwatch`, `cybersecurity`, `positioning`, and `ai_credit`. In `monitor_stock.py`, peer (`finviz_peer:<tk>`) and ETF benchmark (`finviz_etf:<tk>`) snapshots are cached atomically per `ref_date` in `/tmp/dmm_stock_cache_<date>.json` (guarded by `_DAILY_CACHE_LOCK` + `os.replace`) so watchlist runs fetch shared ETFs and peers once per day.
 - **Retry predicate (`_is_retryable_httpx_exc`):**
   - **Retryable:** `httpx.TimeoutException`, `httpx.TransportError`, and `httpx.HTTPStatusError` where `status_code in {408, 429, 500, 502, 503, 504}`.
@@ -151,7 +159,7 @@ Each `scripts/monitors/monitor_*.py` script preserves its standalone `sys.path` 
 - **Backoff policy (`_run_with_retry`):**
   - Production default: `retries = 3`, `wait_exponential_jitter(initial=0.5, max=4.0)`, `reraise=True`.
   - Test override: when `wait_max <= 0`, switches to `tenacity.wait_none()` so retry tests execute without sleeping.
-- **Streaming byte bound (`_read_bounded`):**
+- **Streaming byte bound (`read_bounded`):**
   - Requests execute via `active_client.stream(...)` and accumulate `resp.iter_bytes()`.
   - If `total > max_bytes`, `ValueError(f"response exceeded {max_bytes} bytes")` is raised immediately without buffering the rest of the body into memory (`TAURIC_MAX_BYTES = 1_500_000`; SEC EDGAR debt JSON `4_000_000`).
 - **Session-cookie special case (FINRA TRACE):**
@@ -213,14 +221,14 @@ Each `scripts/monitors/monitor_*.py` script preserves its standalone `sys.path` 
     1. `uv sync --frozen` (installs runtime + dev groups strictly matching `uv.lock`)
     2. `uv run python -m py_compile scripts/monitors/*.py scripts/common/*.py scripts/ops/*.py`
     3. `uv run ruff check scripts tests` (`select = ["E4", "E7", "E9", "F", "I", "B"]`, `target-version = "py312"`, `line-length = 120`, `E402` allowed only on standalone `sys.path`-guarded entrypoints)
-    4. `uv run mypy scripts/common scripts/ops` *(strict shared/ops typing scope across all 17 files; legacy multi-thousand-line monitor scripts are excluded from blocking `mypy` until incrementally annotated)*
+    4. `uv run mypy scripts/common scripts/ops` *(strict shared/ops typing scope across all **27** files; legacy multi-thousand-line monitor scripts are excluded from blocking `mypy` until incrementally annotated)*
     5. `uv run pytest -v` (`testpaths = ["tests/python"]`, `pythonpath = ["."]`)
     6. `python3 scripts/ops/verify_gates.py` *(invoked on **stock** system `python3`, proving the gate runner stays 100% stdlib-only)*
     7. `node --check web/server.js && node --check web/app.js && node tests/web/check_summary_contract.js && node tests/web/test_portfolio_reconciliation.js`
 
 ### 4.2 Ten Cross-Layer Gates in [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py)
 
-Any `FAIL` exits `1` and blocks CI; `WARN` never fails the run.
+All 10 gates are registered as uniform `GateSpec(name, check)` entries invoked with a shared `GateContext(root, strict_reports)`. Any `FAIL` exits `1` and blocks CI; `WARN` never fails the run.
 
 | Gate Key | What It Enforces | Key Mechanism |
 | :--- | :--- | :--- |
@@ -233,7 +241,7 @@ Any `FAIL` exits `1` and blocks CI; `WARN` never fails the run.
 | `skills-catalog` | Every `.agents/skills/*/SKILL.md` has valid frontmatter and is listed in `AGENTS.md` + `README.md`; no dangling skill refs. | `parse_frontmatter` |
 | `brief-hubs` | Every id in `web/server.js` `hubDefs` corresponds to a published `data/reports/<id>.md`. | `hubDefs` regex vs `data/reports/*.md` |
 | `agents-md` | Every repo path cited in backticks in `AGENTS.md` exists, and every verification command in Section 4 runs in `.github/workflows/ci.yml`. | Path existence + substring match vs `ci.yml` |
-| `architecture-and-docs` | Layer 0 domain purity (no forbidden external or outward L1–L3 imports via `ast.parse`), relative link integrity across `docs/**/*.md` (fenced code blocks ignored), every `monitor_*.py` has `docs/specs/<slug>/*.md`, every `docs/architecture/*.md` & `docs/specs/**/*.md` linked from `docs/README.md`, zero stale stdlib-only claims in `docs/specs/`. | `ast.parse` (`_layer0_import_violations`) + `FENCED_CODE_RE` + `MD_LINK_RE` + `STALE_STDLIB_CLAIM_RE` |
+| `architecture-and-docs` | Layer 0 domain purity (`protocols.py` included — no forbidden external or outward L1–L3 imports via `ast.parse`), Layer 1 inward rule (no outward `scripts.monitors` / `scripts.ops` imports), relative link integrity across `docs/**/*.md` (fenced code blocks ignored), every `monitor_*.py` has `docs/specs/<slug>/*.md`, every `docs/architecture/*.md` & `docs/specs/**/*.md` linked from `docs/README.md`, zero stale stdlib-only claims in `docs/specs/`. | `ast.parse` (`_layer0_import_violations`, `_layer1_import_violations`) + `FENCED_CODE_RE` + `MD_LINK_RE` + `STALE_STDLIB_CLAIM_RE` |
 
 ### 4.3 Dependency Allowlist Governance Procedure
 
@@ -260,7 +268,7 @@ To add or remove a Python dependency:
 | :--- | :--- | :--- | :--- |
 | Transient upstream `429` / `503` / timeout | Rate limit or flaky vendor endpoint | Loop B (`http.py` + `tenacity`) | Retries up to 3 attempts with `0.5s–4.0s` jitter; if exhausted, monitor catches exception, marks feed `retryable=True` in Provenance table, logs `[warn]`, and still publishes partial report. |
 | Permanent `400` / `401` / `403` / `404` | Bad auth, missing resource (e.g., Tauric `not_published`) | Loop B (`_is_retryable_httpx_exc`, `parse_tauric_http_error`) | Fails fast on attempt 1 (zero wasted retries/quota), records `retryable=False` in Provenance table. |
-| Oversized HTTP response | Upstream sends multi-MB payload / runaway stream | Loop B (`_read_bounded`) | Aborts mid-stream once `total > max_bytes`, raises `ValueError` without exhausting runner RAM. |
+| Oversized HTTP response | Upstream sends multi-MB payload / runaway stream | Loop B (`read_bounded`) | Aborts mid-stream once `total > max_bytes`, raises `ValueError` without exhausting runner RAM. |
 | Delayed cron causes concurrent `git push` race | Two monitors finish simultaneously on `main` | Loop A (`commit-monitor-data`) | `git rebase --abort` + progressive sleep (`3/6/9/12s`, zero trailing sleep after attempt 5) + `git pull --rebase --no-tags origin main && git push`, up to 5 attempts. |
 | Push contention still fails after 5 attempts | Extended outage or manual branch lock | Loop A (`commit-monitor-data`) | Emits `::error::git push failed after 5 attempts` and exits `1` (workflow alert triggers manual `gh workflow run`). |
 | `pyproject.toml` modified without `uv lock` | Developer edits deps manually | Loop A & Loop C (`uv sync --frozen`) | Fails immediately before running monitors or tests. |
@@ -288,7 +296,7 @@ To add or remove a Python dependency:
 | `INV-CI-1` | `uv sync --frozen` in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) + `test_dependency_policy_gate` (`uv.lock` missing) |
 | `INV-CI-2`, `INV-CI-3`, `INV-CI-4` | `gate_dependency_policy` + `test_dependency_policy_gate` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) |
 | `INV-CI-5` | `gate_agents_md` + `test_agents_md_gate_flags_missing_path_and_command_not_in_ci` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) |
-| `INV-CA-1..6` | `gate_architecture_and_docs` + `test_architecture_and_docs_gate` + `test_repo_workflows_pass_against_real_tree` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) + `test_time_utils_dst_and_age`, `test_parsing_helpers`, `test_analytics_helpers`, `test_publish_report_fresh_update_and_corrupt_recovery`, `test_run_stocks_watchlist_helpers` in [`tests/python/test_common.py`](../../tests/python/test_common.py) |
+| `INV-CA-1..8` | `gate_architecture_and_docs` + `test_architecture_and_docs_gate` + `test_gates_uniform_spec_and_run_clean` + `test_repo_workflows_pass_against_real_tree` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) + `test_time_utils_dst_and_age`, `test_parsing_helpers`, `test_analytics_helpers`, `test_publish_report_fresh_update_and_corrupt_recovery`, `test_run_stocks_watchlist_helpers`, `test_protocols_and_hysteresis_replay`, `test_concurrency_collect_feeds_parallel`, `test_tauric_client_dip_injection`, `test_rss_finviz_csv_snapshot_and_monitor_io`, `test_dag_custom_stage_ocp_and_github_issue_tracker` in [`tests/python/test_common.py`](../../tests/python/test_common.py) |
 
 ### 6.2 Peer-Review Sign-Off Checklist
 
@@ -297,5 +305,5 @@ To add or remove a Python dependency:
 - [ ] **Push-retry safety:** Confirm `commit-monitor-data/action.yml` enforces `[skip ci]`, skips missing paths, runs `git rebase --abort` on contention, and fails loudly after 5 attempts.
 - [ ] **Allowlist boundary:** Confirm `pyproject.toml` lists only the 5 approved runtime packages (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`), `verify_gates.py` runs under stock `python3`, `web/package.json` stays zero-dep, and no `Dockerfile` was added.
 - [ ] **Contract & privacy parity:** Confirm `tests/web/check_summary_contract.js` passes against live `data/reports/*.md`, `data/` and `web/` were not hand-edited, and IBKR CSV analysis remains 100% client-side.
-- [ ] **Clean Architecture & Docs:** Confirm `python3 scripts/ops/verify_gates.py` reports **10/10 gates clean** including `architecture-and-docs` (AST Layer 0 purity, doc links, monitor→spec coverage, `docs/README.md` indexing, stale stdlib-only claim checks).
-- [ ] **Known deferred item (documented for reviewers):** `mypy` currently gates `scripts/common` and `scripts/ops` (17 files, 0 errors); expanding `mypy` to the 6 legacy `scripts/monitors/monitor_*.py` scripts is intentionally deferred to avoid unrelated refactors of existing analytics code.
+- [ ] **Clean Architecture & Docs:** Confirm `python3 scripts/ops/verify_gates.py` reports **10/10 gates clean** including `architecture-and-docs` (AST Layer 0 + Layer 1 purity, doc links, monitor→spec coverage, `docs/README.md` indexing, stale stdlib-only claim checks).
+- [ ] **Known deferred item (documented for reviewers):** `mypy` currently gates `scripts/common` and `scripts/ops` (**27 files**, 0 errors); expanding `mypy` to the 6 legacy `scripts/monitors/monitor_*.py` scripts is intentionally deferred to avoid unrelated refactors of existing analytics code.

@@ -18,6 +18,8 @@ import re
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 FAIL, WARN, PASS = "FAIL", "WARN", "PASS"
@@ -377,10 +379,26 @@ def gate_agents_md(root: Path) -> list[Finding]:
     return findings
 
 
-LAYER0_MODULES = ("models.py", "time_utils.py", "parsing.py", "analytics.py")
+LAYER0_MODULES = ("models.py", "time_utils.py", "parsing.py", "analytics.py", "protocols.py")
 FORBIDDEN_LAYER0_IMPORTS = frozenset({"httpx", "tenacity", "bs4", "jinja2", "urllib", "requests"})
 LAYER1_ADAPTER_MODULES = frozenset(
-    {"http", "tauric", "csv_history", "svg", "feed_state", "errors", "html_parsers", "templates"}
+    {
+        "http",
+        "concurrency",
+        "tauric",
+        "tauric_rate_limit",
+        "tauric_cache",
+        "tauric_feeds",
+        "csv_history",
+        "svg",
+        "feed_state",
+        "errors",
+        "html_parsers",
+        "templates",
+        "rss",
+        "finviz",
+        "monitor_io",
+    }
 )
 FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
 MD_LINK_RE = re.compile(r"\]\(([^)\s]+)\)")
@@ -442,8 +460,41 @@ def _layer0_import_violations(mod_path: Path) -> list[str]:
     return violations
 
 
+def _layer1_import_violations(mod_path: Path) -> list[str]:
+    """Inspect AST imports of a Layer 1 adapter for outward imports into scripts.monitors or scripts.ops."""
+    source = _read(mod_path)
+    try:
+        tree = ast.parse(source, filename=str(mod_path))
+    except SyntaxError as exc:
+        return [f"syntax error while checking imports ({exc.msg})"]
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                name = alias.name
+                if name.startswith(("scripts.monitors", "scripts.ops")):
+                    violations.append(f"Layer 1 adapter imports outward layer `{name}`")
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            if node.level > 0:
+                if node.level >= 2 and (
+                    mod.startswith(("monitors", "ops"))
+                    or (not mod and any(a.name in ("monitors", "ops") for a in node.names))
+                ):
+                    target = f"{'.' * node.level}{mod}" if mod else f"{'.' * node.level}..."
+                    violations.append(f"Layer 1 adapter imports outward layer `{target}`")
+                continue
+            if mod.startswith(("scripts.monitors", "scripts.ops")):
+                violations.append(f"Layer 1 adapter imports outward layer `{mod}`")
+            elif mod == "scripts":
+                for alias in node.names:
+                    if alias.name in ("monitors", "ops"):
+                        violations.append(f"Layer 1 adapter imports outward layer `scripts.{alias.name}`")
+    return violations
+
+
 def gate_architecture_and_docs(root: Path) -> list[Finding]:
-    """Enforce Layer 0 domain purity, docs link integrity, monitor->spec coverage, and stale claim hygiene."""
+    """Enforce Layer 0/1 purity, docs link integrity, monitor->spec coverage, and stale claim hygiene."""
     findings: list[Finding] = []
 
     common_dir = root / "scripts" / "common"
@@ -453,6 +504,12 @@ def gate_architecture_and_docs(root: Path) -> list[Finding]:
             continue
         for msg in _layer0_import_violations(mod_path):
             findings.append((FAIL, f"scripts/common/{mod_name}: {msg}"))
+    for mod_stem in sorted(LAYER1_ADAPTER_MODULES):
+        mod_path = common_dir / f"{mod_stem}.py"
+        if not mod_path.exists():
+            continue
+        for msg in _layer1_import_violations(mod_path):
+            findings.append((FAIL, f"scripts/common/{mod_stem}.py: {msg}"))
 
     docs_dir = root / "docs"
     if not docs_dir.exists():
@@ -506,30 +563,47 @@ def gate_architecture_and_docs(root: Path) -> list[Finding]:
     return findings
 
 
-GATES = [
-    ("coverage-boundary", None),  # needs strict flag, handled in run()
-    ("gitignore-csv", gate_gitignore_csv),
-    ("svg-chain", gate_svg_chain),
-    ("workflows", gate_workflows),
-    ("dependency-policy", gate_dependency_policy),
-    ("secrets", gate_secrets),
-    ("skills-catalog", gate_skills_catalog),
-    ("brief-hubs", gate_brief_hubs),
-    ("agents-md", gate_agents_md),
-    ("architecture-and-docs", gate_architecture_and_docs),
-]
+@dataclass(frozen=True)
+class GateContext:
+    """Uniform runtime context passed to every registered GateSpec."""
+
+    root: Path
+    strict_reports: bool = False
+
+
+@dataclass(frozen=True)
+class GateSpec:
+    """Open-closed descriptor binding a gate name to its uniform check callable."""
+
+    name: str
+    check: Callable[[GateContext], list[Finding]]
+
+
+GATES: tuple[GateSpec, ...] = (
+    GateSpec("coverage-boundary", lambda ctx: gate_coverage_boundary(ctx.root, ctx.strict_reports)),
+    GateSpec("gitignore-csv", lambda ctx: gate_gitignore_csv(ctx.root)),
+    GateSpec("svg-chain", lambda ctx: gate_svg_chain(ctx.root)),
+    GateSpec("workflows", lambda ctx: gate_workflows(ctx.root)),
+    GateSpec("dependency-policy", lambda ctx: gate_dependency_policy(ctx.root)),
+    GateSpec("secrets", lambda ctx: gate_secrets(ctx.root)),
+    GateSpec("skills-catalog", lambda ctx: gate_skills_catalog(ctx.root)),
+    GateSpec("brief-hubs", lambda ctx: gate_brief_hubs(ctx.root)),
+    GateSpec("agents-md", lambda ctx: gate_agents_md(ctx.root)),
+    GateSpec("architecture-and-docs", lambda ctx: gate_architecture_and_docs(ctx.root)),
+)
 
 
 def run(root: Path, strict_reports: bool = False) -> int:
+    ctx = GateContext(root=root, strict_reports=strict_reports)
     failed = 0
-    for name, fn in GATES:
-        findings = gate_coverage_boundary(root, strict_reports) if fn is None else fn(root)
+    for spec in GATES:
+        findings = spec.check(ctx)
         level = PASS
         if any(f[0] == FAIL for f in findings):
             level = FAIL
         elif findings:
             level = WARN
-        print(f"[{level}] {name}")
+        print(f"[{level}] {spec.name}")
         for lvl, msg in findings:
             print(f"    {lvl}: {msg}")
         failed += level == FAIL

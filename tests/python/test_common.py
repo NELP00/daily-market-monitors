@@ -23,8 +23,18 @@ from scripts.common.analytics import (
     evaluate_hysteresis,
     parse_tauric_credit_ladder,
     parse_tauric_move_bars,
+    replay_hysteresis_note,
 )
-from scripts.common.csv_history import load_csv_by_date, parse_float, upsert_csv_rows, write_csv_rows
+from scripts.common.concurrency import collect_feeds_parallel
+from scripts.common.csv_history import (
+    find_prior_csv_value,
+    load_csv_by_date,
+    load_dated_csv_rows,
+    load_latest_csv_snapshot,
+    parse_float,
+    upsert_csv_rows,
+    write_csv_rows,
+)
 from scripts.common.errors import classify_fetch_error as direct_classify_fetch_error
 from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import (
@@ -34,6 +44,7 @@ from scripts.common.feed_state import (
     make_feed_state,
     render_feed_provenance_markdown,
 )
+from scripts.common.finviz import fetch_finviz_screener_views
 from scripts.common.html_parsers import (
     extract_finviz_snapshot_cells,
     extract_html_tables,
@@ -43,10 +54,21 @@ from scripts.common.html_parsers import (
 )
 from scripts.common.http import close_http_client, get_http_client, http_get_bytes, run_parallel, send_webhook
 from scripts.common.models import FeedState, GloomCdsSnapshot, ReportIndexEntry, WatchlistItem
+from scripts.common.monitor_io import dispatch_webhook_safe, emit_report_output
 from scripts.common.parsing import fmt_num, safe_median
+from scripts.common.protocols import (
+    HysteresisPolicy,
+    IssueTracker,
+    MonitorStage,
+    TauricRateLimiter,
+    TauricResponseCache,
+)
+from scripts.common.rss import build_google_news_rss_url, parse_rss_feed
 from scripts.common.svg import render_svg_document, svg_escape
 from scripts.common.tauric import (
     TAURIC_DEFAULT_CACHE_TTL_SEC,
+    TauricClient,
+    TauricRequestConfig,
     canonicalize_tauric_cache_key,
     fetch_tauric_move_series,
     format_tauric_run_stats,
@@ -57,6 +79,7 @@ from scripts.common.tauric import (
     tauric_http_get,
     tauric_http_post,
 )
+from scripts.common.tauric_cache import FileTauricCache
 from scripts.common.tauric_feeds import (
     TAURIC_DEFAULT_OHLCV_LIMIT,
     extract_options_breakdown_totals,
@@ -68,11 +91,20 @@ from scripts.common.tauric_feeds import (
     parse_tauric_oas_observations,
     series_calendar_delta,
 )
+from scripts.common.tauric_rate_limit import FileBackedTauricRateLimiter
 from scripts.common.time_utils import HKT, format_hkt_timestamp, iso_date_age_days, us_market_date
 from scripts.monitors import monitor_gpu_rent as mgr
+from scripts.ops.github_issues import GitHubIssueTracker, append_step_summary
 from scripts.ops.publish_report import publish_report
+from scripts.ops.run_daily_dag import (
+    MACRO_SPECS,
+    MacroMonitorStage,
+    MonitorRunResult,
+    StocksWatchlistStage,
+    resolve_waves,
+    run_dag,
+)
 from scripts.ops.run_daily_dag import main as dag_main
-from scripts.ops.run_daily_dag import resolve_waves, run_dag
 from scripts.ops.run_stocks_watchlist import (
     build_stock_monitor_env,
     load_open_issues_map,
@@ -1239,6 +1271,381 @@ class TestCommonHelpers(unittest.TestCase):
         self.assertEqual(fetch_tauric_security_enrichment("nvda", "k", include=(), tauric_get=_get_enr), {})
         with self.assertRaises(ValueError):
             fetch_tauric_security_enrichment("nvda", "k", include=("unknown",), tauric_get=_get_enr)
+
+    def test_protocols_and_hysteresis_replay(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            limiter = FileBackedTauricRateLimiter(root / "rl.json")
+            cache = FileTauricCache(root / "cache")
+            tracker = GitHubIssueTracker({})
+            macro_stage = MacroMonitorStage(MACRO_SPECS["gpu-rent"])
+            stocks_stage = StocksWatchlistStage(root / "watchlist.json", str(root / "h.csv"), "")
+            self.assertIsInstance(limiter, TauricRateLimiter)
+            self.assertIsInstance(cache, TauricResponseCache)
+            self.assertIsInstance(tracker, IssueTracker)
+            self.assertIsInstance(macro_stage, MonitorStage)
+            self.assertIsInstance(stocks_stage, MonitorStage)
+
+        policy = HysteresisPolicy(
+            directive_col="directive",
+            score_col="score",
+            band_cutoffs={3: 2.0, 2: 0.0, 1: -2.0},
+            date_cols=("date", "market_date"),
+            confirm_sessions=2,
+            freeze_suffix=" (hold adds)",
+            unavailable_note="`FAST DE-RISK (T+0)` (unavailable)",
+        )
+        rank_fn = lambda d: {"ON": 3, "NEUTRAL": 2, "DEF": 1}.get(d)  # noqa: E731
+
+        # Empty history returns ""
+        self.assertEqual(
+            replay_hysteresis_note(
+                [],
+                session_date="2026-12-29",
+                current_directive="ON",
+                current_score=4.0,
+                rank_fn=rank_fn,
+                policy=policy,
+            ),
+            "",
+        )
+        # Confirmed steady state
+        rows_steady = [
+            {"date": "2026-12-25", "directive": "ON", "score": "4"},
+            {"market_date": "2026-12-28", "directive": "ON", "score": "4"},
+        ]
+        self.assertIn(
+            "CONFIRMED (3 sessions)",
+            replay_hysteresis_note(
+                rows_steady,
+                session_date="2026-12-29",
+                current_directive="ON",
+                current_score=4.0,
+                rank_fn=rank_fn,
+                policy=policy,
+            ),
+        )
+        # Pending upgrade freezes/holds prior cap (no freeze_adds on pending upgrade)
+        rows_def = [
+            {"date": "2026-12-25", "directive": "NEUTRAL", "score": "0.5"},
+            {"date": "2026-12-28", "directive": "NEUTRAL", "score": "0.5"},
+        ]
+        self.assertIn(
+            "PENDING UPGRADE",
+            replay_hysteresis_note(
+                rows_def,
+                session_date="2026-12-29",
+                current_directive="ON",
+                current_score=4.0,
+                rank_fn=rank_fn,
+                policy=policy,
+            ),
+        )
+        # Fast de-risk with freeze suffix and suppressed suffix
+        dr_note = replay_hysteresis_note(
+            rows_steady,
+            session_date="2026-12-29",
+            current_directive="DEF",
+            current_score=-4.0,
+            rank_fn=rank_fn,
+            policy=policy,
+            fast_derisk=True,
+        )
+        self.assertEqual(dr_note, "`FAST DE-RISK (T+0)` (hold adds)")
+        self.assertEqual(
+            replay_hysteresis_note(
+                rows_steady,
+                session_date="2026-12-29",
+                current_directive="DEF",
+                current_score=-4.0,
+                rank_fn=rank_fn,
+                policy=policy,
+                fast_derisk=True,
+                suppress_freeze_suffix=True,
+            ),
+            "`FAST DE-RISK (T+0)`",
+        )
+        # Unavailable directive falls back to unavailable_note
+        self.assertEqual(
+            replay_hysteresis_note(
+                rows_steady,
+                session_date="2026-12-29",
+                current_directive="UNKNOWN",
+                current_score=None,
+                rank_fn=rank_fn,
+                policy=policy,
+                unavailable=True,
+            ),
+            "`FAST DE-RISK (T+0)` (unavailable)",
+        )
+
+    def test_concurrency_collect_feeds_parallel(self) -> None:
+        def _slow(fs: dict[str, dict[str, object]]) -> str:
+            time.sleep(0.02)
+            fs["slow_feed"] = {"status": "ok"}
+            return "slow"
+
+        def _fast(fs: dict[str, dict[str, object]]) -> str:
+            fs["fast_feed"] = {"status": "ok"}
+            return "fast"
+
+        vals, merged = collect_feeds_parallel({"first": _slow, "second": _fast}, max_workers=2)
+        self.assertEqual(list(vals.keys()), ["first", "second"])
+        self.assertEqual(vals, {"first": "slow", "second": "fast"})
+        self.assertEqual(list(merged.keys()), ["slow_feed", "fast_feed"])
+
+    def test_tauric_client_dip_injection(self) -> None:
+        class _StubLimiter:
+            def __init__(self) -> None:
+                self.acquires = 0
+                self.stats: dict[str, int] = {}
+
+            def acquire(self, **kwargs: object) -> float:
+                self.acquires += 1
+                return 0.0
+
+            def record_feedback(self, headers: object, **kwargs: object) -> float:
+                return 0.0
+
+            def record_stat(self, *, counter: str = "", delta: int = 1, **kwargs: object) -> None:
+                if counter:
+                    self.stats[counter] = self.stats.get(counter, 0) + delta
+
+            def get_stats(self) -> dict[str, object]:
+                return dict(self.stats)
+
+            def reset_stats(self) -> None:
+                self.stats.clear()
+
+            def reset_all(self) -> None:
+                self.stats.clear()
+
+        class _StubCache:
+            def __init__(self) -> None:
+                self.pos: dict[str, bytes] = {}
+                self.neg: dict[str, tuple[int, bytes]] = {}
+
+            def get_positive(self, path: str, **kwargs: object) -> bytes | None:
+                return self.pos.get(path)
+
+            def set_positive(self, path: str, data: bytes, **kwargs: object) -> None:
+                self.pos[path] = data
+
+            def get_negative(self, path: str, **kwargs: object) -> tuple[int, bytes] | None:
+                return self.neg.get(path)
+
+            def set_negative(self, path: str, status_code: int, raw_body: bytes, **kwargs: object) -> None:
+                self.neg[path] = (status_code, raw_body)
+
+        calls: list[tuple[str, str]] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            calls.append((request.method, request.url.path))
+            if request.url.path == "/v1/missing":
+                return httpx.Response(
+                    404,
+                    json={"error": {"code": "not_found", "retry": "never"}},
+                )
+            return httpx.Response(200, json={"method": request.method, "path": request.url.path})
+
+        stub_limiter = _StubLimiter()
+        stub_cache = _StubCache()
+        self.assertIsInstance(stub_limiter, TauricRateLimiter)
+        self.assertIsInstance(stub_cache, TauricResponseCache)
+
+        with httpx.Client(transport=httpx.MockTransport(_handler)) as client:
+            tc = TauricClient(client=client, rate_limiter=stub_limiter, response_cache=stub_cache)
+            get_cfg = TauricRequestConfig(method="GET", path="/v1/ok?b=2&a=1", api_key="k", cache_ttl_sec=60.0)
+            body1 = tc.request(get_cfg)
+            body2 = tc.request(get_cfg)
+            self.assertEqual(body1, body2)
+            self.assertEqual(stub_limiter.acquires, 1)
+            self.assertEqual(stub_limiter.stats.get("cache_hits"), 1)
+
+            miss_cfg = TauricRequestConfig(method="GET", path="/v1/missing", api_key="k", cache_ttl_sec=60.0)
+            with self.assertRaises(httpx.HTTPStatusError):
+                tc.request(miss_cfg)
+            with self.assertRaises(httpx.HTTPStatusError):
+                tc.request(miss_cfg)
+            self.assertEqual(stub_limiter.stats.get("neg_cache_hits"), 1)
+
+            post_cfg = TauricRequestConfig(method="POST", path="/v1/ok", api_key="k", json_body={"x": 1})
+            tc.request(post_cfg)
+            tc.request(post_cfg)
+            self.assertEqual(sum(1 for m, _ in calls if m == "POST"), 2)
+
+    def test_rss_finviz_csv_snapshot_and_monitor_io(self) -> None:
+        # 1. RSS URL builder & parser
+        url = build_google_news_rss_url("ORCL credit stress")
+        self.assertIn("news.google.com/rss/search?", url)
+        self.assertIn("ORCL+credit+stress", url)
+        xml = (
+            "<rss><channel>"
+            "<item><title>Bond &amp; CDS Update - Reuters</title><link>https://example.com/1</link>"
+            "<pubDate>Tue, 29 Dec 2026 12:00:00 +0000</pubDate><source>Reuters</source></item>"
+            "<item><title>Bad Date Item</title><link>https://example.com/2</link>"
+            "<pubDate>not-a-date</pubDate></item>"
+            "</channel></rss>"
+        )
+        entries = parse_rss_feed(xml, default_source="Google News", strip_source_suffix=True, unescape_html=True)
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0].title, "Bond & CDS Update")
+        self.assertEqual(entries[0].source, "Reuters")
+        self.assertEqual(entries[0].published, dt.datetime(2026, 12, 29, 12, 0, tzinfo=dt.timezone.utc))
+        self.assertEqual(entries[1].source, "Google News")
+        self.assertIsNone(entries[1].published)
+
+        # 2. Finviz multi-view merge, dash strip, fake sleep, on_error & 403 fail-fast
+        sleeps: list[float] = []
+        errs: list[str] = []
+        html_v1 = (
+            '<div role="row">'
+            '<div data-column-id="ticker"><span>ORCL</span></div>'
+            '<div data-column-id="price">180.00</div>'
+            '<div data-column-id="change">-</div>'
+            "</div>"
+        )
+        html_v2 = (
+            '<div role="row">'
+            '<div data-column-id="ticker"><span>ORCL</span></div>'
+            '<div data-column-id="perfWeek">+2.50%</div>'
+            '<div data-column-id="price">180.00</div>'
+            "</div>"
+        )
+        data = fetch_finviz_screener_views(
+            ["ORCL"],
+            ["111", "141"],
+            fetch_html=lambda u: html_v1 if "v=111" in u else html_v2,
+            keep_keys=("price", "change", "perfWeek"),
+            delay_sec=0.25,
+            sleep_fn=sleeps.append,
+            strip_dashes=True,
+        )
+        self.assertEqual(sleeps, [0.25])
+        self.assertEqual(data["ORCL"], {"price": "180.00", "perfWeek": "+2.50%"})
+
+        seen_views: list[str] = []
+
+        def _blocked(u: str) -> str:
+            seen_views.append(u)
+            raise urllib.error.HTTPError(u, 403, "Forbidden", None, None)
+
+        res_blk = fetch_finviz_screener_views(
+            ["ORCL"],
+            ["111", "141"],
+            fetch_html=_blocked,
+            sleep_fn=lambda _: None,
+            stop_on_blocked=True,
+            on_error=lambda v, e: errs.append(f"{v}:{type(e).__name__}"),
+        )
+        self.assertEqual(res_blk, {})
+        self.assertEqual(len(seen_views), 1)
+        self.assertEqual(errs, ["111:HTTPError"])
+
+        # 3. CSV dated-row loader, prior value lookup, and snapshot staleness/fallback/WoW
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            missing = root / "missing.csv"
+            self.assertEqual(load_dated_csv_rows(missing), ([], "missing"))
+            self.assertTrue(load_latest_csv_snapshot(missing)["_meta"]["missing"])
+
+            bad = root / "bad.csv"
+            bad.write_text("date,val\nnot-a-date,1\n", encoding="utf-8")
+            self.assertTrue(load_latest_csv_snapshot(bad)["_meta"]["missing"])
+
+            good = root / "hist.csv"
+            good.write_text(
+                "date,cds,bond\n"
+                "2026-12-22,100.0,150.0\n"
+                "2026-12-27,104.0,155.0\n"
+                "2026-12-29,110.0,\n",
+                encoding="utf-8",
+            )
+            dated, err = load_dated_csv_rows(good)
+            self.assertEqual(err, "")
+            self.assertEqual(len(dated), 3)
+            self.assertEqual(find_prior_csv_value(dated, dt.date(2026, 12, 29), "cds"), 100.0)
+
+            snap = load_latest_csv_snapshot(
+                good,
+                ref_date=dt.date(2026, 12, 29),
+                max_age_days=7,
+                fallback_cols=("bond",),
+                wow_cols=("cds",),
+            )
+            self.assertFalse(snap["_meta"]["stale"])
+            self.assertEqual(snap["cds"], "110.0")
+            self.assertEqual(snap["bond"], "155.0")
+            self.assertEqual(snap["_meta"]["col_dates"]["bond"], "2026-12-27")
+            self.assertEqual(snap["_meta"]["wow_deltas"]["cds"], 10.0)
+
+            stale = load_latest_csv_snapshot(good, ref_date=dt.date(2027, 1, 20), max_age_days=7)
+            self.assertTrue(stale["_meta"]["stale"])
+
+            # 4. monitor_io output & webhook safety
+            out_md = root / "report.md"
+            emit_report_output("hello md", out_md)
+            self.assertEqual(out_md.read_text(encoding="utf-8"), "hello md")
+            stdout_buf = io.StringIO()
+            with mock.patch("sys.stdout", stdout_buf):
+                emit_report_output("stdout md", None)
+            self.assertEqual(stdout_buf.getvalue(), "stdout md\n")
+
+            sent: list[tuple[str, str]] = []
+            self.assertFalse(dispatch_webhook_safe("  ", "body", sender=lambda u, m: sent.append((u, m))))
+            self.assertTrue(dispatch_webhook_safe("https://hook", "body", sender=lambda u, m: sent.append((u, m))))
+            self.assertEqual(sent, [("https://hook", "body")])
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                ok = dispatch_webhook_safe(
+                    "https://hook", "body", sender=lambda _u, _m: (_ for _ in ()).throw(RuntimeError("net down"))
+                )
+            self.assertFalse(ok)
+            self.assertIn("Webhook delivery failed", err_buf.getvalue())
+
+    def test_dag_custom_stage_ocp_and_github_issue_tracker(self) -> None:
+        class _CustomStage:
+            @property
+            def stage_id(self) -> str:
+                return "gpu-rent"
+
+            def run(self, wave: int, ctx: object) -> list[MonitorRunResult]:
+                return [MonitorRunResult("custom:gpu", wave, True, 0.01, issue_number="77")]
+
+        custom = _CustomStage()
+        self.assertIsInstance(custom, MonitorStage)
+        results = run_dag(
+            only="gpu-rent",
+            base_env={"GITHUB_REPOSITORY": "NELP00/daily-market-monitors"},
+            check_output=lambda *args, **kwargs: "[]",
+            stages={"gpu-rent": custom},
+        )
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].monitor_id, "custom:gpu")
+        self.assertEqual(results[0].issue_number, "77")
+
+        cmds: list[list[str]] = []
+        tracker = GitHubIssueTracker(
+            {"Existing": "12"},
+            check_output=lambda cmd, **kwargs: (cmds.append(cmd) or "https://github.com/x/y/issues/42\n"),
+            runner=lambda cmd, **kwargs: cmds.append(cmd),
+        )
+        self.assertEqual(tracker.resolve_or_create("Existing", "b", {}), "12")
+        self.assertEqual(tracker.resolve_or_create("New One", "body", {}), "42")
+        self.assertEqual(tracker.resolve_or_create("New One", "body", {}), "42")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            digest = root / "d.md"
+            digest.write_text("# Digest", encoding="utf-8")
+            tracker.comment("42", digest, {})
+            summary = root / "summary.md"
+            append_step_summary("", digest)
+            append_step_summary(str(summary), root / "nonexistent.md")
+            self.assertFalse(summary.exists())
+            append_step_summary(str(summary), digest)
+            self.assertEqual(summary.read_text(encoding="utf-8"), "# Digest\n")
+        self.assertEqual(cmds[0][:3], ["gh", "issue", "create"])
+        self.assertEqual(cmds[1][:4], ["gh", "issue", "comment", "42"])
 
 
 if __name__ == "__main__":

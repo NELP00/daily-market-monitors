@@ -24,7 +24,6 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
-import email.utils
 import json
 import math
 import re
@@ -32,7 +31,7 @@ import statistics
 import sys
 import time
 import urllib.parse
-import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -40,15 +39,19 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.analytics import evaluate_hysteresis
+from scripts.common.analytics import replay_hysteresis_note
+from scripts.common.concurrency import run_parallel
 from scripts.common.csv_history import load_csv_by_date
 from scripts.common.csv_history import upsert_csv_rows as _common_upsert_csv_rows
 from scripts.common.errors import is_http_auth_or_blocked
+from scripts.common.finviz import fetch_finviz_screener_views
 from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
-from scripts.common.http import run_parallel
+from scripts.common.monitor_io import emit_report_output
 from scripts.common.parsing import fmt_num, safe_median
 from scripts.common.parsing import parse_float as _common_parse_float
+from scripts.common.protocols import HysteresisPolicy
+from scripts.common.rss import build_google_news_rss_url, parse_rss_feed
 from scripts.common.svg import render_svg_document
 from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
 
@@ -254,15 +257,18 @@ def _fetch_finviz_group(tickers: list[str], legacy_views: tuple[str, ...], label
     if len(out) >= max(1, len(tickers) // 2):
         return out
     print(f"[warn] Finviz custom {label} view parsed {len(out)}/{len(tickers)}; falling back to legacy views", file=sys.stderr)
-    for view in legacy_views:
-        time.sleep(0.4)
-        try:
-            for tk, rec in _parse_finviz_view(view, tickers).items():
-                out.setdefault(tk, {}).update({k: v for k, v in rec.items() if v and v != "-"})
-        except Exception as exc:
-            print(f"[warn] Finviz {label} v={view} failed: {exc}", file=sys.stderr)
-            if is_http_auth_or_blocked(exc):
-                break
+    time.sleep(0.4)
+    fallback = fetch_finviz_screener_views(
+        tickers,
+        legacy_views,
+        fetch_html=lambda url: http_get(url, timeout=18).decode("utf-8", errors="replace"),
+        delay_sec=0.4,
+        strip_dashes=True,
+        stop_on_blocked=True,
+        on_error=lambda view, exc: print(f"[warn] Finviz {label} v={view} failed: {exc}", file=sys.stderr),
+    )
+    for tk, rec in fallback.items():
+        out.setdefault(tk, {}).update(rec)
     return out
 
 
@@ -851,28 +857,15 @@ def fetch_cyber_news(limit: int = 7) -> list[dict[str, Any]]:
         'OR "Netskope" OR "SailPoint" OR "cybersecurity stocks") (earnings OR guidance OR acquisition OR acquire OR breach '
         'OR outage OR downgrade OR upgrade OR "price target" OR ransomware OR "zero-day" OR exploited) when:7d'
     )
-    url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=en-US&gl=US&ceid=US:en"
+    url = build_google_news_rss_url(query)
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
     try:
-        root = ET.fromstring(http_get(url, timeout=16))
-        for item in root.findall(".//item"):
-            title = (item.findtext("title") or "").strip()
-            link = (item.findtext("link") or "").strip()
-            pub_raw = (item.findtext("pubDate") or "").strip()
-            source_el = item.find("source")
-            source = source_el.text.strip() if source_el is not None and source_el.text else "News"
-            if source and title.endswith(f" - {source}"):
-                title = title[: -(len(source) + 3)].strip()
+        entries = parse_rss_feed(http_get(url, timeout=16), default_source="News", strip_source_suffix=True)
+        for entry in entries:
+            title, link, source, pub_dt = entry.title, entry.link, entry.source, entry.published
             if not title or not link or NEWS_NOISE_RE.search(title):
                 continue
-            pub_dt = None
-            if pub_raw:
-                try:
-                    parsed = email.utils.parsedate_to_datetime(pub_raw)
-                    pub_dt = parsed.astimezone(dt.timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
-                except Exception:
-                    pub_dt = None
             norm = re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()[:55]
             if norm in seen:
                 continue
@@ -1205,34 +1198,56 @@ def _cyber_call_rank(call: str) -> int | None:
     return None
 
 
-def _render_cyber_executive_and_scorecard(
-    *,
-    now_hkt: dt.datetime,
-    regime: str,
-    stance: str,
-    score: dict[str, Any],
-    trig: dict[str, float | None],
-    cibr_1m: float | None,
-    cibr_vs_igv_1m: float | None,
-    cibr_vs_igv_ytd: float | None,
-    cibr_vs_qqq_1m: float | None,
-    cibr_sma50: float | None,
-    hack: dict[str, str],
-    bug: dict[str, str],
-    u: dict[str, Any],
-    med_rev: float | None,
-    real_10y: float | None,
-    us10y: float | None,
-    real_chg: float | None,
-    kev: dict[str, Any] | None,
-    ransomware: dict[str, Any] | None,
-    sec105_30: list[dict[str, str]],
-    sec105_90: list[dict[str, str]],
-    sec801_30: list[dict[str, str]],
-    positioning: dict[str, Any],
-    chart_url: str,
-    hysteresis_note: str = "",
-) -> list[str]:
+@dataclass(frozen=True)
+class CyberReportContext:
+    """Bundled snapshot inputs for rendering the Cybersecurity executive & scorecard sections."""
+
+    now_hkt: dt.datetime
+    regime: str
+    stance: str
+    score: dict[str, Any]
+    trig: dict[str, float | None]
+    cibr_1m: float | None
+    cibr_vs_igv_1m: float | None
+    cibr_vs_igv_ytd: float | None
+    cibr_vs_qqq_1m: float | None
+    cibr_sma50: float | None
+    hack: dict[str, str]
+    bug: dict[str, str]
+    u: dict[str, Any]
+    med_rev: float | None
+    real_10y: float | None
+    us10y: float | None
+    real_chg: float | None
+    kev: dict[str, Any] | None
+    ransomware: dict[str, Any] | None
+    sec105_30: list[dict[str, str]]
+    sec105_90: list[dict[str, str]]
+    sec801_30: list[dict[str, str]]
+    positioning: dict[str, Any]
+    chart_url: str
+    hysteresis_note: str = ""
+
+
+_CYBER_HYSTERESIS_POLICY = HysteresisPolicy(
+    directive_col="pm_call",
+    score_col="pm_score",
+    band_cutoffs={3: 5.0, 2: 2.0, 1: -1.0},
+    date_cols=("date",),
+    confirm_sessions=2,
+    freeze_suffix=" (no net-new gross adds until confirmed)",
+    unavailable_note="`FAST DE-RISK (T+0)` (feeds unavailable — hold prior cap, freeze adds)",
+)
+
+
+def _render_cyber_executive_and_scorecard(ctx: CyberReportContext) -> list[str]:
+    now_hkt, regime, stance, score, trig = ctx.now_hkt, ctx.regime, ctx.stance, ctx.score, ctx.trig
+    cibr_1m, cibr_vs_igv_1m, cibr_vs_igv_ytd = ctx.cibr_1m, ctx.cibr_vs_igv_1m, ctx.cibr_vs_igv_ytd
+    cibr_vs_qqq_1m, cibr_sma50, hack, bug, u = ctx.cibr_vs_qqq_1m, ctx.cibr_sma50, ctx.hack, ctx.bug, ctx.u
+    med_rev, real_10y, us10y, real_chg = ctx.med_rev, ctx.real_10y, ctx.us10y, ctx.real_chg
+    kev, ransomware = ctx.kev, ctx.ransomware
+    sec105_30, sec105_90, sec801_30 = ctx.sec105_30, ctx.sec105_90, ctx.sec801_30
+    positioning, chart_url, hysteresis_note = ctx.positioning, ctx.chart_url, ctx.hysteresis_note
     med_ps, med_fpe, med_gm, med_rsi, med_sf = u["med_ps"], u["med_fpe"], u["med_gm"], u["med_rsi"], u["med_sf"]
     trigger_txt = ""
     if trig.get("sma20") and trig.get("sma50"):
@@ -1600,50 +1615,35 @@ def build_markdown(
     )
 
     hist_date = now_hkt.strftime("%Y-%m-%d")
-    hysteresis_note = ""
-    if prior_history_rows:
-        hy_entries: list[tuple[str, int, float | None]] = []
-        for r in sorted(prior_history_rows, key=lambda x: str(x.get("date") or "")):
-            rd = str(r.get("date") or "").strip()[:10]
-            if not rd or rd >= hist_date:
-                continue
-            rk = _cyber_call_rank(str(r.get("pm_call") or ""))
-            if rk is None:
-                continue
-            hy_entries.append((rd, rk, _parse_float(r.get("pm_score"))))
-        cur_rk = _cyber_call_rank(score["call"])
-        fast_dr = (
-            regime in ("DATA UNAVAILABLE", "MULTIPLE COMPRESSION / RISK-OFF", "PARABOLIC / CROWDED BREAKOUT")
-            or bool(macro_rates.get("stale"))
-            or bool(positioning.get("stale"))
-        )
-        if cur_rk is not None:
-            band_cutoffs = {3: 5.0, 2: 2.0, 1: -1.0}
-            hy = evaluate_hysteresis(
-                hy_entries,
-                cur_rk,
-                float(score["total"]),
-                band_cutoff=band_cutoffs.get(cur_rk),
-                band_cutoffs=band_cutoffs,
-                fast_derisk=fast_dr,
-                confirm_sessions=2,
-            )
-            hysteresis_note = f"`{hy['status']}`"
-            if hy.get("freeze_adds") and not fast_dr:
-                hysteresis_note += " (no net-new gross adds until confirmed)"
-        elif regime == "DATA UNAVAILABLE" or "HOLD / VERIFY" in score["call"].upper():
-            hysteresis_note = "`FAST DE-RISK (T+0)` (feeds unavailable — hold prior cap, freeze adds)"
+    fast_dr = (
+        regime in ("DATA UNAVAILABLE", "MULTIPLE COMPRESSION / RISK-OFF", "PARABOLIC / CROWDED BREAKOUT")
+        or bool(macro_rates.get("stale"))
+        or bool(positioning.get("stale"))
+    )
+    hysteresis_note = replay_hysteresis_note(
+        prior_history_rows,
+        session_date=hist_date,
+        current_directive=score["call"],
+        current_score=float(score["total"]),
+        rank_fn=_cyber_call_rank,
+        policy=_CYBER_HYSTERESIS_POLICY,
+        fast_derisk=fast_dr,
+        suppress_freeze_suffix=fast_dr,
+        unavailable=bool(regime == "DATA UNAVAILABLE" or "HOLD / VERIFY" in score["call"].upper()),
+    )
 
     lines: list[str] = []
     lines.extend(
         _render_cyber_executive_and_scorecard(
-            now_hkt=now_hkt, regime=regime, stance=stance, score=score, trig=trig,
-            cibr_1m=cibr_1m, cibr_vs_igv_1m=cibr_vs_igv_1m, cibr_vs_igv_ytd=cibr_vs_igv_ytd,
-            cibr_vs_qqq_1m=cibr_vs_qqq_1m, cibr_sma50=cibr_sma50, hack=hack, bug=bug, u=u,
-            med_rev=med_rev, real_10y=real_10y, us10y=us10y, real_chg=real_chg,
-            kev=kev, ransomware=ransomware, sec105_30=sec105_30, sec105_90=sec105_90,
-            sec801_30=sec801_30, positioning=positioning, chart_url=chart_url,
-            hysteresis_note=hysteresis_note,
+            CyberReportContext(
+                now_hkt=now_hkt, regime=regime, stance=stance, score=score, trig=trig,
+                cibr_1m=cibr_1m, cibr_vs_igv_1m=cibr_vs_igv_1m, cibr_vs_igv_ytd=cibr_vs_igv_ytd,
+                cibr_vs_qqq_1m=cibr_vs_qqq_1m, cibr_sma50=cibr_sma50, hack=hack, bug=bug, u=u,
+                med_rev=med_rev, real_10y=real_10y, us10y=us10y, real_chg=real_chg,
+                kev=kev, ransomware=ransomware, sec105_30=sec105_30, sec105_90=sec105_90,
+                sec801_30=sec801_30, positioning=positioning, chart_url=chart_url,
+                hysteresis_note=hysteresis_note,
+            )
         )
     )
     lines.extend(_render_cyber_etf_and_subsector_sections(etfs, stocks, u, trig, igv_1m, igv_ytd))
@@ -1692,6 +1692,44 @@ def build_markdown(
     return "\n".join(lines) + "\n", hist_row
 
 
+@dataclass(frozen=True)
+class CybersecurityConfig:
+    """Runtime configuration for one Cybersecurity theme monitor execution."""
+
+    output_path: str | None = None
+    history_path: str = ""
+    comps_history_path: str = ""
+    ransomware_cache_path: str = ""
+    chart_path: str = ""
+    chart_url: str = ""
+    fedwatch_csv_path: str = "data/fedwatch-history.csv"
+    positioning_csv_path: str = "data/positioning-history.csv"
+
+
+def config_from_env(
+    *,
+    output_path: str | None = None,
+    history_path: str = "",
+    comps_history_path: str = "",
+    ransomware_cache_path: str = "",
+    chart_path: str = "",
+    chart_url: str = "",
+    fedwatch_csv_path: str = "data/fedwatch-history.csv",
+    positioning_csv_path: str = "data/positioning-history.csv",
+) -> CybersecurityConfig:
+    """Build CybersecurityConfig from CLI flags."""
+    return CybersecurityConfig(
+        output_path=output_path,
+        history_path=history_path,
+        comps_history_path=comps_history_path,
+        ransomware_cache_path=ransomware_cache_path,
+        chart_path=chart_path,
+        chart_url=chart_url,
+        fedwatch_csv_path=fedwatch_csv_path,
+        positioning_csv_path=positioning_csv_path,
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Daily Institutional Cybersecurity Theme Monitor")
     parser.add_argument("--output", "-o", help="Write Markdown report to file")
@@ -1704,8 +1742,18 @@ def main() -> int:
     parser.add_argument("--positioning-csv", default="data/positioning-history.csv", help="Path to positioning history CSV for macro-veto cross-link")
     args = parser.parse_args()
 
+    cfg = config_from_env(
+        output_path=args.output,
+        history_path=args.history,
+        comps_history_path=args.comps_history,
+        ransomware_cache_path=args.ransomware_cache,
+        chart_path=args.chart,
+        chart_url=args.chart_url,
+        fedwatch_csv_path=args.fedwatch_csv,
+        positioning_csv_path=args.positioning_csv,
+    )
     now_utc = dt.datetime.now(dt.timezone.utc)
-    hkt_today = (now_utc + dt.timedelta(hours=8)).date()
+    hkt_today = now_utc.astimezone(HKT).date()
     mkt_date = us_market_date(now_utc)
 
     fetched = run_parallel(
@@ -1713,7 +1761,7 @@ def main() -> int:
             "market": fetch_cyber_market_data,
             "kev": lambda: fetch_cisa_kev(hkt_today),
             "ransomware": lambda: fetch_ransomware(
-                hkt_today, Path(args.ransomware_cache) if args.ransomware_cache else None
+                hkt_today, Path(cfg.ransomware_cache_path) if cfg.ransomware_cache_path else None
             ),
             "sec": lambda: fetch_sec_cyber_filings(hkt_today, lookback_days=90),
             "news": lambda: fetch_cyber_news(limit=7),
@@ -1725,21 +1773,21 @@ def main() -> int:
     ransomware = fetched["ransomware"]
     sec = fetched["sec"]
     news = fetched["news"]
-    macro_rates = read_latest_macro_rates(Path(args.fedwatch_csv), ref_date=mkt_date)
-    positioning = read_latest_positioning(Path(args.positioning_csv), ref_date=mkt_date)
+    macro_rates = read_latest_macro_rates(Path(cfg.fedwatch_csv_path), ref_date=mkt_date)
+    positioning = read_latest_positioning(Path(cfg.positioning_csv_path), ref_date=mkt_date)
 
     revisions: dict[str, dict[str, Any]] = {}
-    if args.comps_history and stocks:
-        rows = update_comps_history(Path(args.comps_history), hkt_today.isoformat(), stocks)
+    if cfg.comps_history_path and stocks:
+        rows = update_comps_history(Path(cfg.comps_history_path), hkt_today.isoformat(), stocks)
         revisions = compute_revisions(rows, hkt_today)
 
     prior_history_rows: list[dict[str, str]] = []
-    if args.history and Path(args.history).exists():
-        prior_by_date = load_csv_by_date(Path(args.history), "date")
+    if cfg.history_path and Path(cfg.history_path).exists():
+        prior_by_date = load_csv_by_date(Path(cfg.history_path), "date")
         prior_history_rows = [prior_by_date[d] for d in sorted(prior_by_date.keys())]
 
-    if args.chart:
-        render_cyber_svg(kev, etfs, Path(args.chart), ransomware=ransomware)
+    if cfg.chart_path:
+        render_cyber_svg(kev, etfs, Path(cfg.chart_path), ransomware=ransomware)
 
     md, hist_row = build_markdown(
         etfs=etfs,
@@ -1749,20 +1797,17 @@ def main() -> int:
         macro_rates=macro_rates,
         news=news,
         now_utc=now_utc,
-        chart_url=args.chart_url,
+        chart_url=cfg.chart_url,
         ransomware=ransomware,
         revisions=revisions,
         positioning=positioning,
         prior_history_rows=prior_history_rows,
     )
 
-    if args.history:
-        update_history_csv(Path(args.history), hist_row)
+    if cfg.history_path:
+        update_history_csv(Path(cfg.history_path), hist_row)
 
-    if args.output:
-        Path(args.output).write_text(md, encoding="utf-8")
-    else:
-        print(md)
+    emit_report_output(md, cfg.output_path)
     return 0
 
 

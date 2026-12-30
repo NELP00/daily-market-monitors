@@ -9,7 +9,8 @@ Use this skill when adding a new daily market monitor, modifying an existing `sc
 ## Architecture Contract
 
 1. **Shared `scripts/common/` Layer & Locked `uv` Allowlist**
-   - Reuse `scripts/common/` (`http.py`, `feed_state.py`, `tauric.py`, `html_parsers.py`, `models.py`, `templates.py`, `csv_history.py`, `svg.py`) rather than duplicating HTTP/retry, HTML parsing, provenance, or webhook code inside `scripts/monitors/monitor_*.py`.
+   - Reuse `scripts/common/` (`protocols.py`, `analytics.py`, `http.py`, `concurrency.py`, `feed_state.py`, `tauric.py`, `tauric_rate_limit.py`, `tauric_cache.py`, `tauric_feeds.py`, `html_parsers.py`, `finviz.py`, `rss.py`, `models.py`, `templates.py`, `csv_history.py`, `monitor_io.py`, `svg.py`) rather than duplicating HTTP/retry, concurrency, HTML/RSS/Finviz parsing, hysteresis replay, provenance, or report/webhook I/O inside `scripts/monitors/monitor_*.py`.
+   - `scripts/ops/verify_gates.py` enforces Layer 0 purity (no HTTP/BS4/Jinja2/L1–L3 imports) and forbids Layer 1 outward imports into `scripts.monitors`/`scripts.ops` via `ast.parse`.
    - Only imports from Python 3.12 stdlib, `scripts.*`, and `[project].dependencies` in `pyproject.toml` (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`) locked in `uv.lock` are allowed. `scripts/ops/verify_gates.py` must stay **stdlib-only**.
    - Never add raw `pip install` steps to workflows; use `./.github/actions/setup-monitor-env` (`astral-sh/setup-uv@v5` + `uv sync --frozen --no-dev`) and `uv run --no-sync python`.
 

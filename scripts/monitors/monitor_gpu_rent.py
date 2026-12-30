@@ -18,6 +18,7 @@ import re
 import statistics
 import sys
 import urllib.parse
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -25,12 +26,13 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from scripts.common.concurrency import collect_feeds_parallel
 from scripts.common.csv_history import load_csv_by_date, write_csv_rows
 from scripts.common.feed_state import classify_fetch_error, make_feed_state, render_feed_provenance_markdown
 from scripts.common.html_parsers import extract_html_tables, extract_visible_text
 from scripts.common.http import http_request as _common_http_request
-from scripts.common.http import run_parallel
 from scripts.common.http import send_webhook as _common_send_webhook
+from scripts.common.monitor_io import dispatch_webhook_safe, emit_report_output
 from scripts.common.parsing import parse_float
 from scripts.common.svg import render_svg_document
 from scripts.common.templates import render_template
@@ -2005,6 +2007,63 @@ def send_webhook(webhook_url: str, markdown: str) -> None:
     _common_send_webhook(webhook_url, markdown, user_agent=USER_AGENT, timeout=15, max_chars=1900)
 
 
+@dataclass(frozen=True)
+class GpuRentConfig:
+    """Runtime configuration for one cloud GPU rental pricing monitor run."""
+
+    output_path: str | None = None
+    history_path: Path = Path("data/gpu-rent-history.csv")
+    market_index_path: Path = Path("data/gpu-market-index.csv")
+    chart_path: Path = Path("data/gpu-rent-trend.svg")
+    chart_url: str = ""
+    otpi_chart_path: Path = Path("data/gpu-rent-otpi-trend.svg")
+    otpi_chart_url: str = ""
+    webhook_url: str = ""
+
+
+def config_from_env(
+    *,
+    output_path: str | None = None,
+    history_path: Path | str = "data/gpu-rent-history.csv",
+    market_index_path: Path | str = "data/gpu-market-index.csv",
+    chart_path: Path | str = "data/gpu-rent-trend.svg",
+    chart_url: str = "",
+    otpi_chart_path: Path | str = "data/gpu-rent-otpi-trend.svg",
+    otpi_chart_url: str = "",
+    webhook_url: str | None = None,
+) -> GpuRentConfig:
+    """Build GpuRentConfig from CLI flags and runtime environment variables."""
+    return GpuRentConfig(
+        output_path=output_path,
+        history_path=Path(history_path),
+        market_index_path=Path(market_index_path),
+        chart_path=Path(chart_path),
+        chart_url=chart_url,
+        otpi_chart_path=Path(otpi_chart_path),
+        otpi_chart_url=otpi_chart_url,
+        webhook_url=(webhook_url if webhook_url is not None else os.getenv("ALERT_WEBHOOK_URL", "")).strip(),
+    )
+
+
+def _collect_gpu_rent_feeds(
+    now_utc: dt.datetime,
+    feed_states: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Fetch all independent GPU rental pricing feeds concurrently with isolated provenance dicts."""
+    fetched, merged_states = collect_feeds_parallel(
+        {
+            "ornn": lambda fs: fetch_ornn_ocpi(feed_states=fs),
+            "ornn_otpi": lambda fs: fetch_ornn_otpi(now_utc=now_utc, feed_states=fs),
+            "gloom": lambda fs: fetch_gloom_gpu_index(feed_states=fs),
+            "nebius": lambda fs: fetch_nebius_prices(feed_states=fs),
+            "coreweave": lambda fs: fetch_coreweave_prices(feed_states=fs),
+        },
+        max_workers=5,
+    )
+    feed_states.update(merged_states)
+    return fetched
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Daily cloud GPU rental pricing monitor")
     parser.add_argument("--output", "-o", help="Write markdown report to file")
@@ -2016,48 +2075,38 @@ def main() -> int:
     parser.add_argument("--otpi-chart-url", default="", help="Optional raw GitHub URL for embedding the OTPI SVG chart")
     args = parser.parse_args()
 
-    now_utc = dt.datetime.now(dt.timezone.utc)
-    hkt = dt.timezone(dt.timedelta(hours=8))
-    date_str = now_utc.astimezone(hkt).date().isoformat()
-
-    def _wrap(fn: Any, *fn_args: Any, **fn_kwargs: Any) -> Any:
-        def _call() -> tuple[Any, dict[str, dict[str, Any]]]:
-            fs: dict[str, dict[str, Any]] = {}
-            return fn(*fn_args, feed_states=fs, **fn_kwargs), fs
-        return _call
-
-    fetched = run_parallel(
-        {
-            "ornn": _wrap(fetch_ornn_ocpi),
-            "ornn_otpi": _wrap(fetch_ornn_otpi, now_utc=now_utc),
-            "gloom": _wrap(fetch_gloom_gpu_index),
-            "nebius": _wrap(fetch_nebius_prices),
-            "coreweave": _wrap(fetch_coreweave_prices),
-        },
-        max_workers=5,
+    cfg = config_from_env(
+        output_path=args.output,
+        history_path=args.history,
+        market_index_path=args.market_index,
+        chart_path=args.chart,
+        chart_url=args.chart_url,
+        otpi_chart_path=args.otpi_chart,
+        otpi_chart_url=args.otpi_chart_url,
     )
-    ornn_index, fs_ornn = fetched["ornn"]
-    ornn_otpi, fs_otpi = fetched["ornn_otpi"]
-    gloom_index, fs_gl = fetched["gloom"]
-    nebius, fs_nb = fetched["nebius"]
-    coreweave, fs_cw = fetched["coreweave"]
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    date_str = now_utc.astimezone(HKT).date().isoformat()
     feed_states: dict[str, dict[str, Any]] = {}
-    for sub in (fs_ornn, fs_otpi, fs_gl, fs_nb, fs_cw):
-        feed_states.update(sub)
+    fetched = _collect_gpu_rent_feeds(now_utc, feed_states)
+    ornn_index = fetched["ornn"]
+    ornn_otpi = fetched["ornn_otpi"]
+    gloom_index = fetched["gloom"]
+    nebius = fetched["nebius"]
+    coreweave = fetched["coreweave"]
 
     history_rows = update_history_csv(
-        Path(args.history), date_str, nebius, coreweave, gloom_index, ornn_index, ornn_otpi
+        cfg.history_path, date_str, nebius, coreweave, gloom_index, ornn_index, ornn_otpi
     )
-    market_rows = update_market_index_csv(Path(args.market_index), date_str, gloom_index)
-    generate_trend_svg(market_rows, nebius, Path(args.chart), ornn_index=ornn_index)
-    otpi_svg_ok = generate_otpi_trend_svg(ornn_otpi, Path(args.otpi_chart))
+    market_rows = update_market_index_csv(cfg.market_index_path, date_str, gloom_index)
+    generate_trend_svg(market_rows, nebius, cfg.chart_path, ornn_index=ornn_index)
+    otpi_svg_ok = generate_otpi_trend_svg(ornn_otpi, cfg.otpi_chart_path)
 
-    chart_url = args.chart_url.strip() or None
+    chart_url = cfg.chart_url.strip() or None
     if chart_url:
         sep = "&" if "?" in chart_url else "?"
         chart_url = f"{chart_url}{sep}v={date_str}"
 
-    otpi_chart_url = args.otpi_chart_url.strip() or None
+    otpi_chart_url = cfg.otpi_chart_url.strip() or None
     if otpi_chart_url and otpi_svg_ok:
         sep = "&" if "?" in otpi_chart_url else "?"
         otpi_chart_url = f"{otpi_chart_url}{sep}v={date_str}"
@@ -2078,19 +2127,8 @@ def main() -> int:
         otpi_chart_url=otpi_chart_url,
     )
 
-    if args.output:
-        with open(args.output, "w", encoding="utf-8") as f:
-            f.write(md)
-    else:
-        print(md)
-
-    webhook_url = os.getenv("ALERT_WEBHOOK_URL", "").strip()
-    if webhook_url:
-        try:
-            send_webhook(webhook_url, md)
-        except Exception as exc:
-            print(f"[warn] Webhook delivery failed: {exc}", file=sys.stderr)
-
+    emit_report_output(md, cfg.output_path)
+    dispatch_webhook_safe(cfg.webhook_url, md, sender=send_webhook)
     return 0
 
 

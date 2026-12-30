@@ -24,8 +24,8 @@
 
 ## 2. Architecture & Data Flow
 
-- **Runtime:** Python 3.12 via locked [`uv`](../../../pyproject.toml) 5-package runtime allowlist (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`). Delegates shared parsing/time/analytics/CSV/SVG/Tauric/provenance helpers to [`scripts/common/`](../../../scripts/common/__init__.py) (`parse_float`, `HKT`, `parse_tauric_move_bars`, `fetch_tauric_move_series`, `load_csv_by_date`, `write_csv_rows`, `render_svg_document`, `render_feed_provenance_markdown`).
-- **Modular Renderers:** `build_markdown()` delegates to `_render_executive_snapshot`, `_render_fomc_section`, `_render_treasury_curve_section`, and `_render_transmission_and_news_sections`.
+- **Runtime:** Python 3.12 via locked [`uv`](../../../pyproject.toml) 5-package runtime allowlist (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`). Uses `FedWatchConfig` / `config_from_env` and delegates shared parsing/time/analytics/CSV/SVG/Tauric/RSS/Finviz/I/O/provenance helpers to [`scripts/common/`](../../../scripts/common/__init__.py) (`parse_float`, `HKT`, `parse_tauric_move_bars`, `fetch_tauric_move_series`, `collect_feeds_parallel`, `fetch_finviz_screener_views`, `rss.py`, `load_csv_by_date`, `write_csv_rows`, `render_svg_document`, `render_feed_provenance_markdown`, `emit_report_output`, `dispatch_webhook_safe`).
+- **Modular Renderers:** `build_markdown()` packs `FedWatchReportContext` and delegates to `_render_executive_snapshot(ctx)`, `_render_fomc_section`, `_render_treasury_curve_section`, and `_render_transmission_and_news_sections`.
 - **Schedule:** Daily Wave 1 in [`daily-monitors-dag.yml`](../../../.github/workflows/daily-monitors-dag.yml) (`20 22 * * *` / `22:20 UTC` / `06:20 HKT`); manual `workflow_dispatch` via [`fedwatch-daily-monitor.yml`](../../../.github/workflows/fedwatch-daily-monitor.yml); commits use `[skip ci]` and `.github/actions/commit-monitor-data`.
 
 ```mermaid

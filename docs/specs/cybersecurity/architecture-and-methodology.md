@@ -24,8 +24,8 @@
 
 ## 2. Architecture & Data Flow
 
-- **Runtime:** Python 3.12 via locked [`uv`](../../../pyproject.toml) 5-package runtime allowlist (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`). Delegates `_parse_float`, `_median`, `_f`, `render_svg_document(..., background=None)`, and `HKT` to [`scripts/common/`](../../../scripts/common/__init__.py) while retaining `statistics` for `pstdev` and `compute_universe_stats`.
-- **Modular Renderers:** `build_markdown()` delegates to `_render_cyber_executive_and_scorecard`, `_render_cyber_etf_and_subsector_sections`, `_render_cyber_comps_and_threat_sections`, and `_render_cyber_vendor_news_and_boundary`.
+- **Runtime:** Python 3.12 via locked [`uv`](../../../pyproject.toml) 5-package runtime allowlist (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`). Uses `CybersecurityConfig` / `config_from_env` and delegates `_parse_float`, `_median`, `_f`, `HysteresisPolicy` / `replay_hysteresis_note`, `fetch_finviz_screener_views`, `rss.py`, `render_svg_document(..., background=None)`, `HKT`, and `emit_report_output` to [`scripts/common/`](../../../scripts/common/__init__.py) while retaining `statistics` for `pstdev` and `compute_universe_stats`.
+- **Modular Renderers:** `build_markdown()` packs `CyberReportContext` and delegates to `_render_cyber_executive_and_scorecard(ctx)`, `_render_cyber_etf_and_subsector_sections`, `_render_cyber_comps_and_threat_sections`, and `_render_cyber_vendor_news_and_boundary`.
 - **Schedule:** Daily cron `40 22 * * *` (`22:40 UTC` / `06:40 HKT`), downstream of `fedwatch` (`22:25`) and `positioning` (`22:35`); commits via `.github/actions/commit-monitor-data` with `[skip ci]`.
 
 ```mermaid

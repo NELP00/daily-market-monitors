@@ -38,8 +38,8 @@ All 6 monitors run daily inside a single deterministic 5-wave DAG workflow ([`da
 ```text
 scripts/
   monitors/   # 6 daily monitor entrypoints (monitor_*.py)
-  common/     # Shared httpx/tenacity, bs4, Pydantic v2, Jinja2, CSV & SVG helpers
-  ops/        # publish_report.py, run_stocks_watchlist.py, verify_gates.py (stdlib-only)
+  common/     # Layer 0 protocols/models/analytics + Layer 1 httpx, Tauric, Finviz, RSS, CSV, SVG & I/O adapters
+  ops/        # run_daily_dag.py, run_stocks_watchlist.py, github_issues.py, publish_report.py, verify_gates.py (stdlib-only)
   templates/  # Shared Jinja2 Markdown & SVG templates (*.j2)
 tests/
   python/     # Shared helper & gate tests + monitors/ unit tests (pytest)
@@ -76,7 +76,7 @@ free-market-data-sources ─▶ market-monitor-dev ───▶ institutional-re
 | **Parallel** | [`swarm-repo-workflow`](./.agents/skills/swarm-repo-workflow/SKILL.md) | File-ownership boundaries and handoff gates for parallel `/swarm` agent runs across `scripts/`, `web/`, and `docs/`. |
 
 - **Dependency Policy Invariants:** Locked Python 3.12 allowlist via `pyproject.toml` + `uv.lock` (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`) for `scripts/` (`scripts/ops/verify_gates.py` remains stdlib-only); Node.js 22 built-ins only (`web/`).
-- **Specifications Index:** Full index in [`docs/README.md`](./docs/README.md) — covering [PM Decision Framework (`v1.3`)](./docs/specs/pm-decision-framework.md), [`architecture/workflow-loops-and-architecture-spec.md`](./docs/architecture/workflow-loops-and-architecture-spec.md) (`v1.0`), [AI Credit (`v3`)](./docs/specs/ai-credit/architecture-provenance.md), [Positioning (`v4`)](./docs/specs/positioning/architecture-provenance.md), and [Stocks Watchlist (`v3`/`v4`)](./docs/specs/stock/architecture-provenance.md).
+- **Specifications Index:** Full index in [`docs/README.md`](./docs/README.md) — covering [PM Decision Framework (`v1.3`)](./docs/specs/pm-decision-framework.md), [`architecture/clean-architecture-and-code-standards.md`](./docs/architecture/clean-architecture-and-code-standards.md) (`v1.2`), [`architecture/workflow-loops-and-architecture-spec.md`](./docs/architecture/workflow-loops-and-architecture-spec.md) (`v1.4`), [AI Credit (`v4.1`)](./docs/specs/ai-credit/architecture-provenance.md), [Positioning (`v4.1`)](./docs/specs/positioning/architecture-provenance.md), and [Stocks Watchlist (`v4.1`)](./docs/specs/stock/architecture-provenance.md).
 
 ```bash
 # Full verification (also runs in CI: .github/workflows/ci.yml)

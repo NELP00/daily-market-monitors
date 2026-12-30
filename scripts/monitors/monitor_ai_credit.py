@@ -19,7 +19,6 @@ import argparse
 import bisect
 import csv
 import datetime as dt
-import html as html_lib
 import io
 import json
 import math
@@ -30,7 +29,6 @@ import sys
 import time
 import urllib.error
 import urllib.parse
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -41,22 +39,30 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.analytics import evaluate_hysteresis, parse_tauric_credit_ladder, parse_tauric_move_bars
-from scripts.common.csv_history import load_csv_by_date, write_csv_rows
+from scripts.common.analytics import parse_tauric_credit_ladder, parse_tauric_move_bars, replay_hysteresis_note
+from scripts.common.concurrency import collect_feeds_parallel
+from scripts.common.csv_history import (
+    find_prior_csv_value,
+    load_csv_by_date,
+    load_dated_csv_rows,
+    write_csv_rows,
+)
 from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
 from scripts.common.feed_state import make_feed_state, render_feed_provenance_markdown
+from scripts.common.finviz import fetch_finviz_screener_views
 from scripts.common.html_parsers import (
     extract_html_tables,
     extract_jsonld_scripts,
 )
-from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
 from scripts.common.http import http_get_text as _common_http_get_text
-from scripts.common.http import run_parallel
 from scripts.common.models import GloomCdsSnapshot
+from scripts.common.monitor_io import emit_report_output
 from scripts.common.parsing import clean_text as _clean_text
 from scripts.common.parsing import parse_float as _common_parse_float
+from scripts.common.protocols import HysteresisPolicy
+from scripts.common.rss import build_google_news_rss_url, parse_rss_feed
 from scripts.common.svg import render_svg_document
 from scripts.common.svg import svg_escape as _common_svg_escape
 from scripts.common.tauric import TAURIC_MAX_BYTES
@@ -1315,7 +1321,6 @@ def _fetch_finviz_screener_perf(
 
     Must keep stocks and ETFs in separate calls so Finviz renders matching columns cleanly.
     """
-    out: Dict[str, Dict[str, str]] = {}
     views = ("131", "141", "171") if include_ownership else ("141", "171")
     keep_keys = (
         "price",
@@ -1331,18 +1336,13 @@ def _fetch_finviz_screener_perf(
         "shortInterestShare",
         "shortInterestRatio",
     )
-    for idx, view in enumerate(views):
-        if idx > 0:
-            time.sleep(0.35)
-        url = f"https://finviz.com/screener.ashx?v={view}&t={','.join(tickers)}"
-        html = http_get(url, timeout=16)
-        parsed = _common_parse_finviz_screener_html(html, tickers)
-        for tk, cleaned in parsed.items():
-            rec = out.setdefault(tk, {})
-            for k in keep_keys:
-                if cleaned.get(k) and cleaned[k] != "-":
-                    rec[k] = cleaned[k]
-    return out
+    return fetch_finviz_screener_views(
+        tickers,
+        views,
+        fetch_html=lambda url: http_get(url, timeout=16),
+        keep_keys=keep_keys,
+        delay_sec=0.35,
+    )
 
 
 def fetch_credit_equity_proxies(
@@ -1906,27 +1906,23 @@ def fetch_credit_news(
         '("Oracle" OR "CoreWeave" OR "Blue Owl" OR "SoftBank" OR "Stargate" OR "Equinix" OR "Vistra" OR "hyperscaler") '
         '(CDS OR "credit default" OR bond OR debt OR Moody OR "S&P" OR Fitch OR SPV OR "private credit" OR financing)'
     )
-    url = (
-        "https://news.google.com/rss/search?"
-        + urllib.parse.urlencode({"q": f"{query} when:7d", "hl": "en-US", "gl": "US", "ceid": "US:en"})
-    )
+    url = build_google_news_rss_url(f"{query} when:7d")
     candidates: List[Tuple[int, int, int, Dict[str, str]]] = []
     seen_prefix: set[str] = set()
     seen_tokens: List[set[str]] = []
     err_info: Optional[Tuple[str, bool]] = None
     try:
         xml_text = http_get(url, timeout=15)
-        root = ET.fromstring(xml_text)
-        for idx, item in enumerate(root.findall(".//item")):
-            title = html_lib.unescape((item.findtext("title") or "").strip())
-            link = (item.findtext("link") or "").strip()
-            pub = (item.findtext("pubDate") or "").strip()
-            source_el = item.find("source")
-            source = html_lib.unescape((source_el.text or "").strip()) if source_el is not None else ""
+        entries = parse_rss_feed(
+            xml_text,
+            default_source="",
+            strip_source_suffix=True,
+            unescape_html=True,
+        )
+        for idx, entry in enumerate(entries):
+            title, link, source, pub = entry.title, entry.link, entry.source, entry.raw_pub_date
             if not title or not link:
                 continue
-            if source and title.endswith(f" - {source}"):
-                title = title[: -(len(source) + 3)].strip()
             if is_credit_news_noise(title, source):
                 continue
             pub_short = ""
@@ -2003,30 +1999,7 @@ def _csv_row_age_days(date_str: str, ref_date: Optional[dt.date]) -> Optional[in
 
 def _load_dated_csv_rows(csv_path: Path) -> Tuple[List[Tuple[dt.date, str, Dict[str, str]]], str]:
     """Read chronologically sorted (date_obj, iso_str, clean_row) tuples from a repo history CSV."""
-    if not csv_path.exists():
-        return [], "missing"
-    dated: List[Tuple[dt.date, str, Dict[str, str]]] = []
-    try:
-        with csv_path.open("r", encoding="utf-8", newline="") as f:
-            for row in csv.DictReader(f):
-                d_raw = (row.get("date") or "").strip()[:10]
-                if not d_raw:
-                    continue
-                try:
-                    d_obj = dt.date.fromisoformat(d_raw)
-                except ValueError:
-                    continue
-                clean = {
-                    k.strip(): v.strip()
-                    for k, v in row.items()
-                    if k and v is not None and v.strip()
-                }
-                dated.append((d_obj, d_raw, clean))
-    except Exception as exc:
-        print(f"[warn] Failed to read {csv_path}: {exc}", file=sys.stderr)
-        return [], f"read_error ({exc.__class__.__name__})"
-    dated.sort(key=lambda x: x[0])
-    return dated, "" if dated else "empty_csv"
+    return load_dated_csv_rows(csv_path)
 
 
 def _find_prior_csv_value(
@@ -2037,17 +2010,14 @@ def _find_prior_csv_value(
     max_days: int = 10,
     target_days: int = 7,
 ) -> Optional[float]:
-    cands: List[Tuple[int, float]] = []
-    for d_obj, _iso, row in dated_rows:
-        delta = (latest_d - d_obj).days
-        if min_days <= delta <= max_days:
-            val = parse_float(row.get(col))
-            if val is not None:
-                cands.append((abs(delta - target_days), val))
-    if not cands:
-        return None
-    cands.sort(key=lambda x: x[0])
-    return cands[0][1]
+    return find_prior_csv_value(
+        dated_rows,
+        latest_d,
+        col,
+        min_days=min_days,
+        max_days=max_days,
+        target_days=target_days,
+    )
 
 
 def load_upstream_macro_context(
@@ -2742,187 +2712,204 @@ def evaluate_credit_equity_divergence(
     return "Watchlist / Funding Read-Through"
 
 
-def evaluate_credit_scorecard(
-    *,
-    regime: str,
-    orcl_bp: Optional[float] = None,
-    crwv_bp: Optional[float] = None,
-    hyp_5y_bp: Optional[float] = None,
-    orcl_ford_prem: Optional[float] = None,
-    orcl_bbb_prem: Optional[float] = None,
-    orcl_5s10s: Optional[float] = None,
-    orcl_front_slope: Optional[float] = None,
-    crwv_front_slope: Optional[float] = None,
-    crwv_conv_px: Optional[float] = None,
-    crwv_excess_basis: Optional[float] = None,
-    orcl_excess_basis: Optional[float] = None,
-    crwv_eq_1m: Optional[float] = None,
-    crwv_bond_px: Optional[float] = None,
-    owl_ytd: Optional[float] = None,
-    owl_dd_52w: Optional[float] = None,
-    bizd_stressed: bool = False,
-    obdc_5y_bp: Optional[float] = None,
-    obdc_arcc_spread: Optional[float] = None,
-    power_ipp_avg_bp: Optional[float] = None,
-    dc_reit_avg_bp: Optional[float] = None,
-    xbrl_fundamentals: Optional[Dict[str, Dict[str, Any]]] = None,
-    tauric_oas_stale: bool = False,
-    upstream_context: Optional[Dict[str, Any]] = None,
-    sec_filings: Optional[List[Dict[str, Any]]] = None,
-) -> Dict[str, Any]:
-    """Pure, zero-I/O bounded 8-signal AI Credit Stress Scorecard (-10..+5) & PM Sizing Directive.
+@dataclass(frozen=True)
+class CreditScorecardInputs:
+    """Bundled pure inputs for the 8-signal AI Credit Stress Scorecard."""
 
-    Normative spec: docs/specs/ai-credit/regime-scorecard.md (INV-AC-SCORE-1).
-    """
-    components: List[Tuple[str, int, str]] = []
-    alerts: List[str] = []
+    regime: str
+    orcl_bp: Optional[float] = None
+    crwv_bp: Optional[float] = None
+    hyp_5y_bp: Optional[float] = None
+    orcl_ford_prem: Optional[float] = None
+    orcl_bbb_prem: Optional[float] = None
+    orcl_5s10s: Optional[float] = None
+    orcl_front_slope: Optional[float] = None
+    crwv_front_slope: Optional[float] = None
+    crwv_conv_px: Optional[float] = None
+    crwv_excess_basis: Optional[float] = None
+    orcl_excess_basis: Optional[float] = None
+    crwv_eq_1m: Optional[float] = None
+    crwv_bond_px: Optional[float] = None
+    owl_ytd: Optional[float] = None
+    owl_dd_52w: Optional[float] = None
+    bizd_stressed: bool = False
+    obdc_5y_bp: Optional[float] = None
+    obdc_arcc_spread: Optional[float] = None
+    power_ipp_avg_bp: Optional[float] = None
+    dc_reit_avg_bp: Optional[float] = None
+    xbrl_fundamentals: Optional[Dict[str, Dict[str, Any]]] = None
+    tauric_oas_stale: bool = False
+    upstream_context: Optional[Dict[str, Any]] = None
+    sec_filings: Optional[List[Dict[str, Any]]] = None
+
+
+def _score_cds_and_contagion_pillars(
+    inp: CreditScorecardInputs,
+    components: List[Tuple[str, int, str]],
+    alerts: List[str],
+) -> int:
     active = 0
-
     # 1. Core 5Y CDS Regime & Momentum (-3..+2)
-    if orcl_bp is not None or crwv_bp is not None:
+    if inp.orcl_bp is not None or inp.crwv_bp is not None:
         active += 1
         if (
-            (orcl_bp is not None and orcl_bp >= 400.0)
-            or (crwv_bp is not None and crwv_bp >= 1300.0)
-            or regime in ("ACUTE STRESS", "HYPERSCALER CONTAGION")
+            (inp.orcl_bp is not None and inp.orcl_bp >= 400.0)
+            or (inp.crwv_bp is not None and inp.crwv_bp >= 1300.0)
+            or inp.regime in ("ACUTE STRESS", "HYPERSCALER CONTAGION")
         ):
             d1 = -3
-            desc1 = f"Acute CDS / contagion stress ({regime}; ORCL {fmt_bp(orcl_bp)} / CRWV {fmt_bp(crwv_bp)})"
-            alerts.append(f"**ACUTE CDS STRESS:** `ORCL` {fmt_bp(orcl_bp)} / `CRWV` {fmt_bp(crwv_bp)} ({regime}).")
-        elif regime == "ELEVATED (WIDENING)":
+            desc1 = f"Acute CDS / contagion stress ({inp.regime}; ORCL {fmt_bp(inp.orcl_bp)} / CRWV {fmt_bp(inp.crwv_bp)})"
+            alerts.append(f"**ACUTE CDS STRESS:** `ORCL` {fmt_bp(inp.orcl_bp)} / `CRWV` {fmt_bp(inp.crwv_bp)} ({inp.regime}).")
+        elif inp.regime == "ELEVATED (WIDENING)":
             d1 = -2
-            desc1 = f"Elevated & widening WoW (ORCL {fmt_bp(orcl_bp)} / CRWV {fmt_bp(crwv_bp)})"
+            desc1 = f"Elevated & widening WoW (ORCL {fmt_bp(inp.orcl_bp)} / CRWV {fmt_bp(inp.crwv_bp)})"
             alerts.append("**WIDENING AI CDS:** Spreads remain elevated and moving wider WoW.")
-        elif regime == "ELEVATED":
+        elif inp.regime == "ELEVATED":
             d1 = -1
-            desc1 = f"Structurally elevated (ORCL {fmt_bp(orcl_bp)} / CRWV {fmt_bp(crwv_bp)})"
-        elif regime == "ELEVATED (TIGHTENING)":
+            desc1 = f"Structurally elevated (ORCL {fmt_bp(inp.orcl_bp)} / CRWV {fmt_bp(inp.crwv_bp)})"
+        elif inp.regime == "ELEVATED (TIGHTENING)":
             d1 = 0
-            desc1 = f"Elevated but tightening WoW (ORCL {fmt_bp(orcl_bp)} / CRWV {fmt_bp(crwv_bp)})"
-        elif regime == "PARTIAL DATA / VERIFY CDS" or orcl_bp is None or crwv_bp is None:
+            desc1 = f"Elevated but tightening WoW (ORCL {fmt_bp(inp.orcl_bp)} / CRWV {fmt_bp(inp.crwv_bp)})"
+        elif inp.regime == "PARTIAL DATA / VERIFY CDS" or inp.orcl_bp is None or inp.crwv_bp is None:
             d1 = 0
-            desc1 = f"Partial CDS coverage — neutral pending missing barometer (ORCL {fmt_bp(orcl_bp)} / CRWV {fmt_bp(crwv_bp)})"
+            desc1 = f"Partial CDS coverage — neutral pending missing barometer (ORCL {fmt_bp(inp.orcl_bp)} / CRWV {fmt_bp(inp.crwv_bp)})"
         else:
             d1 = 2
-            desc1 = f"Normalized below stress thresholds (ORCL {fmt_bp(orcl_bp)} / CRWV {fmt_bp(crwv_bp)})"
+            desc1 = f"Normalized below stress thresholds (ORCL {fmt_bp(inp.orcl_bp)} / CRWV {fmt_bp(inp.crwv_bp)})"
         components.append(("1. Core 5Y CDS Regime", d1, desc1))
 
     # 2. Hyperscaler IG Contagion (-2..+1)
-    if hyp_5y_bp is not None:
+    if inp.hyp_5y_bp is not None:
         active += 1
-        if hyp_5y_bp >= 85.0:
+        if inp.hyp_5y_bp >= 85.0:
             d2 = -2
-            desc2 = f"Hyperscaler 5Y avg {hyp_5y_bp:.1f} bp (>= 85 bp contagion)"
-            alerts.append(f"**HYPERSCALER CONTAGION:** Big Tech 5Y cash spreads hit {hyp_5y_bp:.1f} bp (>= 85 bp).")
-        elif hyp_5y_bp >= 70.0:
+            desc2 = f"Hyperscaler 5Y avg {inp.hyp_5y_bp:.1f} bp (>= 85 bp contagion)"
+            alerts.append(f"**HYPERSCALER CONTAGION:** Big Tech 5Y cash spreads hit {inp.hyp_5y_bp:.1f} bp (>= 85 bp).")
+        elif inp.hyp_5y_bp >= 70.0:
             d2 = -1
-            desc2 = f"Hyperscaler 5Y avg {hyp_5y_bp:.1f} bp (watch 70–85 bp)"
-        elif hyp_5y_bp < 60.0:
+            desc2 = f"Hyperscaler 5Y avg {inp.hyp_5y_bp:.1f} bp (watch 70–85 bp)"
+        elif inp.hyp_5y_bp < 60.0:
             d2 = 1
-            desc2 = f"Hyperscaler 5Y avg {hyp_5y_bp:.1f} bp (contained < 60 bp)"
+            desc2 = f"Hyperscaler 5Y avg {inp.hyp_5y_bp:.1f} bp (contained < 60 bp)"
         else:
             d2 = 0
-            desc2 = f"Hyperscaler 5Y avg {hyp_5y_bp:.1f} bp (neutral 60–70 bp)"
+            desc2 = f"Hyperscaler 5Y avg {inp.hyp_5y_bp:.1f} bp (neutral 60–70 bp)"
         components.append(("2. Hyperscaler IG Contagion", d2, desc2))
 
     # 3. Idiosyncratic AI Premium (-1..+1) — ignores stale Tauric OAS
-    eff_bbb_prem = None if tauric_oas_stale else orcl_bbb_prem
-    if orcl_ford_prem is not None or eff_bbb_prem is not None:
+    eff_bbb_prem = None if inp.tauric_oas_stale else inp.orcl_bbb_prem
+    if inp.orcl_ford_prem is not None or eff_bbb_prem is not None:
         active += 1
-        if (orcl_ford_prem is not None and orcl_ford_prem >= 175.0) or (eff_bbb_prem is not None and eff_bbb_prem >= 200.0):
+        if (inp.orcl_ford_prem is not None and inp.orcl_ford_prem >= 175.0) or (eff_bbb_prem is not None and eff_bbb_prem >= 200.0):
             d3 = -1
-            desc3 = f"Wide idiosyncratic AI premium (ORCL−F {fmt_chg(orcl_ford_prem)}; ORCL−BBB {fmt_chg(eff_bbb_prem)})"
-        elif orcl_ford_prem is not None and orcl_ford_prem <= 80.0:
+            desc3 = f"Wide idiosyncratic AI premium (ORCL−F {fmt_chg(inp.orcl_ford_prem)}; ORCL−BBB {fmt_chg(eff_bbb_prem)})"
+        elif inp.orcl_ford_prem is not None and inp.orcl_ford_prem <= 80.0:
             d3 = 1
-            desc3 = f"Contained AI premium (ORCL−F {fmt_chg(orcl_ford_prem)})"
+            desc3 = f"Contained AI premium (ORCL−F {fmt_chg(inp.orcl_ford_prem)})"
         else:
             d3 = 0
-            desc3 = f"Moderate AI premium (ORCL−F {fmt_chg(orcl_ford_prem)})"
+            desc3 = f"Moderate AI premium (ORCL−F {fmt_chg(inp.orcl_ford_prem)})"
         components.append(("3. Idiosyncratic AI Premium", d3, desc3))
+    return active
 
+
+def _score_curve_and_basis_pillars(
+    inp: CreditScorecardInputs,
+    components: List[Tuple[str, int, str]],
+    alerts: List[str],
+) -> int:
+    active = 0
     # 4. Credit Curve & Audited 12M Refi Wall (-2..+1)
-    crwv_xbrl = (xbrl_fundamentals or {}).get("CRWV") or {}
+    crwv_xbrl = (inp.xbrl_fundamentals or {}).get("CRWV") or {}
     crwv_wall_squeeze = bool(crwv_xbrl.get("near_term_wall_squeeze"))
-    has_curve = any(v is not None for v in (orcl_5s10s, orcl_front_slope, crwv_front_slope, crwv_conv_px)) or bool(crwv_xbrl.get("debt_due_12m_bn"))
+    has_curve = any(v is not None for v in (inp.orcl_5s10s, inp.orcl_front_slope, inp.crwv_front_slope, inp.crwv_conv_px)) or bool(crwv_xbrl.get("debt_due_12m_bn"))
     if has_curve:
         active += 1
-        inv_5s10s = orcl_5s10s is not None and orcl_5s10s <= 0.0
-        inv_front = (orcl_front_slope is not None and orcl_front_slope < 0.0) or (crwv_front_slope is not None and crwv_front_slope < 0.0)
-        deep_busted_cv = crwv_conv_px is not None and crwv_conv_px < 65.0
+        inv_5s10s = inp.orcl_5s10s is not None and inp.orcl_5s10s <= 0.0
+        inv_front = (inp.orcl_front_slope is not None and inp.orcl_front_slope < 0.0) or (inp.crwv_front_slope is not None and inp.crwv_front_slope < 0.0)
+        deep_busted_cv = inp.crwv_conv_px is not None and inp.crwv_conv_px < 65.0
         if inv_5s10s or inv_front:
             d4 = -2
-            desc4 = f"Curve inversion / near-term refi wall (ORCL 5s10s {fmt_chg(orcl_5s10s)})"
-            alerts.append(f"**CREDIT CURVE INVERSION:** Near-term maturity wall stress detected (ORCL 5s10s {fmt_chg(orcl_5s10s)}).")
+            desc4 = f"Curve inversion / near-term refi wall (ORCL 5s10s {fmt_chg(inp.orcl_5s10s)})"
+            alerts.append(f"**CREDIT CURVE INVERSION:** Near-term maturity wall stress detected (ORCL 5s10s {fmt_chg(inp.orcl_5s10s)}).")
         elif crwv_wall_squeeze:
             d4 = -1
             due_s = f"${crwv_xbrl.get('debt_due_12m_bn', 0):.1f}B"
             cash_s = f"${crwv_xbrl.get('cash_bn', 0):.1f}B"
             cov_s = f"{crwv_xbrl.get('cash_to_12m_wall', 0):.2f}x"
-            desc4 = f"CRWV 12M debt wall {due_s} vs cash {cash_s} ({cov_s} XBRL coverage); cash curves sloped (ORCL 5s10s {fmt_chg(orcl_5s10s)})"
+            desc4 = f"CRWV 12M debt wall {due_s} vs cash {cash_s} ({cov_s} XBRL coverage); cash curves sloped (ORCL 5s10s {fmt_chg(inp.orcl_5s10s)})"
             alerts.append(f"**AUDITED 12M DEBT WALL:** `CRWV` has {due_s} debt due in 12M vs {cash_s} unrestricted cash ({cov_s} cov).")
         elif deep_busted_cv:
             d4 = -1
-            desc4 = f"CRWV conv deeply distressed ({crwv_conv_px:.2f} < 65 credit floor)"
-        elif (orcl_5s10s is not None and orcl_5s10s >= 25.0) and (orcl_front_slope is None or orcl_front_slope >= 40.0):
+            desc4 = f"CRWV conv deeply distressed ({inp.crwv_conv_px:.2f} < 65 credit floor)"
+        elif (inp.orcl_5s10s is not None and inp.orcl_5s10s >= 25.0) and (inp.orcl_front_slope is None or inp.orcl_front_slope >= 40.0):
             d4 = 1
-            desc4 = f"Steep curve, no near-term refi wall (ORCL 5s10s {fmt_chg(orcl_5s10s)})"
+            desc4 = f"Steep curve, no near-term refi wall (ORCL 5s10s {fmt_chg(inp.orcl_5s10s)})"
         else:
             d4 = 0
-            cv_note = f"; CRWV conv {crwv_conv_px:.2f} (low-coupon — see floor)" if (crwv_conv_px is not None and crwv_conv_px < 85.0) else ""
-            desc4 = f"Flat/normal curve (ORCL 5s10s {fmt_chg(orcl_5s10s)}{cv_note})"
+            cv_note = f"; CRWV conv {inp.crwv_conv_px:.2f} (low-coupon — see floor)" if (inp.crwv_conv_px is not None and inp.crwv_conv_px < 85.0) else ""
+            desc4 = f"Flat/normal curve (ORCL 5s10s {fmt_chg(inp.orcl_5s10s)}{cv_note})"
         components.append(("4. Curve & Refi Wall", d4, desc4))
 
     # 5. CDS-vs-Bond Excess Basis (-1..0)
-    if crwv_excess_basis is not None or orcl_excess_basis is not None:
+    if inp.crwv_excess_basis is not None or inp.orcl_excess_basis is not None:
         active += 1
-        if (crwv_excess_basis is not None and crwv_excess_basis >= 100.0) or (orcl_excess_basis is not None and orcl_excess_basis >= 50.0):
+        if (inp.crwv_excess_basis is not None and inp.crwv_excess_basis >= 100.0) or (inp.orcl_excess_basis is not None and inp.orcl_excess_basis >= 50.0):
             d5 = -1
-            desc5 = f"Heavy synthetic hedging demand (CRWV basis {fmt_chg(crwv_excess_basis)}, ORCL {fmt_chg(orcl_excess_basis)})"
+            desc5 = f"Heavy synthetic hedging demand (CRWV basis {fmt_chg(inp.crwv_excess_basis)}, ORCL {fmt_chg(inp.orcl_excess_basis)})"
         else:
             d5 = 0
-            desc5 = f"Aligned CDS–bond basis (CRWV {fmt_chg(crwv_excess_basis)}, ORCL {fmt_chg(orcl_excess_basis)})"
+            desc5 = f"Aligned CDS–bond basis (CRWV {fmt_chg(inp.crwv_excess_basis)}, ORCL {fmt_chg(inp.orcl_excess_basis)})"
         components.append(("5. CDS–Bond Excess Basis", d5, desc5))
+    return active
 
+
+def _score_spv_and_upstream_pillars(
+    inp: CreditScorecardInputs,
+    components: List[Tuple[str, int, str]],
+    alerts: List[str],
+) -> int:
+    active = 0
     # 6. Private-Credit SPV & Equity Divergence (-2..0) — calendar-invariant via 52W DD + OBDC cash bond
     has_spv_eq = (
-        (owl_ytd is not None)
-        or (owl_dd_52w is not None)
-        or bizd_stressed
-        or (obdc_5y_bp is not None)
-        or (obdc_arcc_spread is not None)
-        or (crwv_eq_1m is not None and crwv_bond_px is not None)
+        (inp.owl_ytd is not None)
+        or (inp.owl_dd_52w is not None)
+        or inp.bizd_stressed
+        or (inp.obdc_5y_bp is not None)
+        or (inp.obdc_arcc_spread is not None)
+        or (inp.crwv_eq_1m is not None and inp.crwv_bond_px is not None)
     )
     if has_spv_eq:
         active += 1
         d6 = 0
         notes6: List[str] = []
-        owl_hit = (owl_ytd is not None and owl_ytd <= -20.0) or (owl_dd_52w is not None and owl_dd_52w <= -25.0)
-        obdc_hit = (obdc_5y_bp is not None and obdc_5y_bp >= 210.0) or (obdc_arcc_spread is not None and obdc_arcc_spread >= 50.0)
-        if owl_hit or bizd_stressed or obdc_hit:
+        owl_hit = (inp.owl_ytd is not None and inp.owl_ytd <= -20.0) or (inp.owl_dd_52w is not None and inp.owl_dd_52w <= -25.0)
+        obdc_hit = (inp.obdc_5y_bp is not None and inp.obdc_5y_bp >= 210.0) or (inp.obdc_arcc_spread is not None and inp.obdc_arcc_spread >= 50.0)
+        if owl_hit or inp.bizd_stressed or obdc_hit:
             d6 -= 1
             spv_bits: List[str] = []
-            if obdc_5y_bp is not None:
-                spv_bits.append(f"OBDC {obdc_5y_bp:.0f}bp")
-            if obdc_arcc_spread is not None:
-                spv_bits.append(f"OBDC−ARCC {obdc_arcc_spread:+.0f}bp")
-            if owl_dd_52w is not None:
-                spv_bits.append(f"OWL 52W DD {owl_dd_52w:+.1f}%")
-            elif owl_ytd is not None:
-                spv_bits.append(f"OWL YTD {owl_ytd:+.1f}%")
-            elif bizd_stressed:
+            if inp.obdc_5y_bp is not None:
+                spv_bits.append(f"OBDC {inp.obdc_5y_bp:.0f}bp")
+            if inp.obdc_arcc_spread is not None:
+                spv_bits.append(f"OBDC−ARCC {inp.obdc_arcc_spread:+.0f}bp")
+            if inp.owl_dd_52w is not None:
+                spv_bits.append(f"OWL 52W DD {inp.owl_dd_52w:+.1f}%")
+            elif inp.owl_ytd is not None:
+                spv_bits.append(f"OWL YTD {inp.owl_ytd:+.1f}%")
+            elif inp.bizd_stressed:
                 spv_bits.append("BIZD/BDC drawdown")
             notes6.append(f"Private-credit SPV stress ({', '.join(spv_bits)})")
             alerts.append("**PRIVATE-CREDIT SPV STRESS:** `OWL`/`OBDC`/`BIZD` signaling tighter non-bank AI DC funding capacity.")
-        if crwv_eq_1m is not None and crwv_bond_px is not None and crwv_eq_1m >= 15.0 and crwv_bond_px < 85.0:
+        if inp.crwv_eq_1m is not None and inp.crwv_bond_px is not None and inp.crwv_eq_1m >= 15.0 and inp.crwv_bond_px < 85.0:
             d6 -= 1
-            notes6.append(f"CRWV equity bounce ({crwv_eq_1m:+.1f}% 1M) vs distressed bond ({crwv_bond_px:.2f})")
-            alerts.append(f"**CREDIT–EQUITY DIVERGENCE:** `CRWV` equity `{crwv_eq_1m:+.1f}%` 1M while 5Y HoldCo bond stays at **{crwv_bond_px:.2f}**.")
+            notes6.append(f"CRWV equity bounce ({inp.crwv_eq_1m:+.1f}% 1M) vs distressed bond ({inp.crwv_bond_px:.2f})")
+            alerts.append(f"**CREDIT–EQUITY DIVERGENCE:** `CRWV` equity `{inp.crwv_eq_1m:+.1f}%` 1M while 5Y HoldCo bond stays at **{inp.crwv_bond_px:.2f}**.")
         if not notes6:
             notes6.append("SPV proxies & credit-equity pricing aligned")
         components.append(("6. SPV & Equity Divergence", d6, "; ".join(notes6)))
 
     # 7. Upstream Macro Rates & GPU Collateral (-2..+1) — strictly fresh (<= 7d) + honest has_drift check
-    uctx = upstream_context or {}
+    uctx = inp.upstream_context or {}
     fw = uctx.get("fedwatch") or {}
     gpu = uctx.get("gpu") or {}
     fw_fresh = not (fw.get("_meta") or {}).get("stale") and (fw.get("us10y") is not None or fw.get("real_10y") is not None)
@@ -2969,50 +2956,64 @@ def evaluate_credit_scorecard(
             elif not notes7:
                 notes7.append("Available upstream macro/collateral backdrop benign")
         components.append(("7. Rates & GPU Collateral", d7, "; ".join(notes7)))
+    return active
 
+
+def _score_sec_debt_pillar(
+    inp: CreditScorecardInputs,
+    components: List[Tuple[str, int, str]],
+    alerts: List[str],
+) -> int:
     # 8. SEC EDGAR Debt / Issuance / Distress Radar (-1..0)
     # Distinguish Item 2.04 acceleration, 424B2/424B5 supply & IG ORCL 2.03 debt expansion from CRWV liquidity 1.01/2.03 extensions.
-    if sec_filings is not None:
-        active += 1
-        distress_or_supply = [
-            f for f in sec_filings
-            if f.get("is_distress")
-            or f.get("form") in ("424B2", "424B5")
-            or (f.get("ticker") == "ORCL" and f.get("is_supply_or_distress"))
-        ]
-        liq_extensions = [
-            f for f in sec_filings
-            if f not in distress_or_supply and f.get("is_supply_or_distress")
-        ]
-        if distress_or_supply:
-            d8 = -1
-            top_f = distress_or_supply[0]
-            desc8 = f"{len(distress_or_supply)} active 30d distress/supply filing(s) (latest: {top_f['ticker']} {top_f['form']} on {top_f['date']})"
-            alerts.append(f"**SEC DEBT/SUPPLY RADAR:** `{top_f['ticker']}` filed `{top_f['form']}` ({top_f['signal']}) on {top_f['date']}.")
-        elif liq_extensions:
-            d8 = 0
-            top_l = liq_extensions[0]
-            desc8 = f"Runway/financing watch ({len(liq_extensions)} non-default {top_l['ticker']} {top_l['form']} on {top_l['date']} — neutral, verify covenants)"
-        else:
-            d8 = 0
-            desc8 = "No active 8-K 2.04 distress or 424B2/424B5 debt takedowns (30d)"
-        components.append(("8. SEC Debt & Supply Radar", d8, desc8))
+    if inp.sec_filings is None:
+        return 0
+    distress_or_supply = [
+        f for f in inp.sec_filings
+        if f.get("is_distress")
+        or f.get("form") in ("424B2", "424B5")
+        or (f.get("ticker") == "ORCL" and f.get("is_supply_or_distress"))
+    ]
+    liq_extensions = [
+        f for f in inp.sec_filings
+        if f not in distress_or_supply and f.get("is_supply_or_distress")
+    ]
+    if distress_or_supply:
+        d8 = -1
+        top_f = distress_or_supply[0]
+        desc8 = f"{len(distress_or_supply)} active 30d distress/supply filing(s) (latest: {top_f['ticker']} {top_f['form']} on {top_f['date']})"
+        alerts.append(f"**SEC DEBT/SUPPLY RADAR:** `{top_f['ticker']}` filed `{top_f['form']}` ({top_f['signal']}) on {top_f['date']}.")
+    elif liq_extensions:
+        d8 = 0
+        top_l = liq_extensions[0]
+        desc8 = f"Runway/financing watch ({len(liq_extensions)} non-default {top_l['ticker']} {top_l['form']} on {top_l['date']} — neutral, verify covenants)"
+    else:
+        d8 = 0
+        desc8 = "No active 8-K 2.04 distress or 424B2/424B5 debt takedowns (30d)"
+    components.append(("8. SEC Debt & Supply Radar", d8, desc8))
+    return 1
 
+
+def _resolve_credit_directive(
+    inp: CreditScorecardInputs,
+    active: int,
+    components: List[Tuple[str, int, str]],
+) -> Tuple[int, str, str]:
     # Tiered AI DC & Power transmission classification
-    infra_stress = (power_ipp_avg_bp is not None and power_ipp_avg_bp >= 175.0) or (dc_reit_avg_bp is not None and dc_reit_avg_bp >= 165.0)
-    if regime == "HYPERSCALER CONTAGION" or (hyp_5y_bp is not None and hyp_5y_bp >= 85.0):
+    infra_stress = (inp.power_ipp_avg_bp is not None and inp.power_ipp_avg_bp >= 175.0) or (
+        inp.dc_reit_avg_bp is not None and inp.dc_reit_avg_bp >= 165.0
+    )
+    if inp.regime == "HYPERSCALER CONTAGION" or (inp.hyp_5y_bp is not None and inp.hyp_5y_bp >= 85.0):
         transmission_stage = "SYSTEMIC HYPERSCALER CONTAGION"
     elif infra_stress:
         transmission_stage = "INFRASTRUCTURE CONTAGION WATCH"
     else:
         transmission_stage = "CONTAINED TO NEOCLOUD / SPV"
 
-    raw_score = sum(c[1] for c in components)
-    score = max(-10, min(5, raw_score))
-
-    if regime in ("DATA UNAVAILABLE", "PARTIAL DATA / VERIFY CDS") or active < 2:
+    score = max(-10, min(5, sum(c[1] for c in components)))
+    if inp.regime in ("DATA UNAVAILABLE", "PARTIAL DATA / VERIFY CDS") or active < 2:
         directive = "HOLD / VERIFY CREDIT FEEDS"
-    elif score <= -6 or regime in ("HYPERSCALER CONTAGION", "ACUTE STRESS"):
+    elif score <= -6 or inp.regime in ("HYPERSCALER CONTAGION", "ACUTE STRESS"):
         directive = "DEFENSIVE / CUT LEVERAGED AI BETA"
     elif score <= -3:
         directive = "CAUTIOUS / NO NEW NEOCLOUD ADDS"
@@ -3022,7 +3023,77 @@ def evaluate_credit_scorecard(
         directive = "CONSTRUCTIVE / QUALITY AI INFRA ONLY"
     else:
         directive = "RISK-ON / FUNDING NORMALIZING"
+    return score, directive, transmission_stage
 
+
+def evaluate_credit_scorecard(
+    *,
+    regime: str,
+    orcl_bp: Optional[float] = None,
+    crwv_bp: Optional[float] = None,
+    hyp_5y_bp: Optional[float] = None,
+    orcl_ford_prem: Optional[float] = None,
+    orcl_bbb_prem: Optional[float] = None,
+    orcl_5s10s: Optional[float] = None,
+    orcl_front_slope: Optional[float] = None,
+    crwv_front_slope: Optional[float] = None,
+    crwv_conv_px: Optional[float] = None,
+    crwv_excess_basis: Optional[float] = None,
+    orcl_excess_basis: Optional[float] = None,
+    crwv_eq_1m: Optional[float] = None,
+    crwv_bond_px: Optional[float] = None,
+    owl_ytd: Optional[float] = None,
+    owl_dd_52w: Optional[float] = None,
+    bizd_stressed: bool = False,
+    obdc_5y_bp: Optional[float] = None,
+    obdc_arcc_spread: Optional[float] = None,
+    power_ipp_avg_bp: Optional[float] = None,
+    dc_reit_avg_bp: Optional[float] = None,
+    xbrl_fundamentals: Optional[Dict[str, Dict[str, Any]]] = None,
+    tauric_oas_stale: bool = False,
+    upstream_context: Optional[Dict[str, Any]] = None,
+    sec_filings: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Pure, zero-I/O bounded 8-signal AI Credit Stress Scorecard (-10..+5) & PM Sizing Directive.
+
+    Normative spec: docs/specs/ai-credit/regime-scorecard.md (INV-AC-SCORE-1).
+    """
+    inp = CreditScorecardInputs(
+        regime=regime,
+        orcl_bp=orcl_bp,
+        crwv_bp=crwv_bp,
+        hyp_5y_bp=hyp_5y_bp,
+        orcl_ford_prem=orcl_ford_prem,
+        orcl_bbb_prem=orcl_bbb_prem,
+        orcl_5s10s=orcl_5s10s,
+        orcl_front_slope=orcl_front_slope,
+        crwv_front_slope=crwv_front_slope,
+        crwv_conv_px=crwv_conv_px,
+        crwv_excess_basis=crwv_excess_basis,
+        orcl_excess_basis=orcl_excess_basis,
+        crwv_eq_1m=crwv_eq_1m,
+        crwv_bond_px=crwv_bond_px,
+        owl_ytd=owl_ytd,
+        owl_dd_52w=owl_dd_52w,
+        bizd_stressed=bizd_stressed,
+        obdc_5y_bp=obdc_5y_bp,
+        obdc_arcc_spread=obdc_arcc_spread,
+        power_ipp_avg_bp=power_ipp_avg_bp,
+        dc_reit_avg_bp=dc_reit_avg_bp,
+        xbrl_fundamentals=xbrl_fundamentals,
+        tauric_oas_stale=tauric_oas_stale,
+        upstream_context=upstream_context,
+        sec_filings=sec_filings,
+    )
+    components: List[Tuple[str, int, str]] = []
+    alerts: List[str] = []
+    active = (
+        _score_cds_and_contagion_pillars(inp, components, alerts)
+        + _score_curve_and_basis_pillars(inp, components, alerts)
+        + _score_spv_and_upstream_pillars(inp, components, alerts)
+        + _score_sec_debt_pillar(inp, components, alerts)
+    )
+    score, directive, transmission_stage = _resolve_credit_directive(inp, active, components)
     return {
         "score": score,
         "active_signals": active,
@@ -3509,31 +3580,72 @@ def _credit_directive_rank(directive: str) -> Optional[int]:
     return None
 
 
-def _render_aic_scorecard_and_barometers(
-    *,
-    now_hkt: dt.datetime,
-    regime: str,
-    regime_note: str,
-    excess_orcl_ford: Optional[float],
-    crwv_orcl_prem: Optional[float],
-    obdc_arcc_spread: Optional[float],
-    f_bp: Optional[float],
-    o_bp: Optional[float],
-    c_bp: Optional[float],
-    scorecard: Dict[str, Any],
-    hyp5_bp: Optional[float],
-    gev_5y_bp: Optional[float],
-    power_ipp_avg_bp: Optional[float],
-    dc_reit_avg_bp: Optional[float],
-    o_latest: Dict[str, Any],
-    c_latest: Dict[str, Any],
-    f_latest: Dict[str, Any],
-    o_met: Dict[str, Any],
-    c_met: Dict[str, Any],
-    f_met: Dict[str, Any],
-    disc_rate: float,
-    hysteresis_note: str = "",
-) -> List[str]:
+@dataclass(frozen=True)
+class AiCreditReportContext:
+    """Immutable shared context for AI Credit executive scorecard and upstream/tail renderers."""
+
+    now_hkt: dt.datetime
+    now_utc: dt.datetime
+    regime: str
+    regime_note: str
+    excess_orcl_ford: Optional[float]
+    crwv_orcl_prem: Optional[float]
+    obdc_arcc_spread: Optional[float]
+    f_bp: Optional[float]
+    o_bp: Optional[float]
+    c_bp: Optional[float]
+    scorecard: Dict[str, Any]
+    hyp5_bp: Optional[float]
+    gev_5y_bp: Optional[float]
+    power_ipp_avg_bp: Optional[float]
+    dc_reit_avg_bp: Optional[float]
+    o_latest: Dict[str, Any]
+    c_latest: Dict[str, Any]
+    f_latest: Dict[str, Any]
+    o_met: Dict[str, Any]
+    c_met: Dict[str, Any]
+    f_met: Dict[str, Any]
+    disc_rate: float
+    uctx: Dict[str, Any]
+    fw_snap: Dict[str, Any]
+    rates_vol: Optional[Dict[str, Any]]
+    bond_data: Optional[Dict[str, Any]]
+    cds_by_tkr: Dict[str, Dict[str, Any]]
+    crwv_5y_eff: Optional[float]
+    orcl_5y_eff: Optional[float]
+    orcl_10y_eff: Optional[float]
+    orcl_5s10s: Optional[float]
+    tauric_credit: Optional[Dict[str, Any]]
+    tauric_theses: Dict[str, Dict[str, Any]]
+    news: List[Dict[str, str]]
+    resolved_states: Dict[str, Dict[str, Any]]
+    sec_filings: Optional[List[Dict[str, Any]]]
+    xbrl_fundamentals: Optional[Dict[str, Dict[str, Any]]]
+    bonds_eco: Dict[str, Any]
+    hysteresis_note: str = ""
+
+
+_AI_CREDIT_HYSTERESIS_POLICY = HysteresisPolicy(
+    directive_col="desk_directive",
+    score_col="credit_stress_score",
+    band_cutoffs={4: 3.0, 3: 1.0, 2: -2.0, 1: -5.0},
+    date_cols=("date",),
+    confirm_sessions=2,
+    freeze_suffix=" (no net-new AI credit/neocloud adds until confirmed)",
+    unavailable_note="`FAST DE-RISK (T+0)` (credit feeds incomplete — hold prior cap, freeze adds)",
+)
+
+
+def _render_aic_scorecard_and_barometers(ctx: AiCreditReportContext) -> List[str]:
+    now_hkt, regime, regime_note = ctx.now_hkt, ctx.regime, ctx.regime_note
+    excess_orcl_ford, crwv_orcl_prem, obdc_arcc_spread = ctx.excess_orcl_ford, ctx.crwv_orcl_prem, ctx.obdc_arcc_spread
+    f_bp, o_bp, c_bp, scorecard = ctx.f_bp, ctx.o_bp, ctx.c_bp, ctx.scorecard
+    hyp5_bp, gev_5y_bp, power_ipp_avg_bp, dc_reit_avg_bp = (
+        ctx.hyp5_bp, ctx.gev_5y_bp, ctx.power_ipp_avg_bp, ctx.dc_reit_avg_bp
+    )
+    o_latest, c_latest, f_latest = ctx.o_latest, ctx.c_latest, ctx.f_latest
+    o_met, c_met, f_met = ctx.o_met, ctx.c_met, ctx.f_met
+    disc_rate, hysteresis_note = ctx.disc_rate, ctx.hysteresis_note
     def _stale_cds_badge(met: Dict[str, Any]) -> str:
         if met.get("stale_cds"):
             age = met.get("cds_age_days")
@@ -4316,32 +4428,20 @@ def _render_aic_peers_and_tapes(
     return lines
 
 
-def _render_aic_upstream_and_tail(
-    *,
-    now_utc: dt.datetime,
-    uctx: Dict[str, Any],
-    fw_snap: Dict[str, Any],
-    rates_vol: Optional[Dict[str, Any]],
-    bond_data: Optional[Dict[str, Any]],
-    cds_by_tkr: Dict[str, Dict[str, Any]],
-    o_bp: Optional[float],
-    c_bp: Optional[float],
-    crwv_5y_eff: Optional[float],
-    orcl_5y_eff: Optional[float],
-    orcl_10y_eff: Optional[float],
-    orcl_5s10s: Optional[float],
-    excess_orcl_ford: Optional[float],
-    power_ipp_avg_bp: Optional[float],
-    dc_reit_avg_bp: Optional[float],
-    obdc_arcc_spread: Optional[float],
-    tauric_credit: Optional[Dict[str, Any]],
-    tauric_theses: Dict[str, Dict[str, Any]],
-    news: List[Dict[str, str]],
-    resolved_states: Dict[str, Dict[str, Any]],
-    sec_filings: Optional[List[Dict[str, Any]]],
-    xbrl_fundamentals: Optional[Dict[str, Dict[str, Any]]],
-    bonds_eco: Dict[str, Any],
-) -> List[str]:
+def _render_aic_upstream_and_tail(ctx: AiCreditReportContext) -> List[str]:
+    now_utc, uctx, fw_snap, rates_vol = ctx.now_utc, ctx.uctx, ctx.fw_snap, ctx.rates_vol
+    bond_data, cds_by_tkr = ctx.bond_data, ctx.cds_by_tkr
+    o_bp, c_bp = ctx.o_bp, ctx.c_bp
+    crwv_5y_eff, orcl_5y_eff, orcl_10y_eff, orcl_5s10s = (
+        ctx.crwv_5y_eff, ctx.orcl_5y_eff, ctx.orcl_10y_eff, ctx.orcl_5s10s
+    )
+    excess_orcl_ford, power_ipp_avg_bp, dc_reit_avg_bp, obdc_arcc_spread = (
+        ctx.excess_orcl_ford, ctx.power_ipp_avg_bp, ctx.dc_reit_avg_bp, ctx.obdc_arcc_spread
+    )
+    tauric_credit, tauric_theses, news, resolved_states = (
+        ctx.tauric_credit, ctx.tauric_theses, ctx.news, ctx.resolved_states
+    )
+    sec_filings, xbrl_fundamentals, bonds_eco = ctx.sec_filings, ctx.xbrl_fundamentals, ctx.bonds_eco
     lines: List[str] = []
     # Cross-Monitor Upstream Macro & GPU Collateral Backdrop (FedWatch + MOVE + GPU Rent / Market Index CSVs)
     gpu_snap = uctx.get("gpu") or {}
@@ -4713,52 +4813,44 @@ def build_markdown(
     )
 
     latest_date = (o_latest.get("date") or c_latest.get("date") or ref_date.isoformat())[:10]
-    hysteresis_note = ""
-    if history_rows:
-        hy_entries: List[Tuple[str, int, Optional[float]]] = []
-        for r in sorted(history_rows, key=lambda x: str(x.get("date") or "")):
-            rd = str(r.get("date") or "").strip()[:10]
-            if not rd or rd >= latest_date:
-                continue
-            rk = _credit_directive_rank(str(r.get("desk_directive") or ""))
-            if rk is None:
-                continue
-            hy_entries.append((rd, rk, parse_float(r.get("credit_stress_score"))))
-        cur_rk = _credit_directive_rank(scorecard["directive"])
-        fast_dr = (
-            regime in ("ACUTE STRESS", "HYPERSCALER CONTAGION", "DATA UNAVAILABLE", "PARTIAL DATA / VERIFY CDS")
-            or scorecard.get("transmission_stage") == "SYSTEMIC HYPERSCALER CONTAGION"
-        )
-        if cur_rk is not None:
-            band_cutoffs = {4: 3.0, 3: 1.0, 2: -2.0, 1: -5.0}
-            hy = evaluate_hysteresis(
-                hy_entries,
-                cur_rk,
-                float(scorecard["score"]),
-                band_cutoff=band_cutoffs.get(cur_rk),
-                band_cutoffs=band_cutoffs,
-                fast_derisk=fast_dr,
-                confirm_sessions=2,
-            )
-            hysteresis_note = f"`{hy['status']}`"
-            if hy.get("freeze_adds") and not fast_dr:
-                hysteresis_note += " (no net-new AI credit/neocloud adds until confirmed)"
-        elif regime in ("DATA UNAVAILABLE", "PARTIAL DATA / VERIFY CDS") or "HOLD / VERIFY" in scorecard["directive"].upper():
-            hysteresis_note = "`FAST DE-RISK (T+0)` (credit feeds incomplete — hold prior cap, freeze adds)"
+    fast_dr = (
+        regime in ("ACUTE STRESS", "HYPERSCALER CONTAGION", "DATA UNAVAILABLE", "PARTIAL DATA / VERIFY CDS")
+        or scorecard.get("transmission_stage") == "SYSTEMIC HYPERSCALER CONTAGION"
+    )
+    hysteresis_note = replay_hysteresis_note(
+        history_rows,
+        session_date=latest_date,
+        current_directive=scorecard["directive"],
+        current_score=float(scorecard["score"]),
+        rank_fn=_credit_directive_rank,
+        policy=_AI_CREDIT_HYSTERESIS_POLICY,
+        fast_derisk=fast_dr,
+        suppress_freeze_suffix=fast_dr,
+        unavailable=bool(
+            regime in ("DATA UNAVAILABLE", "PARTIAL DATA / VERIFY CDS")
+            or "HOLD / VERIFY" in scorecard["directive"].upper()
+        ),
+    )
+
+    report_ctx = AiCreditReportContext(
+        now_hkt=now_hkt, now_utc=now_utc, regime=regime, regime_note=regime_note,
+        excess_orcl_ford=excess_orcl_ford, crwv_orcl_prem=crwv_orcl_prem,
+        obdc_arcc_spread=obdc_arcc_spread, f_bp=f_bp, o_bp=o_bp, c_bp=c_bp,
+        scorecard=scorecard, hyp5_bp=hyp5_bp, gev_5y_bp=gev_5y_bp,
+        power_ipp_avg_bp=power_ipp_avg_bp, dc_reit_avg_bp=dc_reit_avg_bp,
+        o_latest=o_latest, c_latest=c_latest, f_latest=f_latest,
+        o_met=o_met, c_met=c_met, f_met=f_met, disc_rate=disc_rate,
+        uctx=uctx, fw_snap=fw_snap, rates_vol=rates_vol, bond_data=bond_data,
+        cds_by_tkr=cds_by_tkr, crwv_5y_eff=crwv_5y_eff, orcl_5y_eff=orcl_5y_eff,
+        orcl_10y_eff=orcl_10y_eff, orcl_5s10s=orcl_5s10s,
+        tauric_credit=tauric_credit, tauric_theses=tauric_theses, news=news,
+        resolved_states=resolved_states, sec_filings=sec_filings,
+        xbrl_fundamentals=xbrl_fundamentals, bonds_eco=bonds_eco,
+        hysteresis_note=hysteresis_note,
+    )
 
     lines: List[str] = []
-    lines.extend(
-        _render_aic_scorecard_and_barometers(
-            now_hkt=now_hkt, regime=regime, regime_note=regime_note,
-            excess_orcl_ford=excess_orcl_ford, crwv_orcl_prem=crwv_orcl_prem,
-            obdc_arcc_spread=obdc_arcc_spread, f_bp=f_bp, o_bp=o_bp, c_bp=c_bp,
-            scorecard=scorecard, hyp5_bp=hyp5_bp, gev_5y_bp=gev_5y_bp,
-            power_ipp_avg_bp=power_ipp_avg_bp, dc_reit_avg_bp=dc_reit_avg_bp,
-            o_latest=o_latest, c_latest=c_latest, f_latest=f_latest,
-            o_met=o_met, c_met=c_met, f_met=f_met, disc_rate=disc_rate,
-            hysteresis_note=hysteresis_note,
-        )
-    )
+    lines.extend(_render_aic_scorecard_and_barometers(report_ctx))
     lines.extend(
         _render_aic_trace_bonds(
             bond_data=bond_data, series_map=series_map, hyp_basis=hyp_basis,
@@ -4789,18 +4881,7 @@ def build_markdown(
             f_met=f_met, bond_data=bond_data,
         )
     )
-    lines.extend(
-        _render_aic_upstream_and_tail(
-            now_utc=now_utc, uctx=uctx, fw_snap=fw_snap, rates_vol=rates_vol,
-            bond_data=bond_data, cds_by_tkr=cds_by_tkr, o_bp=o_bp, c_bp=c_bp,
-            crwv_5y_eff=crwv_5y_eff, orcl_5y_eff=orcl_5y_eff, orcl_10y_eff=orcl_10y_eff,
-            orcl_5s10s=orcl_5s10s, excess_orcl_ford=excess_orcl_ford,
-            power_ipp_avg_bp=power_ipp_avg_bp, dc_reit_avg_bp=dc_reit_avg_bp,
-            obdc_arcc_spread=obdc_arcc_spread, tauric_credit=tauric_credit,
-            tauric_theses=tauric_theses, news=news, resolved_states=resolved_states,
-            sec_filings=sec_filings, xbrl_fundamentals=xbrl_fundamentals, bonds_eco=bonds_eco,
-        )
-    )
+    lines.extend(_render_aic_upstream_and_tail(report_ctx))
     return "\n".join(lines) + "\n"
 
 
@@ -4855,15 +4936,12 @@ def _collect_ai_credit_feeds(
     *,
     existing_history: Optional[Dict[str, Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
-    def _fetch_gloom_group() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
-        fs: Dict[str, Dict[str, Any]] = {}
-        return fetch_all_gloom_cds(ALL_CDS_ISSUERS, ref_date=mkt_date, feed_states=fs), fs
+    def _fetch_gloom_group(fs: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+        return fetch_all_gloom_cds(ALL_CDS_ISSUERS, ref_date=mkt_date, feed_states=fs)
 
-    def _fetch_finra_group() -> Tuple[Optional[Dict], Dict[str, Dict[str, Any]]]:
-        fs: Dict[str, Dict[str, Any]] = {}
-        bond_data: Optional[Dict] = None
+    def _fetch_finra_group(fs: Dict[str, Dict[str, Any]]) -> Optional[Dict]:
         try:
-            bond_data = fetch_finra_bond_spreads(now_utc, feed_states=fs)
+            return fetch_finra_bond_spreads(now_utc, feed_states=fs)
         except Exception as exc:
             reason, retryable = _classify_fetch_error(exc)
             fs["finra_trace"] = make_feed_state(
@@ -4873,43 +4951,40 @@ def _collect_ai_credit_feeds(
                 retryable=retryable,
             )
             print(f"[warn] FINRA TRACE / Treasury bond spread fetch failed: {exc}", file=sys.stderr)
-        return bond_data, fs
+            return None
 
-    def _fetch_finviz_group() -> Tuple[Dict[str, Dict[str, str]], Dict[str, Dict[str, Any]]]:
-        fs: Dict[str, Dict[str, Any]] = {}
-        return fetch_credit_equity_proxies(feed_states=fs), fs
+    def _fetch_finviz_group(fs: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, str]]:
+        return fetch_credit_equity_proxies(feed_states=fs)
 
-    def _fetch_sec_group() -> Tuple[Any, Any, Dict[str, Dict[str, Any]]]:
-        fs: Dict[str, Dict[str, Any]] = {}
+    def _fetch_sec_group(fs: Dict[str, Dict[str, Any]]) -> Tuple[Any, Any]:
         sec_filings = fetch_sec_debt_filings(mkt_date, user_agent=cfg.sec_user_agent, feed_states=fs)
         sec_xbrl = fetch_sec_xbrl_fundamentals(SEC_DEBT_ISSUERS, user_agent=cfg.sec_user_agent, feed_states=fs)
-        return sec_filings, sec_xbrl, fs
+        return sec_filings, sec_xbrl
 
-    def _fetch_tauric_group() -> Dict[str, Tuple[Any, Dict[str, Dict[str, Any]]]]:
+    def _fetch_tauric_group(fs: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         tasks: Dict[str, Any] = {
-            "credit": lambda: _run_with_fs(
-                fetch_tauric_credit_spreads,
+            "credit": lambda sub_fs: fetch_tauric_credit_spreads(
                 cfg.tauric_api_key,
                 ref_date=mkt_date,
                 existing_history=existing_history,
+                feed_states=sub_fs,
             ),
-            "move": lambda: (fetch_tauric_move(cfg.tauric_api_key, ref_date=mkt_date), {}),
+            "move": lambda _sub_fs: fetch_tauric_move(cfg.tauric_api_key, ref_date=mkt_date),
         }
         for tkr in TAURIC_CREDIT_THESIS_TICKERS:
             tasks[f"thesis:{tkr}"] = (
-                lambda t=tkr: _run_with_fs(fetch_tauric_credit_thesis, t, cfg.tauric_api_key, ref_date=mkt_date)
+                lambda sub_fs, t=tkr: fetch_tauric_credit_thesis(
+                    t, cfg.tauric_api_key, ref_date=mkt_date, feed_states=sub_fs
+                )
             )
-        return run_parallel(tasks, max_workers=4)
+        vals, tauric_fs = collect_feeds_parallel(tasks, max_workers=4)
+        fs.update(tauric_fs)
+        return vals
 
-    def _run_with_fs(fn: Any, *args: Any, **kwargs: Any) -> Tuple[Any, Dict[str, Dict[str, Any]]]:
-        fs: Dict[str, Dict[str, Any]] = {}
-        return fn(*args, feed_states=fs, **kwargs), fs
+    def _fetch_news_group(fs: Dict[str, Dict[str, Any]]) -> Any:
+        return fetch_credit_news(limit=8, ref_date=mkt_date, max_age_days=30, feed_states=fs)
 
-    def _fetch_news_group() -> Tuple[Any, Dict[str, Dict[str, Any]]]:
-        fs: Dict[str, Dict[str, Any]] = {}
-        return fetch_credit_news(limit=8, ref_date=mkt_date, max_age_days=30, feed_states=fs), fs
-
-    fetched = run_parallel(
+    fetched, merged_fs = collect_feeds_parallel(
         {
             "gloom": _fetch_gloom_group,
             "finra": _fetch_finra_group,
@@ -4920,26 +4995,24 @@ def _collect_ai_credit_feeds(
         },
         max_workers=6,
     )
-    series_map, fs_gloom = fetched["gloom"]
+    series_map = fetched["gloom"]
     peers = (
         series_map.get("CRWV", {}).get("peers")
         or series_map.get("ORCL", {}).get("peers")
         or []
     )
-    bond_data, fs_finra = fetched["finra"]
-    market_proxies, fs_finviz = fetched["finviz"]
-    sec_filings, sec_xbrl, fs_sec = fetched["sec"]
+    bond_data = fetched["finra"]
+    market_proxies = fetched["finviz"]
+    sec_filings, sec_xbrl = fetched["sec"]
     tauric_res = fetched["tauric"]
-    tauric_credit, fs_t_credit = tauric_res["credit"]
-    rates_vol, fs_t_move = tauric_res["move"]
+    tauric_credit = tauric_res["credit"]
+    rates_vol = tauric_res["move"]
     tauric_theses: Dict[str, Dict[str, Any]] = {}
-    fs_t_theses: List[Dict[str, Dict[str, Any]]] = []
     for tkr in TAURIC_CREDIT_THESIS_TICKERS:
-        th, fs_th = tauric_res[f"thesis:{tkr}"]
-        fs_t_theses.append(fs_th)
+        th = tauric_res[f"thesis:{tkr}"]
         if th:
             tauric_theses[tkr] = th
-    news, fs_news = fetched["news"]
+    news = fetched["news"]
 
     fs_upstream: Dict[str, Dict[str, Any]] = {}
     upstream_context = load_upstream_macro_context(
@@ -4950,8 +5023,8 @@ def _collect_ai_credit_feeds(
         feed_states=fs_upstream,
     )
 
-    for sub_fs in (fs_gloom, fs_finra, fs_finviz, fs_sec, fs_upstream, fs_t_credit, fs_t_move, *fs_t_theses, fs_news):
-        feed_states.update(sub_fs)
+    feed_states.update(merged_fs)
+    feed_states.update(fs_upstream)
 
     return {
         "series_map": series_map,
@@ -5166,7 +5239,7 @@ def main() -> int:
 
     ordered_history = save_history(cfg.history_path, rows)
     generate_svg_chart(ordered_history, cfg.chart_path)
-    Path(args.output).write_text(md, encoding="utf-8")
+    emit_report_output(md, args.output)
 
     series_map = feeds["series_map"]
     bond_data = feeds["bond_data"]

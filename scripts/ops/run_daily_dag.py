@@ -9,7 +9,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,13 +18,19 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.http import run_parallel
+from scripts.common.concurrency import run_parallel
+from scripts.common.protocols import IssueTracker, MonitorStage, ReportPublisher
 from scripts.common.tauric import format_tauric_run_stats, reset_tauric_run_stats
+from scripts.ops.github_issues import (
+    GitHubIssueTracker,
+    append_step_summary,
+    load_open_issues_map,
+    make_cached_issue_resolver,
+)
 from scripts.ops.publish_report import publish_report
 from scripts.ops.run_stocks_watchlist import (
-    load_open_issues_map,
+    StockMonitorRunner,
     load_watchlist,
-    make_cached_issue_resolver,
     run_ticker_pipeline,
     select_watchlist_targets,
 )
@@ -183,6 +189,113 @@ class MonitorRunResult:
     error: str = ""
 
 
+@dataclass
+class DagExecutionContext:
+    """Shared execution dependencies and synchronization locks for one DAG run."""
+
+    repo: str
+    env: dict[str, str]
+    open_issues: dict[str, str]
+    summary_path: str
+    py_exe: str
+    issue_tracker: IssueTracker
+    publisher: ReportPublisher
+    runner: Callable[..., Any]
+    check_output: Callable[..., str]
+    issue_lock: threading.Lock
+    publish_lock: threading.Lock
+
+
+class MacroMonitorStage:
+    """OCP MonitorStage executing a single macro monitor subprocess and publishing it."""
+
+    def __init__(self, spec: MacroMonitorSpec) -> None:
+        self.spec = spec
+
+    @property
+    def stage_id(self) -> str:
+        return self.spec.monitor_id
+
+    def run(self, wave: int, ctx: DagExecutionContext) -> list[MonitorRunResult]:
+        return [
+            run_macro_monitor(
+                self.spec,
+                wave=wave,
+                repo=ctx.repo,
+                open_issues=ctx.open_issues,
+                env=ctx.env,
+                summary_path=ctx.summary_path,
+                py_exe=ctx.py_exe,
+                runner=ctx.runner,
+                check_output=ctx.check_output,
+                publisher=ctx.publisher,
+                issue_lock=ctx.issue_lock,
+                publish_lock=ctx.publish_lock,
+                issue_tracker=ctx.issue_tracker,
+            )
+        ]
+
+
+class StocksWatchlistStage:
+    """OCP MonitorStage executing the watchlist stock monitor pipeline with fault isolation."""
+
+    def __init__(
+        self,
+        watchlist_path: Path,
+        history_csv: str,
+        only_ticker: str,
+        monitor_runner: StockMonitorRunner | None = None,
+    ) -> None:
+        self.watchlist_path = watchlist_path
+        self.history_csv = history_csv
+        self.only_ticker = only_ticker
+        self.monitor_runner = monitor_runner
+
+    @property
+    def stage_id(self) -> str:
+        return "stocks"
+
+    def run(self, wave: int, ctx: DagExecutionContext) -> list[MonitorRunResult]:
+        return run_stocks_stage(
+            wave=wave,
+            watchlist_path=self.watchlist_path,
+            history_csv=self.history_csv,
+            only_ticker=self.only_ticker,
+            repo=ctx.repo,
+            open_issues=ctx.open_issues,
+            env=ctx.env,
+            summary_path=ctx.summary_path,
+            py_exe=ctx.py_exe,
+            runner=ctx.runner,
+            check_output=ctx.check_output,
+            monitor_runner=self.monitor_runner,
+            publisher=ctx.publisher,
+            issue_lock=ctx.issue_lock,
+            publish_lock=ctx.publish_lock,
+        )
+
+
+def build_stage_registry(
+    *,
+    watchlist_path: Path,
+    history_csv: str,
+    only_ticker: str,
+    monitor_runner: StockMonitorRunner | None = None,
+    macro_specs: Mapping[str, MacroMonitorSpec] = MACRO_SPECS,
+) -> dict[str, MonitorStage]:
+    """Construct the default polymorphic MonitorStage registry keyed by DAG stage ID."""
+    registry: dict[str, MonitorStage] = {
+        mid: MacroMonitorStage(spec) for mid, spec in macro_specs.items()
+    }
+    registry["stocks"] = StocksWatchlistStage(
+        watchlist_path=watchlist_path,
+        history_csv=history_csv,
+        only_ticker=only_ticker,
+        monitor_runner=monitor_runner,
+    )
+    return registry
+
+
 def resolve_waves(only: str = "all") -> list[tuple[str, ...]]:
     """Return ordered DAG waves for all monitors or a single selected monitor ID."""
     selected = only.strip().lower() or "all"
@@ -191,38 +304,6 @@ def resolve_waves(only: str = "all") -> list[tuple[str, ...]]:
     if selected not in ALL_MONITOR_IDS:
         raise ValueError(f"Unknown monitor '{only}'. Expected 'all' or one of: {', '.join(ALL_MONITOR_IDS)}")
     return [(selected,)]
-
-
-def resolve_or_create_title_issue(
-    title: str,
-    body: str,
-    open_issues: dict[str, str],
-    env: dict[str, str],
-    *,
-    lock: threading.Lock,
-    check_output: Callable[..., str] = subprocess.check_output,
-) -> str:
-    """Thread-safe exact-title rolling GitHub Issue lookup/create backed by one shared map."""
-    with lock:
-        if title in open_issues:
-            return open_issues[title]
-        url = check_output(
-            ["gh", "issue", "create", "--title", title, "--body", body],
-            env=env,
-            text=True,
-        ).strip()
-        issue_num = url.rstrip("/").split("/")[-1]
-        open_issues[title] = issue_num
-        return issue_num
-
-
-def _append_summary(summary_path: str, digest_file: Path, lock: threading.Lock) -> None:
-    if not summary_path or not digest_file.exists():
-        return
-    text = digest_file.read_text(encoding="utf-8")
-    with lock:
-        with open(summary_path, "a", encoding="utf-8") as sf:
-            sf.write(text + "\n")
 
 
 def run_macro_monitor(
@@ -236,13 +317,20 @@ def run_macro_monitor(
     py_exe: str = sys.executable,
     runner: Callable[..., Any] = subprocess.run,
     check_output: Callable[..., str] = subprocess.check_output,
-    publisher: Callable[..., Any] = publish_report,
+    publisher: ReportPublisher = publish_report,
     issue_lock: threading.Lock | None = None,
     publish_lock: threading.Lock | None = None,
+    issue_tracker: IssueTracker | None = None,
 ) -> MonitorRunResult:
     """Run one macro monitor subprocess, comment on its rolling Issue, and publish report metadata."""
     i_lock = issue_lock if issue_lock is not None else threading.Lock()
     p_lock = publish_lock if publish_lock is not None else threading.Lock()
+    tracker = issue_tracker or GitHubIssueTracker(
+        open_issues,
+        lock=i_lock,
+        runner=runner,
+        check_output=check_output,
+    )
     t0 = time.monotonic()
     chart_url = f"https://raw.githubusercontent.com/{repo}/main/{spec.chart_file}"
     cmd = [py_exe, spec.script_path, *spec.cli_args, "--chart-url", chart_url]
@@ -252,16 +340,9 @@ def run_macro_monitor(
     try:
         runner(cmd, env=env, check=True)
         digest_path = Path(spec.digest_file)
-        _append_summary(summary_path, digest_path, p_lock)
-        issue_num = resolve_or_create_title_issue(
-            spec.issue_title,
-            spec.issue_body,
-            open_issues,
-            env,
-            lock=i_lock,
-            check_output=check_output,
-        )
-        runner(["gh", "issue", "comment", issue_num, "--body-file", spec.digest_file], env=env, check=True)
+        append_step_summary(summary_path, digest_path, lock=p_lock)
+        issue_num = tracker.resolve_or_create(spec.issue_title, spec.issue_body, env)
+        tracker.comment(issue_num, Path(spec.digest_file), env)
         with p_lock:
             publisher(spec.monitor_id, digest_path, issue_number=int(issue_num), repo=repo)
         elapsed = time.monotonic() - t0
@@ -286,8 +367,8 @@ def run_stocks_stage(
     py_exe: str = sys.executable,
     runner: Callable[..., Any] = subprocess.run,
     check_output: Callable[..., str] = subprocess.check_output,
-    monitor_runner: Callable[..., str] | None = None,
-    publisher: Callable[..., Any] = publish_report,
+    monitor_runner: StockMonitorRunner | None = None,
+    publisher: ReportPublisher = publish_report,
     issue_lock: threading.Lock | None = None,
     publish_lock: threading.Lock | None = None,
 ) -> list[MonitorRunResult]:
@@ -300,15 +381,11 @@ def run_stocks_stage(
         print(f"No matching ticker found in {watchlist_path} for '{only_ticker}'", flush=True)
         return []
 
-    raw_resolver = make_cached_issue_resolver(open_issues, check_output=check_output)
+    issue_resolver = make_cached_issue_resolver(open_issues, check_output=check_output, lock=i_lock)
 
-    def _locked_resolver(ticker: str, company: str, item_env: dict[str, str]) -> str:
-        with i_lock:
-            return raw_resolver(ticker, company, item_env)
-
-    def _locked_publisher(mon_id: str, input_path: Path, *, issue_number: int, repo: str) -> Any:
+    def _locked_publisher(monitor_id: str, input_path: Path, *, issue_number: int, repo: str) -> Any:
         with p_lock:
-            return publisher(mon_id, input_path, issue_number=issue_number, repo=repo)
+            return publisher(monitor_id, input_path, issue_number=issue_number, repo=repo)
 
     results: list[MonitorRunResult] = []
     for item in targets:
@@ -324,7 +401,7 @@ def run_stocks_stage(
                 py_exe=py_exe,
                 base_env=env,
                 runner=runner,
-                issue_resolver=_locked_resolver,
+                issue_resolver=issue_resolver,
                 monitor_runner=monitor_runner,
                 publisher=_locked_publisher,
             )
@@ -348,57 +425,46 @@ def run_dag(
     py_exe: str = sys.executable,
     runner: Callable[..., Any] = subprocess.run,
     check_output: Callable[..., str] = subprocess.check_output,
-    monitor_runner: Callable[..., str] | None = None,
-    publisher: Callable[..., Any] = publish_report,
+    monitor_runner: StockMonitorRunner | None = None,
+    publisher: ReportPublisher = publish_report,
+    stages: Mapping[str, MonitorStage] | None = None,
 ) -> list[MonitorRunResult]:
-    """Fetch open issues once and execute all selected monitor waves in strict dependency order."""
+    """Fetch open issues once and execute all selected monitor waves via polymorphic MonitorStages."""
     waves = resolve_waves(only)
     env = dict(base_env if base_env is not None else os.environ)
     env.setdefault("GITHUB_REPOSITORY", repo)
     open_issues = load_open_issues_map(env, check_output=check_output)
     issue_lock = threading.Lock()
     publish_lock = threading.Lock()
+    tracker = GitHubIssueTracker(open_issues, lock=issue_lock, runner=runner, check_output=check_output)
+    ctx = DagExecutionContext(
+        repo=repo,
+        env=env,
+        open_issues=open_issues,
+        summary_path=summary_path,
+        py_exe=py_exe,
+        issue_tracker=tracker,
+        publisher=publisher,
+        runner=runner,
+        check_output=check_output,
+        issue_lock=issue_lock,
+        publish_lock=publish_lock,
+    )
+    stage_registry = (
+        dict(stages)
+        if stages is not None
+        else build_stage_registry(
+            watchlist_path=watchlist_path,
+            history_csv=history_csv,
+            only_ticker=only_ticker,
+            monitor_runner=monitor_runner,
+        )
+    )
+
     all_results: list[MonitorRunResult] = []
-
     for wave_idx, wave_ids in enumerate(waves, start=1):
-        def _exec_member(mid: str, w_num: int = wave_idx) -> list[MonitorRunResult]:
-            if mid == "stocks":
-                return run_stocks_stage(
-                    wave=w_num,
-                    watchlist_path=watchlist_path,
-                    history_csv=history_csv,
-                    only_ticker=only_ticker,
-                    repo=repo,
-                    open_issues=open_issues,
-                    env=env,
-                    summary_path=summary_path,
-                    py_exe=py_exe,
-                    runner=runner,
-                    check_output=check_output,
-                    monitor_runner=monitor_runner,
-                    publisher=publisher,
-                    issue_lock=issue_lock,
-                    publish_lock=publish_lock,
-                )
-            return [
-                run_macro_monitor(
-                    MACRO_SPECS[mid],
-                    wave=w_num,
-                    repo=repo,
-                    open_issues=open_issues,
-                    env=env,
-                    summary_path=summary_path,
-                    py_exe=py_exe,
-                    runner=runner,
-                    check_output=check_output,
-                    publisher=publisher,
-                    issue_lock=issue_lock,
-                    publish_lock=publish_lock,
-                )
-            ]
-
         wave_map = run_parallel(
-            {mid: (lambda m=mid: _exec_member(m)) for mid in wave_ids},
+            {mid: (lambda m=mid, w=wave_idx: stage_registry[m].run(w, ctx)) for mid in wave_ids},
             max_workers=len(wave_ids),
         )
         for mid in wave_ids:

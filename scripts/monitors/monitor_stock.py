@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
-import email.utils
 import html as html_lib
 import json
 import math
@@ -36,19 +35,22 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.analytics import compute_ohlcv_core, compute_percentile, evaluate_hysteresis
-from scripts.common.csv_history import write_csv_rows
+from scripts.common.analytics import compute_ohlcv_core, compute_percentile, replay_hysteresis_note
+from scripts.common.concurrency import collect_feeds_parallel
+from scripts.common.csv_history import load_latest_csv_snapshot, write_csv_rows
 from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
 from scripts.common.feed_state import make_feed_state, render_feed_provenance_markdown
 from scripts.common.html_parsers import extract_finviz_snapshot_cells as _common_extract_finviz_snapshot_cells
 from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
-from scripts.common.http import run_parallel
 from scripts.common.http import send_webhook as _common_send_webhook
+from scripts.common.monitor_io import dispatch_webhook_safe, emit_report_output
 from scripts.common.parsing import clean_text as _common_clean_text
 from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.parsing import safe_median
+from scripts.common.protocols import HysteresisPolicy
+from scripts.common.rss import parse_rss_feed
 from scripts.common.tauric import TAURIC_MAX_BYTES
 from scripts.common.tauric import parse_tauric_http_error as _common_parse_tauric_http_error
 from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
@@ -1495,12 +1497,6 @@ def summarize_sec_filing_detailed(
     return fallback, meta_8k
 
 
-def summarize_sec_filing(form: str, report_url: str) -> str:
-    """Download and extract a concise plain-English summary of an SEC filing."""
-    summary, _ = summarize_sec_filing_detailed(form, report_url)
-    return summary
-
-
 def fetch_sec_filings_finnhub(
     ticker: str,
     api_key: str,
@@ -1957,27 +1953,14 @@ def fetch_finnhub_news(
 
 def parse_rss_items(xml_bytes: bytes, source_fallback: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    root = ET.fromstring(xml_bytes)
-    for item in root.findall(".//item"):
-        title = (item.findtext("title") or "").strip()
-        link = (item.findtext("link") or "").strip()
-        pub_raw = (item.findtext("pubDate") or "").strip()
-        source_el = item.find("source")
-        source = (source_el.text.strip() if source_el is not None and source_el.text else source_fallback)
-        pub_dt: dt.datetime | None = None
-        if pub_raw:
-            try:
-                parsed = email.utils.parsedate_to_datetime(pub_raw)
-                pub_dt = parsed.astimezone(dt.timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
-            except Exception:
-                pub_dt = None
-        if title and link and not NOISE_PATTERN.search(title):
+    for entry in parse_rss_feed(xml_bytes, default_source=source_fallback):
+        if entry.title and entry.link and not NOISE_PATTERN.search(entry.title):
             items.append(
                 {
-                    "title": title,
-                    "link": link,
-                    "source": source,
-                    "published": pub_dt,
+                    "title": entry.title,
+                    "link": entry.link,
+                    "source": entry.source,
+                    "published": entry.published,
                 }
             )
     return items
@@ -4017,103 +4000,14 @@ def _load_csv_snapshot(
     carry their true effective date in `_meta["col_dates"][col]` and are omitted if older than `max_age_days`.
     When the latest row itself is older than `max_age_days`, returns only `_meta` with `stale=True`.
     """
-    if not csv_path.exists():
-        return {"_meta": {"date": "", "age_days": None, "stale": False, "missing": True, "col_dates": {}, "wow_deltas": {}}}
-    dated_rows: list[tuple[dt.date, str, dict[str, str]]] = []
-    try:
-        with csv_path.open("r", encoding="utf-8", newline="") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                d_raw = (row.get("date") or "").strip()[:10]
-                if not d_raw:
-                    continue
-                try:
-                    d_obj = dt.date.fromisoformat(d_raw)
-                except ValueError:
-                    continue
-                clean_row = {
-                    k.strip(): v.strip()
-                    for k, v in row.items()
-                    if k and v is not None and v.strip()
-                }
-                dated_rows.append((d_obj, d_raw, clean_row))
-    except Exception as exc:
-        print(f"[warn] Could not read {csv_path}: {exc}", file=sys.stderr)
-        return {"_meta": {"date": "", "age_days": None, "stale": False, "error": str(exc), "col_dates": {}, "wow_deltas": {}}}
-
-    if not dated_rows:
-        return {"_meta": {"date": "", "age_days": None, "stale": False, "missing": True, "col_dates": {}, "wow_deltas": {}}}
-
-    dated_rows.sort(key=lambda x: x[0])
-    latest_d, latest_str, latest_row = dated_rows[-1]
-    age = _csv_row_age_days(latest_str, ref_date)
-    if age is not None and age > max_age_days:
-        return {
-            "_meta": {
-                "date": latest_str,
-                "age_days": age,
-                "stale": True,
-                "missing": False,
-                "col_dates": {},
-                "wow_deltas": {},
-            }
-        }
-
-    out: dict[str, Any] = dict(latest_row)
-    col_dates: dict[str, str] = {k: latest_str for k in latest_row if k != "date"}
-
-    # Optional explicit sparse-column lookback within TTL, tagged with its TRUE row date
-    if fallback_cols:
-        for col in fallback_cols:
-            if out.get(col):
-                continue
-            for _prev_d, prev_str, prev_row in reversed(dated_rows[:-1]):
-                val = prev_row.get(col)
-                if not val:
-                    continue
-                prev_age = _csv_row_age_days(prev_str, ref_date)
-                if prev_age is not None and prev_age > max_age_days:
-                    break
-                out[col] = val
-                col_dates[col] = prev_str
-                break
-
-    # Optional ~WoW (5–12 calendar day lookback) trend velocity deltas on multi-row history CSVs
-    wow_deltas: dict[str, float] = {}
-    if wow_cols and len(dated_rows) >= 2:
-        for col in wow_cols:
-            cur_v = _parse_float(out.get(col, ""))
-            if cur_v is None:
-                continue
-            ref_val: float | None = None
-            for prev_d, _, prev_row in reversed(dated_rows[:-1]):
-                gap = (latest_d - prev_d).days
-                if gap < 4:
-                    continue
-                if gap > 14:
-                    break
-                pv = _parse_float(prev_row.get(col, ""))
-                if pv is not None:
-                    ref_val = pv
-                    break
-            if ref_val is not None:
-                wow_deltas[col] = round(cur_v - ref_val, 3)
-
-    out["_meta"] = {
-        "date": latest_str,
-        "age_days": age,
-        "stale": False,
-        "missing": False,
-        "col_dates": col_dates,
-        "wow_deltas": wow_deltas,
-    }
-    return out
-
-
-def _latest_nonempty_csv_values(csv_path: Path) -> dict[str, str]:
-    """Backward-compatible wrapper returning the latest date-coherent CSV row (no cross-row stitching)."""
-    snap = _load_csv_snapshot(csv_path)
-    return {k: v for k, v in snap.items() if k != "_meta" and isinstance(v, str)}
+    return load_latest_csv_snapshot(
+        csv_path,
+        ref_date=ref_date,
+        max_age_days=max_age_days,
+        fallback_cols=fallback_cols,
+        wow_cols=wow_cols,
+        clamp_non_negative=True,
+    )
 
 
 def load_cross_monitor_context(
@@ -4270,11 +4164,6 @@ def load_cross_monitor_context(
                 detail=f"{len(fresh_names)}/{total_csvs} fresh ({', '.join(fresh_names)})",
             )
     return ctx
-
-
-def load_nbis_cross_monitor_context(repo_root: Path | None = None) -> dict[str, Any]:
-    """Backward-compatible wrapper for NBIS cross-monitor CSV loading."""
-    return load_cross_monitor_context("NBIS", repo_root=repo_root)
 
 
 def evaluate_stock_scorecard(
@@ -6288,6 +6177,17 @@ def compute_pm_weight_guidance(
     }
 
 
+_STOCK_HYSTERESIS_POLICY = HysteresisPolicy(
+    directive_col="sizing_directive",
+    score_col="sizing_score",
+    band_cutoffs={4: 3.0, 3: 0.0, 2: -3.0, 1: -6.0},
+    date_cols=("date", "market_date"),
+    confirm_sessions=2,
+    freeze_suffix=" (no net-new adds until confirmed)",
+    unavailable_note="`FAST DE-RISK (T+0)` (feeds unavailable — freeze adds)",
+)
+
+
 def _compute_stock_analytics_bundle(
     quote: dict[str, Any] | None,
     positioning: dict[str, str],
@@ -6390,38 +6290,18 @@ def _compute_stock_analytics_bundle(
         ticker=ticker,
     )
     weight_guidance = compute_pm_weight_guidance(scorecard, exec_m)
-    hysteresis_note = ""
-    if isinstance(prior_snapshot, dict) and prior_snapshot.get("recent_rows"):
-        entries: list[tuple[str, int, float | None]] = []
-        mkt_iso = mkt_date.isoformat()
-        for r in prior_snapshot["recent_rows"]:
-            if not isinstance(r, dict):
-                continue
-            rd = str(r.get("date") or r.get("market_date") or "").strip()[:10]
-            if not rd or rd >= mkt_iso:
-                continue
-            rk = _stock_directive_rank(str(r.get("sizing_directive") or ""))
-            if rk is None:
-                continue
-            entries.append((rd, rk, _parse_float(r.get("sizing_score", ""))))
-        entries.sort(key=lambda x: x[0])
-        cur_rk = _stock_directive_rank(scorecard["sizing_directive"])
-        if cur_rk is not None:
-            band_cutoffs = {4: 3.0, 3: 0.0, 2: -3.0, 1: -6.0}
-            hy = evaluate_hysteresis(
-                entries,
-                cur_rk,
-                float(scorecard["sizing_score"]),
-                band_cutoff=band_cutoffs.get(cur_rk),
-                band_cutoffs=band_cutoffs,
-                fast_derisk=bool(scorecard.get("cap_veto") or scorecard.get("data_unavailable")),
-                confirm_sessions=2,
-            )
-            hysteresis_note = f"`{hy['status']}`"
-            if hy.get("freeze_adds") and not scorecard.get("cap_veto"):
-                hysteresis_note += " (no net-new adds until confirmed)"
-        elif scorecard.get("data_unavailable"):
-            hysteresis_note = "`FAST DE-RISK (T+0)` (feeds unavailable — freeze adds)"
+    prior_rows = prior_snapshot.get("recent_rows") if isinstance(prior_snapshot, dict) else None
+    hysteresis_note = replay_hysteresis_note(
+        prior_rows,
+        session_date=mkt_date.isoformat(),
+        current_directive=str(scorecard["sizing_directive"]),
+        current_score=float(scorecard["sizing_score"]),
+        rank_fn=_stock_directive_rank,
+        policy=_STOCK_HYSTERESIS_POLICY,
+        fast_derisk=bool(scorecard.get("cap_veto") or scorecard.get("data_unavailable")),
+        suppress_freeze_suffix=bool(scorecard.get("cap_veto")),
+        unavailable=bool(scorecard.get("data_unavailable")),
+    )
     return {
         "cfg": cfg,
         "profile": profile,
@@ -6442,44 +6322,42 @@ def _compute_stock_analytics_bundle(
     }
 
 
-def _render_stock_snapshot_table(
-    *,
-    quote: dict[str, Any] | None,
-    positioning: dict[str, str],
-    options_flow: dict[str, str],
-    sentiment: dict[str, Any],
-    sec_xbrl: dict[str, Any] | None,
-    rel_val: dict[str, Any],
-    fund_health: dict[str, Any],
-    exec_m: dict[str, Any],
-    earnings_info: dict[str, Any],
-    opt_flow: dict[str, str],
-    consensus: dict[str, Any],
-    tauric_options: dict[str, Any] | None,
-    factor_beta: dict[str, Any] | None,
-    tauric_analyst: dict[str, Any] | None,
-    tauric_digest: dict[str, Any] | None,
-    spot_px: float | None,
-    mkt_date: dt.date,
-    headline_sent: dict[str, Any],
-    own_val: dict[str, Any] | None = None,
-    insider_signals: dict[str, Any] | None = None,
-    profile: dict[str, Any] | None = None,
-) -> list[str]:
-    # 1. Price, Valuation, Growth, Positioning, Options Flow & Sentiment
-    lines: list[str] = ["### Price, Valuation, Positioning & Sentiment"]
-    table_rows: list[tuple[str, str]] = []
-    ov = own_val or {}
-    profile = profile or {}
+@dataclass(frozen=True)
+class StockSnapshotContext:
+    """Bundled read-only inputs for rendering the stock snapshot Markdown table."""
 
-    def _ov_tag(k: str) -> str:
-        pctl = ov.get(f"{k}_pctl")
-        if pctl is None:
-            return ""
-        return (
-            f" _({_fmt_pctl_ord(pctl)} pctl / {ov[f'{k}_n']}d range "
-            f"{ov[f'{k}_min']:.1f}x–{ov[f'{k}_max']:.1f}x)_"
-        )
+    quote: dict[str, Any] | None
+    positioning: dict[str, str]
+    sentiment: dict[str, Any]
+    sec_xbrl: dict[str, Any] | None
+    rel_val: dict[str, Any]
+    fund_health: dict[str, Any]
+    exec_m: dict[str, Any]
+    earnings_info: dict[str, Any]
+    opt_flow: dict[str, str]
+    consensus: dict[str, Any]
+    tauric_options: dict[str, Any] | None
+    factor_beta: dict[str, Any] | None
+    tauric_analyst: dict[str, Any] | None
+    tauric_digest: dict[str, Any] | None
+    spot_px: float | None
+    mkt_date: dt.date
+    headline_sent: dict[str, Any]
+    own_val: dict[str, Any] | None = None
+    insider_signals: dict[str, Any] | None = None
+    profile: dict[str, Any] | None = None
+
+
+def _build_stock_price_and_fundamental_rows(
+    ctx: StockSnapshotContext,
+    ov_tag: Any,
+) -> list[tuple[str, str]]:
+    rows: list[tuple[str, str]] = []
+    quote = ctx.quote
+    positioning = ctx.positioning
+    sec_xbrl = ctx.sec_xbrl
+    rel_val = ctx.rel_val
+    fund_health = ctx.fund_health
 
     if quote:
         px_str = f"**${quote['price']:.2f}**"
@@ -6494,12 +6372,12 @@ def _render_stock_snapshot_table(
                 px_str += f" (**{sign}{pct:.2f}%**)"
         if quote.get("day_low") and quote.get("day_high"):
             px_str += f" · Day ${quote['day_low']:.2f} – ${quote['day_high']:.2f}"
-        table_rows.append(("Last Price", px_str))
+        rows.append(("Last Price", px_str))
     elif positioning.get("Price"):
         px_str = f"**${positioning['Price']}**"
         if positioning.get("Change"):
             px_str += f" (**{positioning['Change']}**)"
-        table_rows.append(("Last Price", px_str))
+        rows.append(("Last Price", px_str))
 
     # Institutional Valuation & EV
     val_parts: list[str] = []
@@ -6513,21 +6391,21 @@ def _render_stock_snapshot_table(
         val_parts.append(f"Ann. Sales ~{_fmt_usd_short(sec_xbrl['revenue_ann'])} _(XBRL)_")
     ev_sales = compute_ev_sales(positioning)
     if ev_sales:
-        val_parts.append(f"EV/Sales **{ev_sales}**{_ov_tag('ev_sales')}")
+        val_parts.append(f"EV/Sales **{ev_sales}**{ov_tag('ev_sales')}")
     elif rel_val.get("subj_evs") is not None and rel_val.get("subj_evs_basis") != "EV/Sales":
-        val_parts.append(f"EV/Ann.Sales **{rel_val['subj_evs']:.1f}x** _(XBRL)_{_ov_tag('ev_sales')}")
+        val_parts.append(f"EV/Ann.Sales **{rel_val['subj_evs']:.1f}x** _(XBRL)_{ov_tag('ev_sales')}")
     if positioning.get("Forward P/E"):
-        val_parts.append(f"Fwd P/E **{positioning['Forward P/E']}x**{_ov_tag('fwd_pe')}")
+        val_parts.append(f"Fwd P/E **{positioning['Forward P/E']}x**{ov_tag('fwd_pe')}")
     elif rel_val.get("subj_fpe") is not None:
-        val_parts.append(f"Fwd P/E **{rel_val['subj_fpe']:.2f}x** _(Tauric EPS)_{_ov_tag('fwd_pe')}")
+        val_parts.append(f"Fwd P/E **{rel_val['subj_fpe']:.2f}x** _(Tauric EPS)_{ov_tag('fwd_pe')}")
     if positioning.get("P/FCF"):
         val_parts.append(f"P/FCF {positioning['P/FCF']}x")
     if positioning.get("P/S"):
         val_parts.append(f"P/S {positioning['P/S']}x")
     if positioning.get("P/B"):
-        val_parts.append(f"P/B {positioning['P/B']}x{_ov_tag('pb')}")
+        val_parts.append(f"P/B {positioning['P/B']}x{ov_tag('pb')}")
     if val_parts:
-        table_rows.append(("Valuation & EV", " · ".join(val_parts)))
+        rows.append(("Valuation & EV", " · ".join(val_parts)))
 
     # Growth, Margins & Cash-Burn Health
     gm_parts: list[str] = []
@@ -6554,7 +6432,7 @@ def _render_stock_snapshot_table(
             cr += f" (Quick {positioning['Quick Ratio']})"
         gm_parts.append(cr)
     if gm_parts:
-        table_rows.append(("Growth & Margins", " · ".join(gm_parts)))
+        rows.append(("Growth & Margins", " · ".join(gm_parts)))
 
     # Balance Sheet, Liquidity & Share Count (with Up-C / multi-class & financials guards)
     bs_parts: list[str] = []
@@ -6584,131 +6462,151 @@ def _render_stock_snapshot_table(
             sh_str += f" (Float {positioning['Shs Float']})"
         bs_parts.append(sh_str)
     if bs_parts:
-        table_rows.append(("Balance Sheet & Dilution", " · ".join(bs_parts)))
+        rows.append(("Balance Sheet & Dilution", " · ".join(bs_parts)))
 
-    # Audited SEC EDGAR XBRL Cash Quality, Backlog/RPO, Prepayments & CapEx Intensity ($0 official GAAP)
-    if isinstance(sec_xbrl, dict) and sec_xbrl.get("as_of"):
-        xb_parts: list[str] = []
-        p_lbl = f"{sec_xbrl.get('form', 'XBRL')} {sec_xbrl.get('period_label', '')} {sec_xbrl['as_of']}".strip()
-        if sec_xbrl.get("fpi_annual_lag"):
-            xb_parts.append(f"_{p_lbl}_ ⚠️ _(FPI annual lag)_")
+    return rows
+
+
+def _build_stock_xbrl_rows(ctx: StockSnapshotContext) -> list[tuple[str, str]]:
+    """Render audited SEC EDGAR XBRL cash quality, backlog/RPO, prepayment & trajectory rows."""
+    sec_xbrl = ctx.sec_xbrl
+    if not (isinstance(sec_xbrl, dict) and sec_xbrl.get("as_of")):
+        return []
+    profile = ctx.profile or {}
+    fund_health = ctx.fund_health
+    rows: list[tuple[str, str]] = []
+
+    xb_parts: list[str] = []
+    p_lbl = f"{sec_xbrl.get('form', 'XBRL')} {sec_xbrl.get('period_label', '')} {sec_xbrl['as_of']}".strip()
+    if sec_xbrl.get("fpi_annual_lag"):
+        xb_parts.append(f"_{p_lbl}_ ⚠️ _(FPI annual lag)_")
+    else:
+        xb_parts.append(f"_{p_lbl}_")
+    if sec_xbrl.get("cash") is not None:
+        xb_parts.append(f"Cash **{_fmt_usd_short(sec_xbrl['cash'])}**")
+    if sec_xbrl.get("total_debt") is not None:
+        if fund_health["is_financials"]:
+            xb_parts.append(f"Corp LT Debt **{_fmt_usd_short(sec_xbrl['total_debt'])}**")
         else:
-            xb_parts.append(f"_{p_lbl}_")
-        if sec_xbrl.get("cash") is not None:
-            xb_parts.append(f"Cash **{_fmt_usd_short(sec_xbrl['cash'])}**")
-        if sec_xbrl.get("total_debt") is not None:
-            if fund_health["is_financials"]:
-                xb_parts.append(f"Corp LT Debt **{_fmt_usd_short(sec_xbrl['total_debt'])}**")
-            else:
-                nd_x = sec_xbrl.get("net_debt")
-                nd_bit = ""
-                if nd_x is not None:
-                    nd_lbl = "Net Debt" if nd_x >= 0 else "Net Cash"
-                    nd_bit = f" ({nd_lbl} **{_fmt_usd_short(abs(nd_x))}**)"
-                xb_parts.append(f"Debt **{_fmt_usd_short(sec_xbrl['total_debt'])}**{nd_bit}")
-        if sec_xbrl.get("rpo") is not None and sec_xbrl["rpo"] > 0:
-            xb_parts.append(f"RPO Backlog **{_fmt_usd_short(sec_xbrl['rpo'])}**")
-        if sec_xbrl.get("customer_prepay") is not None and sec_xbrl["customer_prepay"] > 0:
-            xb_parts.append(f"Cust. Prepay **{_fmt_usd_short(sec_xbrl['customer_prepay'])}**")
-        if sec_xbrl.get("lease_liab") is not None and sec_xbrl["lease_liab"] >= 25e6:
-            xb_parts.append(f"Lease Oblig {_fmt_usd_short(sec_xbrl['lease_liab'])}")
-        if (
-            profile.get("theme") == "ai_semis"
-            and sec_xbrl.get("inventory") is not None
-            and sec_xbrl["inventory"] > 0
-        ):
-            inv_s = f"Inventory **{_fmt_usd_short(sec_xbrl['inventory'])}**"
-            fg_pct = sec_xbrl.get("inv_fg_pct")
-            if fg_pct is not None:
-                rw_pct = max(0.0, 100.0 - fg_pct)
-                inv_s += f" (FG {fg_pct:.1f}% · Raw+WIP {rw_pct:.1f}%)"
-            xb_parts.append(inv_s)
-        if sec_xbrl.get("ocf") is not None:
-            ocf_sign = "+" if sec_xbrl["ocf"] >= 0 else "-"
-            ocf_s = f"OCF **{ocf_sign}{_fmt_usd_short(abs(sec_xbrl['ocf']))}**"
-            if sec_xbrl.get("cash_conversion_pct") is not None and (sec_xbrl.get("net_income") or 0) >= 10e6:
-                cc_w = " ⚠️" if sec_xbrl["cash_conversion_pct"] < 60.0 else ""
-                ocf_s += f" (OCF/NI **{sec_xbrl['cash_conversion_pct']:.0f}%**{cc_w})"
-            xb_parts.append(ocf_s)
-        if sec_xbrl.get("capex") is not None and sec_xbrl["capex"] > 0:
-            cx_s = f"CapEx **{_fmt_usd_short(sec_xbrl['capex'])}**"
-            if sec_xbrl.get("capex_intensity_pct") is not None:
-                cx_s += f" ({sec_xbrl['capex_intensity_pct']:.0f}% rev)"
-            xb_parts.append(cx_s)
-        if sec_xbrl.get("fcf") is not None:
-            f_sign = "+" if sec_xbrl["fcf"] >= 0 else "-"
-            fcf_s = f"FCF **{f_sign}{_fmt_usd_short(abs(sec_xbrl['fcf']))}**"
-            if sec_xbrl.get("fcf_margin_pct") is not None:
-                fcf_s += f" ({sec_xbrl['fcf_margin_pct']:+.1f}% mgn)"
-            if sec_xbrl.get("cash_runway_q") is not None and not sec_xbrl.get("fpi_annual_lag"):
-                fcf_s += f" · Runway **{sec_xbrl['cash_runway_q']:.1f}Q**"
-            xb_parts.append(fcf_s)
-        elif sec_xbrl.get("investing_cf") is not None:
-            ic_sign = "+" if sec_xbrl["investing_cf"] >= 0 else "-"
-            xb_parts.append(f"Inv. CF {ic_sign}{_fmt_usd_short(abs(sec_xbrl['investing_cf']))}")
-        if len(xb_parts) >= 2:
-            table_rows.append(("Audited XBRL & Cash Quality", " · ".join(xb_parts)))
+            nd_x = sec_xbrl.get("net_debt")
+            nd_bit = ""
+            if nd_x is not None:
+                nd_lbl = "Net Debt" if nd_x >= 0 else "Net Cash"
+                nd_bit = f" ({nd_lbl} **{_fmt_usd_short(abs(nd_x))}**)"
+            xb_parts.append(f"Debt **{_fmt_usd_short(sec_xbrl['total_debt'])}**{nd_bit}")
+    if sec_xbrl.get("rpo") is not None and sec_xbrl["rpo"] > 0:
+        xb_parts.append(f"RPO Backlog **{_fmt_usd_short(sec_xbrl['rpo'])}**")
+    if sec_xbrl.get("customer_prepay") is not None and sec_xbrl["customer_prepay"] > 0:
+        xb_parts.append(f"Cust. Prepay **{_fmt_usd_short(sec_xbrl['customer_prepay'])}**")
+    if sec_xbrl.get("lease_liab") is not None and sec_xbrl["lease_liab"] >= 25e6:
+        xb_parts.append(f"Lease Oblig {_fmt_usd_short(sec_xbrl['lease_liab'])}")
+    if (
+        profile.get("theme") == "ai_semis"
+        and sec_xbrl.get("inventory") is not None
+        and sec_xbrl["inventory"] > 0
+    ):
+        inv_s = f"Inventory **{_fmt_usd_short(sec_xbrl['inventory'])}**"
+        fg_pct = sec_xbrl.get("inv_fg_pct")
+        if fg_pct is not None:
+            rw_pct = max(0.0, 100.0 - fg_pct)
+            inv_s += f" (FG {fg_pct:.1f}% · Raw+WIP {rw_pct:.1f}%)"
+        xb_parts.append(inv_s)
+    if sec_xbrl.get("ocf") is not None:
+        ocf_sign = "+" if sec_xbrl["ocf"] >= 0 else "-"
+        ocf_s = f"OCF **{ocf_sign}{_fmt_usd_short(abs(sec_xbrl['ocf']))}**"
+        if sec_xbrl.get("cash_conversion_pct") is not None and (sec_xbrl.get("net_income") or 0) >= 10e6:
+            cc_w = " ⚠️" if sec_xbrl["cash_conversion_pct"] < 60.0 else ""
+            ocf_s += f" (OCF/NI **{sec_xbrl['cash_conversion_pct']:.0f}%**{cc_w})"
+        xb_parts.append(ocf_s)
+    if sec_xbrl.get("capex") is not None and sec_xbrl["capex"] > 0:
+        cx_s = f"CapEx **{_fmt_usd_short(sec_xbrl['capex'])}**"
+        if sec_xbrl.get("capex_intensity_pct") is not None:
+            cx_s += f" ({sec_xbrl['capex_intensity_pct']:.0f}% rev)"
+        xb_parts.append(cx_s)
+    if sec_xbrl.get("fcf") is not None:
+        f_sign = "+" if sec_xbrl["fcf"] >= 0 else "-"
+        fcf_s = f"FCF **{f_sign}{_fmt_usd_short(abs(sec_xbrl['fcf']))}**"
+        if sec_xbrl.get("fcf_margin_pct") is not None:
+            fcf_s += f" ({sec_xbrl['fcf_margin_pct']:+.1f}% mgn)"
+        if sec_xbrl.get("cash_runway_q") is not None and not sec_xbrl.get("fpi_annual_lag"):
+            fcf_s += f" · Runway **{sec_xbrl['cash_runway_q']:.1f}Q**"
+        xb_parts.append(fcf_s)
+    elif sec_xbrl.get("investing_cf") is not None:
+        ic_sign = "+" if sec_xbrl["investing_cf"] >= 0 else "-"
+        xb_parts.append(f"Inv. CF {ic_sign}{_fmt_usd_short(abs(sec_xbrl['investing_cf']))}")
+    if len(xb_parts) >= 2:
+        rows.append(("Audited XBRL & Cash Quality", " · ".join(xb_parts)))
 
-        traj_parts: list[str] = []
-        if sec_xbrl.get("fpi_annual_lag"):
-            traj_parts.append("_(20-F annual)_")
-        if sec_xbrl.get("rev_yoy_pct") is not None:
-            traj_parts.append(f"Rev YoY **{sec_xbrl['rev_yoy_pct']:+.1f}%**")
-        if sec_xbrl.get("rpo_yoy_pct") is not None:
-            rpo_s = f"RPO YoY **{sec_xbrl['rpo_yoy_pct']:+.1f}%**"
-            if sec_xbrl.get("rpo_qoq_pct") is not None:
-                rpo_s += f" (QoQ {sec_xbrl['rpo_qoq_pct']:+.1f}%)"
-            traj_parts.append(rpo_s)
-        elif sec_xbrl.get("rpo_qoq_pct") is not None:
-            traj_parts.append(f"RPO QoQ **{sec_xbrl['rpo_qoq_pct']:+.1f}%**")
-        inv_yoy = sec_xbrl.get("inv_yoy_pct")
-        inv_qoq = sec_xbrl.get("inv_qoq_pct")
-        if profile.get("theme") == "ai_semis" and (inv_yoy is not None or inv_qoq is not None):
-            rev_yoy = sec_xbrl.get("rev_yoy_pct")
-            fg_pct = sec_xbrl.get("inv_fg_pct")
-            inv_warn = (
-                " ⚠️"
-                if (
-                    inv_yoy is not None
-                    and rev_yoy is not None
-                    and inv_yoy > rev_yoy + 20.0
-                    and (fg_pct is None or fg_pct >= 35.0)
-                )
-                else ""
+    traj_parts: list[str] = []
+    if sec_xbrl.get("fpi_annual_lag"):
+        traj_parts.append("_(20-F annual)_")
+    if sec_xbrl.get("rev_yoy_pct") is not None:
+        traj_parts.append(f"Rev YoY **{sec_xbrl['rev_yoy_pct']:+.1f}%**")
+    if sec_xbrl.get("rpo_yoy_pct") is not None:
+        rpo_s = f"RPO YoY **{sec_xbrl['rpo_yoy_pct']:+.1f}%**"
+        if sec_xbrl.get("rpo_qoq_pct") is not None:
+            rpo_s += f" (QoQ {sec_xbrl['rpo_qoq_pct']:+.1f}%)"
+        traj_parts.append(rpo_s)
+    elif sec_xbrl.get("rpo_qoq_pct") is not None:
+        traj_parts.append(f"RPO QoQ **{sec_xbrl['rpo_qoq_pct']:+.1f}%**")
+    inv_yoy = sec_xbrl.get("inv_yoy_pct")
+    inv_qoq = sec_xbrl.get("inv_qoq_pct")
+    if profile.get("theme") == "ai_semis" and (inv_yoy is not None or inv_qoq is not None):
+        rev_yoy = sec_xbrl.get("rev_yoy_pct")
+        fg_pct = sec_xbrl.get("inv_fg_pct")
+        inv_warn = (
+            " ⚠️"
+            if (
+                inv_yoy is not None
+                and rev_yoy is not None
+                and inv_yoy > rev_yoy + 20.0
+                and (fg_pct is None or fg_pct >= 35.0)
             )
-            if inv_yoy is not None:
-                inv_t = f"Inv YoY **{inv_yoy:+.1f}%**{inv_warn}"
-                if inv_qoq is not None:
-                    inv_t += f" (QoQ {inv_qoq:+.1f}%)"
-                traj_parts.append(inv_t)
-            else:
-                traj_parts.append(f"Inv QoQ **{inv_qoq:+.1f}%**")
-        if sec_xbrl.get("gm_yoy_bps") is not None:
-            traj_parts.append(f"GM YoY **{sec_xbrl['gm_yoy_bps']:+d} bp**")
-        if sec_xbrl.get("shares_yoy_pct") is not None:
-            dil_w = " ⚠️" if sec_xbrl["shares_yoy_pct"] >= 10.0 else ""
-            traj_parts.append(f"Shares YoY **{sec_xbrl['shares_yoy_pct']:+.1f}%**{dil_w}")
-        if sec_xbrl.get("cash_conversion_yoy_pp") is not None:
-            traj_parts.append(f"OCF/NI YoY **{sec_xbrl['cash_conversion_yoy_pp']:+.1f} pp**")
-        if sec_xbrl.get("capex_intensity_yoy_pp") is not None:
-            traj_parts.append(f"CapEx/Rev YoY **{sec_xbrl['capex_intensity_yoy_pp']:+.1f} pp**")
-        has_real_traj = any(
-            sec_xbrl.get(k) is not None
-            for k in (
-                "rev_yoy_pct",
-                "rpo_yoy_pct",
-                "rpo_qoq_pct",
-                "gm_yoy_bps",
-                "shares_yoy_pct",
-                "cash_conversion_yoy_pp",
-                "capex_intensity_yoy_pp",
-            )
-        ) or (
-            profile.get("theme") == "ai_semis"
-            and (sec_xbrl.get("inv_yoy_pct") is not None or sec_xbrl.get("inv_qoq_pct") is not None)
+            else ""
         )
-        if has_real_traj:
-            table_rows.append(("XBRL Multi-Q Trajectory", " · ".join(traj_parts)))
+        if inv_yoy is not None:
+            inv_t = f"Inv YoY **{inv_yoy:+.1f}%**{inv_warn}"
+            if inv_qoq is not None:
+                inv_t += f" (QoQ {inv_qoq:+.1f}%)"
+            traj_parts.append(inv_t)
+        else:
+            traj_parts.append(f"Inv QoQ **{inv_qoq:+.1f}%**")
+    if sec_xbrl.get("gm_yoy_bps") is not None:
+        traj_parts.append(f"GM YoY **{sec_xbrl['gm_yoy_bps']:+d} bp**")
+    if sec_xbrl.get("shares_yoy_pct") is not None:
+        dil_w = " ⚠️" if sec_xbrl["shares_yoy_pct"] >= 10.0 else ""
+        traj_parts.append(f"Shares YoY **{sec_xbrl['shares_yoy_pct']:+.1f}%**{dil_w}")
+    if sec_xbrl.get("cash_conversion_yoy_pp") is not None:
+        traj_parts.append(f"OCF/NI YoY **{sec_xbrl['cash_conversion_yoy_pp']:+.1f} pp**")
+    if sec_xbrl.get("capex_intensity_yoy_pp") is not None:
+        traj_parts.append(f"CapEx/Rev YoY **{sec_xbrl['capex_intensity_yoy_pp']:+.1f} pp**")
+    has_real_traj = any(
+        sec_xbrl.get(k) is not None
+        for k in (
+            "rev_yoy_pct",
+            "rpo_yoy_pct",
+            "rpo_qoq_pct",
+            "gm_yoy_bps",
+            "shares_yoy_pct",
+            "cash_conversion_yoy_pp",
+            "capex_intensity_yoy_pp",
+        )
+    ) or (
+        profile.get("theme") == "ai_semis"
+        and (sec_xbrl.get("inv_yoy_pct") is not None or sec_xbrl.get("inv_qoq_pct") is not None)
+    )
+    if has_real_traj:
+        rows.append(("XBRL Multi-Q Trajectory", " · ".join(traj_parts)))
+    return rows
+
+
+def _build_stock_technicals_and_exec_rows(ctx: StockSnapshotContext) -> list[tuple[str, str]]:
+    positioning = ctx.positioning
+    fund_health = ctx.fund_health
+    exec_m = ctx.exec_m
+    earnings_info = ctx.earnings_info
+    consensus = ctx.consensus
+    rows: list[tuple[str, str]] = []
 
     # Technicals, Drawdown & Performance
     tech_parts: list[str] = []
@@ -6735,7 +6633,7 @@ def _render_stock_snapshot_table(
     if perf_bits:
         tech_parts.append("Perf " + " · ".join(perf_bits))
     if tech_parts:
-        table_rows.append(("Technicals & Perf", " · ".join(tech_parts)))
+        rows.append(("Technicals & Perf", " · ".join(tech_parts)))
 
     # Execution & Risk Sizing (Exact DMA Triggers & Cliffs, 1-Sigma Weekly Move, C2C/Parkinson RV & VRP)
     exec_parts: list[str] = []
@@ -6770,10 +6668,10 @@ def _render_stock_snapshot_table(
         )
         exec_parts.append(f"{rv_lbl} **{exec_m['rv_1m']:.1f}%**{gap_s}{vrp_str}")
     if exec_parts:
-        table_rows.append(("Execution & Risk Sizing", " · ".join(exec_parts)))
+        rows.append(("Execution & Risk Sizing", " · ".join(exec_parts)))
 
     if earnings_info.get("label"):
-        table_rows.append(("Earnings Calendar", earnings_info["label"]))
+        rows.append(("Earnings Calendar", earnings_info["label"]))
 
     if positioning.get("Short Float") or positioning.get("Short Interest"):
         si_parts = []
@@ -6785,7 +6683,7 @@ def _render_stock_snapshot_table(
             si_parts.append(f"{positioning['Short Ratio']} days to cover")
         if consensus.get("si_delta_pts") is not None:
             si_parts.append(f"SI {consensus['ref_label']} **{consensus['si_delta_pts']:+.2f} pts**")
-        table_rows.append(("Short Interest", " · ".join(si_parts)))
+        rows.append(("Short Interest", " · ".join(si_parts)))
 
     if positioning.get("Inst Own") or positioning.get("Insider Own"):
         own_parts = []
@@ -6793,7 +6691,18 @@ def _render_stock_snapshot_table(
             own_parts.append(f"Institutional **{positioning['Inst Own']}**")
         if positioning.get("Insider Own"):
             own_parts.append(f"Insider **{positioning['Insider Own']}**")
-        table_rows.append(("Ownership", " · ".join(own_parts)))
+        rows.append(("Ownership", " · ".join(own_parts)))
+
+    return rows
+
+
+def _build_stock_options_and_tape_rows(ctx: StockSnapshotContext) -> list[tuple[str, str]]:
+    opt_flow = ctx.opt_flow
+    exec_m = ctx.exec_m
+    tauric_options = ctx.tauric_options
+    positioning = ctx.positioning
+    factor_beta = ctx.factor_beta
+    rows: list[tuple[str, str]] = []
 
     if opt_flow.get("opt_volume"):
         opt_dt_s = opt_flow.get("opt_date_iso") or opt_flow.get("opt_date", "latest")
@@ -6802,7 +6711,7 @@ def _render_stock_snapshot_table(
         if opt_flow.get("pc_vol_ratio"):
             thin_opt = " ⚠️ _(thin options tape <1k)_" if opt_flow.get("opt_illiquid") == "true" else ""
             flow_str += f" · Put/Call Vol **{opt_flow['pc_vol_ratio']}**{thin_opt}"
-        table_rows.append(("Options Flow", flow_str))
+        rows.append(("Options Flow", flow_str))
 
     if opt_flow.get("total_oi") or opt_flow.get("iv_30d") or tauric_options:
         oi_parts = []
@@ -6855,7 +6764,7 @@ def _render_stock_snapshot_table(
                 g_bits.append("Pin: " + ", ".join(tauric_options["pin_notes"]))
             if g_bits:
                 oi_parts.append(" · ".join(g_bits))
-        table_rows.append(("Options OI & IV", " · ".join(oi_parts)))
+        rows.append(("Options OI & IV", " · ".join(oi_parts)))
 
     if positioning.get("RSI (14)") or positioning.get("Rel Volume") or exec_m.get("rel_vol") is not None or factor_beta:
         tape_parts = []
@@ -6897,7 +6806,22 @@ def _render_stock_snapshot_table(
                 tape_parts.append(f"Finviz β {positioning['Beta']}")
         elif positioning.get("Beta"):
             tape_parts.append(f"Beta {positioning['Beta']}")
-        table_rows.append(("Tape / Momentum", " · ".join(tape_parts)))
+        rows.append(("Tape / Momentum", " · ".join(tape_parts)))
+
+    return rows
+
+
+def _build_stock_consensus_and_sentiment_rows(ctx: StockSnapshotContext) -> list[tuple[str, str]]:
+    exec_m = ctx.exec_m
+    consensus = ctx.consensus
+    sentiment = ctx.sentiment
+    tauric_analyst = ctx.tauric_analyst
+    positioning = ctx.positioning
+    spot_px = ctx.spot_px
+    mkt_date = ctx.mkt_date
+    headline_sent = ctx.headline_sent
+    tauric_digest = ctx.tauric_digest
+    rows: list[tuple[str, str]] = []
 
     upside_s = (
         f" (**{exec_m['target_upside_pct']:+.1f}%**)"
@@ -6978,7 +6902,7 @@ def _render_stock_snapshot_table(
         elif t_eps is not None:
             a_parts.append(f"TTM EPS **{_fmt_signed_usd(t_eps)}**")
         if a_parts:
-            table_rows.append(("Analyst Consensus", " · ".join(a_parts) + " _(Tauric)_"))
+            rows.append(("Analyst Consensus", " · ".join(a_parts) + " _(Tauric)_"))
     elif analyst:
         buys = analyst["strong_buy"] + analyst["buy"]
         sells = analyst["sell"] + analyst["strong_sell"]
@@ -6989,16 +6913,16 @@ def _render_stock_snapshot_table(
             a_str += f" · {tgt_drift_s}"
         if rev_drift_s:
             a_str += f" · {rev_drift_s}"
-        table_rows.append(("Analyst Consensus", a_str))
+        rows.append(("Analyst Consensus", a_str))
     elif positioning.get("Target Price"):
         t_str = f"Mean Target **${positioning['Target Price']}**{upside_s}"
         if tgt_drift_s:
             t_str += f" · {tgt_drift_s}"
         if rev_drift_s:
             t_str += f" · {rev_drift_s}"
-        table_rows.append(("Analyst Target", t_str))
+        rows.append(("Analyst Target", t_str))
 
-    ins_90 = insider_signals or {}
+    ins_90 = ctx.insider_signals or {}
     f4_90_sales = int(ins_90.get("sale_filings_90d") or 0)
     f4_90_buys = len(ins_90.get("buy_insiders_90d") or [])
     f4_90_str = ""
@@ -7025,9 +6949,9 @@ def _render_stock_snapshot_table(
         ins_val = f"MSPR **{insider['mspr']:+.1f}** · Net {insider['change']:+,} shares ({insider['period']}){stale_tag}{caveat}"
         if f4_90_str:
             ins_val += f" · {f4_90_str}"
-        table_rows.append(("Insider Sentiment", ins_val))
+        rows.append(("Insider Sentiment", ins_val))
     elif f4_90_str:
-        table_rows.append(("Insider Sentiment", f4_90_str))
+        rows.append(("Insider Sentiment", f4_90_str))
 
     sent_val = f"**{headline_sent['label']}** ({headline_sent['bull']} bullish / {headline_sent['neutral']} neutral / {headline_sent['bear']} bearish)"
     if tauric_digest and tauric_digest.get("bullets"):
@@ -7035,7 +6959,31 @@ def _render_stock_snapshot_table(
         t_pos = sum(1 for b in t_buls if b.get("polarity") == "positive")
         t_neg = sum(1 for b in t_buls if b.get("polarity") == "negative")
         sent_val += f" · Tauric Digest: {t_pos}+ / {t_neg}−"
-    table_rows.append(("Headline Sentiment", sent_val))
+    rows.append(("Headline Sentiment", sent_val))
+
+    return rows
+
+
+def _render_stock_snapshot_table(ctx: StockSnapshotContext) -> list[str]:
+    # 1. Price, Valuation, Growth, Positioning, Options Flow & Sentiment
+    lines: list[str] = ["### Price, Valuation, Positioning & Sentiment"]
+    ov = ctx.own_val or {}
+
+    def _ov_tag(k: str) -> str:
+        pctl = ov.get(f"{k}_pctl")
+        if pctl is None:
+            return ""
+        return (
+            f" _({_fmt_pctl_ord(pctl)} pctl / {ov[f'{k}_n']}d range "
+            f"{ov[f'{k}_min']:.1f}x–{ov[f'{k}_max']:.1f}x)_"
+        )
+
+    table_rows: list[tuple[str, str]] = []
+    table_rows.extend(_build_stock_price_and_fundamental_rows(ctx, _ov_tag))
+    table_rows.extend(_build_stock_xbrl_rows(ctx))
+    table_rows.extend(_build_stock_technicals_and_exec_rows(ctx))
+    table_rows.extend(_build_stock_options_and_tape_rows(ctx))
+    table_rows.extend(_build_stock_consensus_and_sentiment_rows(ctx))
 
     lines.append("| Metric | Snapshot |")
     lines.append("| :--- | :--- |")
@@ -7045,35 +6993,24 @@ def _render_stock_snapshot_table(
     return lines
 
 
-def _render_stock_relval_and_macro(
+def _snap_has_data(snap: Any) -> bool:
+    return isinstance(snap, dict) and any(k != "_meta" and bool(v) for k, v in snap.items())
+
+
+def _snap_is_stale(snap: Any) -> bool:
+    return isinstance(snap, dict) and bool((snap.get("_meta") or {}).get("stale"))
+
+
+def _render_stock_peer_table(
     *,
     ticker: str,
     positioning: dict[str, str],
     spot_px: float | None,
     peer_comps: list[dict[str, Any]] | None,
-    cross_context: dict[str, Any] | None,
     rel_val: dict[str, Any],
-    profile: dict[str, Any],
-    energy_fuel: dict[str, Any] | None,
 ) -> list[str]:
-    # 1B. Institutional Peer Relative Value & Cross-Monitor Macro Read-Across
+    """Render peer comparison table, relative valuation deltas, NVDA/AVGO spread, and benchmark alpha."""
     lines: list[str] = []
-    ctx = cross_context or {}
-
-    def _snap_has_data(snap: Any) -> bool:
-        return isinstance(snap, dict) and any(k != "_meta" and bool(v) for k, v in snap.items())
-
-    def _snap_is_stale(snap: Any) -> bool:
-        return isinstance(snap, dict) and bool((snap.get("_meta") or {}).get("stale"))
-
-    has_macro = any(
-        _snap_has_data(ctx.get(k)) or _snap_is_stale(ctx.get(k))
-        for k in ("gpu", "credit", "fedwatch", "positioning")
-    ) or bool(energy_fuel)
-    if not (peer_comps or has_macro or rel_val.get("benchmark_alpha")):
-        return lines
-
-    lines.append("### Institutional Relative Value & Macro Read-Across")
     if peer_comps:
         lines.append("| Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | P/B | Sales Q/Q | GM | Debt/Eq | Short Flt |")
         lines.append("| :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
@@ -7174,7 +7111,17 @@ def _render_stock_relval_and_macro(
                 alpha_bits.append(f"vs `{row_a['etf']}` ({' / '.join(b_parts)})")
         if alpha_bits:
             lines.append("- **Relative Alpha vs Benchmarks:** " + " · ".join(alpha_bits))
+    return lines
 
+
+def _render_stock_cross_monitor_section(
+    *,
+    ctx: dict[str, Any],
+    profile: dict[str, Any],
+    energy_fuel: dict[str, Any] | None,
+) -> list[str]:
+    """Render cross-monitor GPU, power fuel, credit, rates, and systematic positioning read-across bullets."""
+    lines: list[str] = []
     gpu = ctx.get("gpu") or {}
     credit = ctx.get("credit") or {}
     fedwatch = ctx.get("fedwatch") or {}
@@ -7365,6 +7312,46 @@ def _render_stock_relval_and_macro(
         lines.append(
             f"- **Systematic Positioning Gate ({pos_m.get('date', 'latest')}):** Regime **`{pos_m['regime']}`**{vix_s}{skew_s}{cta_s}{pm_s}{call_s}{move_s}"
         )
+    return lines
+
+
+def _render_stock_relval_and_macro(
+    *,
+    ticker: str,
+    positioning: dict[str, str],
+    spot_px: float | None,
+    peer_comps: list[dict[str, Any]] | None,
+    cross_context: dict[str, Any] | None,
+    rel_val: dict[str, Any],
+    profile: dict[str, Any],
+    energy_fuel: dict[str, Any] | None,
+) -> list[str]:
+    # 1B. Institutional Peer Relative Value & Cross-Monitor Macro Read-Across
+    ctx = cross_context or {}
+    has_macro = any(
+        _snap_has_data(ctx.get(k)) or _snap_is_stale(ctx.get(k))
+        for k in ("gpu", "credit", "fedwatch", "positioning")
+    ) or bool(energy_fuel)
+    if not (peer_comps or has_macro or rel_val.get("benchmark_alpha")):
+        return []
+
+    lines: list[str] = ["### Institutional Relative Value & Macro Read-Across"]
+    lines.extend(
+        _render_stock_peer_table(
+            ticker=ticker,
+            positioning=positioning,
+            spot_px=spot_px,
+            peer_comps=peer_comps,
+            rel_val=rel_val,
+        )
+    )
+    lines.extend(
+        _render_stock_cross_monitor_section(
+            ctx=ctx,
+            profile=profile,
+            energy_fuel=energy_fuel,
+        )
+    )
     lines.append("")
     return lines
 
@@ -7607,14 +7594,28 @@ def build_markdown(
     lines.append("")
     lines.extend(
         _render_stock_snapshot_table(
-            quote=quote, positioning=positioning, options_flow=options_flow, sentiment=sentiment,
-            sec_xbrl=sec_xbrl, rel_val=bundle["rel_val"], fund_health=bundle["fund_health"],
-            exec_m=bundle["exec_m"], earnings_info=bundle["earnings_info"], opt_flow=bundle["opt_flow"],
-            consensus=bundle["consensus"], tauric_options=tauric_options, factor_beta=factor_beta,
-            tauric_analyst=tauric_analyst, tauric_digest=tauric_digest, spot_px=spot_px,
-            mkt_date=mkt_date, headline_sent=headline_sent,
-            own_val=bundle.get("own_val"), insider_signals=bundle.get("insider_signals"),
-            profile=profile,
+            StockSnapshotContext(
+                quote=quote,
+                positioning=positioning,
+                sentiment=sentiment,
+                sec_xbrl=sec_xbrl,
+                rel_val=bundle["rel_val"],
+                fund_health=bundle["fund_health"],
+                exec_m=bundle["exec_m"],
+                earnings_info=bundle["earnings_info"],
+                opt_flow=bundle["opt_flow"],
+                consensus=bundle["consensus"],
+                tauric_options=tauric_options,
+                factor_beta=factor_beta,
+                tauric_analyst=tauric_analyst,
+                tauric_digest=tauric_digest,
+                spot_px=spot_px,
+                mkt_date=mkt_date,
+                headline_sent=headline_sent,
+                own_val=bundle.get("own_val"),
+                insider_signals=bundle.get("insider_signals"),
+                profile=profile,
+            )
         )
     )
     lines.extend(
@@ -7795,7 +7796,9 @@ def _collect_stock_feeds(
     profile: dict[str, Any],
     feed_states: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    def _fetch_finviz_group() -> tuple[dict[str, str], list[dict[str, Any]], dict[str, dict[str, str]], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    def _fetch_finviz_group(
+        fs: dict[str, dict[str, Any]],
+    ) -> tuple[dict[str, str], list[dict[str, Any]], dict[str, dict[str, str]]]:
         fs_pos: dict[str, dict[str, Any]] = {}
         fs_peers: dict[str, dict[str, Any]] = {}
         positioning = fetch_finviz_positioning(cfg.ticker, feed_states=fs_pos)
@@ -7809,38 +7812,39 @@ def _collect_stock_feeds(
                 if prev_det
                 else f"{len(benchmark_etfs)} benchmarks ({b_list})"
             )
-        return positioning, peer_comps, benchmark_etfs, fs_pos, fs_peers
+        fs.update(fs_pos)
+        fs.update(fs_peers)
+        return positioning, peer_comps, benchmark_etfs
 
-    def _fetch_quote_group() -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
-        fs: dict[str, dict[str, Any]] = {}
-        return fetch_quote_finnhub(cfg.ticker, cfg.finnhub_api_key, feed_states=fs), fs
+    def _fetch_quote_group(fs: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+        return fetch_quote_finnhub(cfg.ticker, cfg.finnhub_api_key, feed_states=fs)
 
-    def _fetch_options_group() -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
-        fs: dict[str, dict[str, Any]] = {}
-        return fetch_options_flow(cfg.ticker, ref_date=mkt_date, feed_states=fs), fs
+    def _fetch_options_group(fs: dict[str, dict[str, Any]]) -> dict[str, str]:
+        return fetch_options_flow(cfg.ticker, ref_date=mkt_date, feed_states=fs)
 
-    def _fetch_tauric_group() -> dict[str, tuple[Any, dict[str, dict[str, Any]]]]:
-        def _wrap(fn: Any, *args: Any, **kwargs: Any) -> Any:
-            def _call() -> tuple[Any, dict[str, dict[str, Any]]]:
-                fs: dict[str, dict[str, Any]] = {}
-                return fn(*args, feed_states=fs, **kwargs), fs
-            return _call
-
-        return run_parallel(
+    def _fetch_tauric_group(fs: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        vals, tauric_fs = collect_feeds_parallel(
             {
-                "tauric_ohlcv": _wrap(fetch_tauric_ohlcv, cfg.ticker, cfg.tauric_api_key),
-                "tauric_options": _wrap(fetch_tauric_options, cfg.ticker, cfg.tauric_api_key),
-                "tauric_digest": _wrap(fetch_tauric_digest, cfg.ticker, cfg.tauric_api_key, ref_date=mkt_date),
-                "tauric_thesis": _wrap(fetch_tauric_thesis, cfg.ticker, cfg.tauric_api_key, ref_date=mkt_date),
-                "tauric_analyst": _wrap(fetch_tauric_analyst, cfg.ticker, cfg.tauric_api_key),
-                "tauric_calendar": _wrap(fetch_tauric_calendar, cfg.ticker, cfg.tauric_api_key),
-                "tauric_research": _wrap(fetch_tauric_research, cfg.ticker, cfg.tauric_api_key, ref_date=mkt_date),
+                "tauric_ohlcv": lambda sub_fs: fetch_tauric_ohlcv(cfg.ticker, cfg.tauric_api_key, feed_states=sub_fs),
+                "tauric_options": lambda sub_fs: fetch_tauric_options(cfg.ticker, cfg.tauric_api_key, feed_states=sub_fs),
+                "tauric_digest": lambda sub_fs: fetch_tauric_digest(
+                    cfg.ticker, cfg.tauric_api_key, ref_date=mkt_date, feed_states=sub_fs
+                ),
+                "tauric_thesis": lambda sub_fs: fetch_tauric_thesis(
+                    cfg.ticker, cfg.tauric_api_key, ref_date=mkt_date, feed_states=sub_fs
+                ),
+                "tauric_analyst": lambda sub_fs: fetch_tauric_analyst(cfg.ticker, cfg.tauric_api_key, feed_states=sub_fs),
+                "tauric_calendar": lambda sub_fs: fetch_tauric_calendar(cfg.ticker, cfg.tauric_api_key, feed_states=sub_fs),
+                "tauric_research": lambda sub_fs: fetch_tauric_research(
+                    cfg.ticker, cfg.tauric_api_key, ref_date=mkt_date, feed_states=sub_fs
+                ),
             },
             max_workers=4,
         )
+        fs.update(tauric_fs)
+        return vals
 
-    def _fetch_sec_group() -> tuple[dict[str, Any] | None, list[dict[str, str]], dict[str, dict[str, Any]]]:
-        fs: dict[str, dict[str, Any]] = {}
+    def _fetch_sec_group(fs: dict[str, dict[str, Any]]) -> tuple[dict[str, Any] | None, list[dict[str, str]]]:
         sec_xbrl = fetch_sec_xbrl_fundamentals(cfg.sec_cik, ref_date=mkt_date, feed_states=fs)
         filings = fetch_sec_filings(
             cfg.ticker,
@@ -7850,11 +7854,10 @@ def _collect_stock_feeds(
             ref_date=mkt_date,
             feed_states=fs,
         )
-        return sec_xbrl, filings, fs
+        return sec_xbrl, filings
 
-    def _fetch_news_group() -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
-        fs: dict[str, dict[str, Any]] = {}
-        news = fetch_news(
+    def _fetch_news_group(fs: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        return fetch_news(
             cfg.ticker,
             now_utc,
             company_name=cfg.company_name,
@@ -7863,10 +7866,9 @@ def _collect_stock_feeds(
             lookback_hours=cfg.lookback_hours,
             feed_states=fs,
         )
-        return news, fs
 
     # Wave 1: 6 distinct host groups (Finviz and SEC stay strictly serialized within their worker)
-    w1 = run_parallel(
+    w1, w1_fs = collect_feeds_parallel(
         {
             "quote": _fetch_quote_group,
             "finviz": _fetch_finviz_group,
@@ -7877,34 +7879,31 @@ def _collect_stock_feeds(
         },
         max_workers=6,
     )
-    quote, fs_quote = w1["quote"]
-    positioning, peer_comps, benchmark_etfs, fs_finviz_pos, fs_finviz_peers = w1["finviz"]
-    options_flow, fs_opt = w1["options_flow"]
+    quote = w1["quote"]
+    positioning, peer_comps, benchmark_etfs = w1["finviz"]
+    options_flow = w1["options_flow"]
     tauric_res = w1["tauric"]
-    tauric_ohlcv, fs_t_ohlcv = tauric_res["tauric_ohlcv"]
-    tauric_options, fs_t_opt = tauric_res["tauric_options"]
-    tauric_digest, fs_t_digest = tauric_res["tauric_digest"]
-    tauric_thesis, fs_t_thesis = tauric_res["tauric_thesis"]
-    tauric_analyst, fs_t_analyst = tauric_res["tauric_analyst"]
-    tauric_calendar, fs_t_cal = tauric_res["tauric_calendar"]
-    tauric_research, fs_t_res = tauric_res["tauric_research"]
-    sec_xbrl, filings, fs_sec = w1["sec"]
-    news, fs_news = w1["news"]
+    tauric_ohlcv = tauric_res["tauric_ohlcv"]
+    tauric_options = tauric_res["tauric_options"]
+    tauric_digest = tauric_res["tauric_digest"]
+    tauric_thesis = tauric_res["tauric_thesis"]
+    tauric_analyst = tauric_res["tauric_analyst"]
+    tauric_calendar = tauric_res["tauric_calendar"]
+    tauric_research = tauric_res["tauric_research"]
+    sec_xbrl, filings = w1["sec"]
+    news = w1["news"]
 
     # Wave 2: dependent tail tasks (sentiment depends on tauric_analyst; factor_beta on tauric_ohlcv; energy on benchmark_etfs)
-    def _fetch_sentiment_group() -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
-        fs: dict[str, dict[str, Any]] = {}
-        sentiment = fetch_finnhub_sentiment(
+    def _fetch_sentiment_group(fs: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        return fetch_finnhub_sentiment(
             cfg.ticker,
             cfg.finnhub_api_key,
             now_utc,
             skip_analyst=bool(tauric_analyst),
             feed_states=fs,
         )
-        return sentiment, fs
 
-    def _fetch_factor_beta_group() -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
-        fs: dict[str, dict[str, Any]] = {}
+    def _fetch_factor_beta_group(fs: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         if isinstance(tauric_ohlcv, dict) and tauric_ohlcv.get("close_series"):
             fb_syms = ("SPY", str(profile.get("factor_benchmark") or "QQQ"))
             bench_ohlcv = fetch_benchmark_ohlcv_series(
@@ -7913,22 +7912,20 @@ def _collect_stock_feeds(
                 ref_date=mkt_date,
                 feed_states=fs,
             )
-            return compute_factor_beta_alpha(tauric_ohlcv, bench_ohlcv, profile), fs
-        return None, fs
+            return compute_factor_beta_alpha(tauric_ohlcv, bench_ohlcv, profile)
+        return None
 
-    def _fetch_energy_group() -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
-        fs: dict[str, dict[str, Any]] = {}
+    def _fetch_energy_group(fs: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         if "energy" in (profile.get("macro_links") or ()):
-            fuel = fetch_natgas_fuel_context(
+            return fetch_natgas_fuel_context(
                 cfg.tauric_api_key,
                 benchmark_etfs=benchmark_etfs,
                 ref_date=mkt_date,
                 feed_states=fs,
             )
-            return fuel, fs
-        return None, fs
+        return None
 
-    w2 = run_parallel(
+    w2, w2_fs = collect_feeds_parallel(
         {
             "sentiment": _fetch_sentiment_group,
             "factor_beta": _fetch_factor_beta_group,
@@ -7936,9 +7933,9 @@ def _collect_stock_feeds(
         },
         max_workers=3,
     )
-    sentiment, fs_sent = w2["sentiment"]
-    factor_beta, fs_fb = w2["factor_beta"]
-    energy_fuel, fs_energy = w2["energy_fuel"]
+    sentiment = w2["sentiment"]
+    factor_beta = w2["factor_beta"]
+    energy_fuel = w2["energy_fuel"]
 
     fs_cross: dict[str, dict[str, Any]] = {}
     cross_context = load_cross_monitor_context(
@@ -7948,26 +7945,9 @@ def _collect_stock_feeds(
         feed_states=fs_cross,
     )
 
-    for sub_fs in (
-        fs_quote,
-        fs_finviz_pos,
-        fs_opt,
-        fs_t_ohlcv,
-        fs_t_opt,
-        fs_t_digest,
-        fs_t_thesis,
-        fs_t_analyst,
-        fs_t_cal,
-        fs_t_res,
-        fs_sent,
-        fs_sec,
-        fs_news,
-        fs_finviz_peers,
-        fs_fb,
-        fs_energy,
-        fs_cross,
-    ):
-        feed_states.update(sub_fs)
+    feed_states.update(w1_fs)
+    feed_states.update(w2_fs)
+    feed_states.update(fs_cross)
 
     return {
         "quote": quote,
@@ -8081,14 +8061,9 @@ def run_stock_monitor(
         update_stocks_history_csv(Path(history_csv), hist_row)
 
     if output_path:
-        Path(output_path).write_text(md, encoding="utf-8")
+        emit_report_output(md, output_path)
 
-    clean_webhook = webhook_url.strip()
-    if clean_webhook:
-        try:
-            send_webhook(clean_webhook, md)
-        except Exception as exc:
-            print(f"[warn] Webhook delivery failed: {exc}", file=sys.stderr)
+    dispatch_webhook_safe(webhook_url, md, sender=send_webhook)
 
     return md
 
@@ -8105,12 +8080,11 @@ def main() -> int:
     cfg = config_from_env(ticker=args.ticker, company_name=args.company, sec_cik=args.cik)
     md = run_stock_monitor(
         cfg,
-        output_path=args.output,
+        output_path=None,
         history_csv=args.history_csv,
         webhook_url=os.getenv("ALERT_WEBHOOK_URL", "").strip(),
     )
-    if not args.output:
-        print(md)
+    emit_report_output(md, args.output)
     return 0
 
 

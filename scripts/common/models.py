@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Literal
-
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -80,6 +78,3 @@ class GloomCdsSnapshot(BaseModel):
     spread_bp: float
     change_bp: float | None = None
     trades: int | None = None
-
-
-FeedStatus = Literal["ok", "degraded", "unavailable"]

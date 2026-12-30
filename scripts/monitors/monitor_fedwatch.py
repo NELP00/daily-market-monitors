@@ -17,17 +17,15 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
-import email.utils
 import io
 import json
 import math
 import os
 import re
 import sys
-import time
 import urllib.error
 import urllib.parse
-import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -36,15 +34,17 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from scripts.common.analytics import parse_tauric_move_bars
+from scripts.common.concurrency import collect_feeds_parallel
 from scripts.common.csv_history import load_csv_by_date, write_csv_rows
 from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
 from scripts.common.feed_state import make_feed_state, render_feed_provenance_markdown
-from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
+from scripts.common.finviz import fetch_finviz_screener_views
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
-from scripts.common.http import run_parallel
 from scripts.common.http import send_webhook as _common_send_webhook
+from scripts.common.monitor_io import dispatch_webhook_safe, emit_report_output
 from scripts.common.parsing import parse_float as _common_parse_float
+from scripts.common.rss import build_google_news_rss_url, parse_rss_feed
 from scripts.common.svg import render_svg_document
 from scripts.common.tauric import TAURIC_MAX_BYTES, fetch_tauric_move_series, parse_tauric_http_error
 from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
@@ -881,19 +881,13 @@ def fetch_nyfed_plumbing(
 
 def _fetch_finviz_batch(tickers: list[str]) -> dict[str, dict[str, str]]:
     """Fetch performance, SMA200, and volatility from Finviz (keep ETFs and stocks separated)."""
-    out: dict[str, dict[str, str]] = {}
-    for idx, view in enumerate(("141", "171")):
-        if idx > 0:
-            time.sleep(0.35)
-        url = f"https://finviz.com/screener.ashx?v={view}&t={','.join(tickers)}"
-        html = http_get(url, timeout=16).decode("utf-8", errors="replace")
-        parsed = _common_parse_finviz_screener_html(html, tickers)
-        for tk, cleaned in parsed.items():
-            rec = out.setdefault(tk, {})
-            for k in ("price", "change", "perf1w", "perf4w", "perfYtd", "sma200", "volatility1w", "volatility4w"):
-                if cleaned.get(k) and cleaned[k] != "-":
-                    rec[k] = cleaned[k]
-    return out
+    return fetch_finviz_screener_views(
+        tickers,
+        ("141", "171"),
+        fetch_html=lambda url: http_get(url, timeout=16).decode("utf-8", errors="replace"),
+        keep_keys=("price", "change", "perf1w", "perf4w", "perfYtd", "sma200", "volatility1w", "volatility4w"),
+        delay_sec=0.35,
+    )
 
 
 def fetch_rates_transmission_tape(
@@ -1055,27 +1049,16 @@ def fetch_fed_news(
 ) -> list[dict[str, Any]]:
     """Fetch filtered Federal Reserve / FOMC / Treasury rates headlines."""
     query = '("Federal Reserve" OR "FOMC" OR "Treasury yield" OR "Fed rate") when:7d'
-    url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=en-US&gl=US&ceid=US:en"
+    url = build_google_news_rss_url(query)
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
     try:
-        root = ET.fromstring(http_get(url))
-        for item in root.findall(".//item"):
-            title = (item.findtext("title") or "").strip()
-            link = (item.findtext("link") or "").strip()
-            pub_raw = (item.findtext("pubDate") or "").strip()
-            source_el = item.find("source")
-            source = source_el.text.strip() if source_el is not None and source_el.text else "Google News"
+        entries = parse_rss_feed(http_get(url), default_source="Google News")
+        for entry in entries:
+            title, link, source, pub_dt = entry.title, entry.link, entry.source, entry.published
             low = title.lower()
             if any(noise in low for noise in NOISE_HEADLINE_SUBSTRINGS):
                 continue
-            pub_dt = None
-            if pub_raw:
-                try:
-                    parsed = email.utils.parsedate_to_datetime(pub_raw)
-                    pub_dt = parsed.astimezone(dt.timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
-                except Exception:
-                    pub_dt = None
             norm = re.sub(r"[^a-z0-9]+", " ", low).strip()[:55]
             if title and link and norm not in seen:
                 seen.add(norm)
@@ -1342,31 +1325,41 @@ def _derive_default_feed_states(
     return states
 
 
-def _render_executive_snapshot(
-    *,
-    now_hkt: dt.datetime,
-    regime: str,
-    stance: str,
-    effr: float | None,
-    t_low: float | None,
-    t_high: float | None,
-    sofr: float | None,
-    sofr_p99: float | None,
-    sofr_spr: float | None,
-    rrp_bn: float | None,
-    implied_terminal: float | None,
-    peak_cum_bps: float | None,
-    peak_label: str,
-    y2: float | None,
-    y10: float | None,
-    real10: float | None,
-    be10: float | None,
-    fwd5y5y: float | None,
-    treasury: dict[str, Any] | None,
-    move_data: dict[str, Any] | None,
-    chart_url: str,
-    venue_cmp: dict[str, dict[str, Any]] | None = None,
-) -> list[str]:
+@dataclass(frozen=True)
+class FedWatchReportContext:
+    """Bundled snapshot inputs for rendering the FedWatch executive briefing table."""
+
+    now_hkt: dt.datetime
+    regime: str
+    stance: str
+    effr: float | None
+    t_low: float | None
+    t_high: float | None
+    sofr: float | None
+    sofr_p99: float | None
+    sofr_spr: float | None
+    rrp_bn: float | None
+    implied_terminal: float | None
+    peak_cum_bps: float | None
+    peak_label: str
+    y2: float | None
+    y10: float | None
+    real10: float | None
+    be10: float | None
+    fwd5y5y: float | None
+    treasury: dict[str, Any] | None
+    move_data: dict[str, Any] | None
+    chart_url: str
+    venue_cmp: dict[str, dict[str, Any]] | None = None
+
+
+def _render_executive_snapshot(ctx: FedWatchReportContext) -> list[str]:
+    now_hkt, regime, stance = ctx.now_hkt, ctx.regime, ctx.stance
+    effr, t_low, t_high = ctx.effr, ctx.t_low, ctx.t_high
+    sofr, sofr_p99, sofr_spr, rrp_bn = ctx.sofr, ctx.sofr_p99, ctx.sofr_spr, ctx.rrp_bn
+    implied_terminal, peak_cum_bps, peak_label = ctx.implied_terminal, ctx.peak_cum_bps, ctx.peak_label
+    y2, y10, real10, be10, fwd5y5y = ctx.y2, ctx.y10, ctx.real10, ctx.be10, ctx.fwd5y5y
+    treasury, move_data, chart_url, venue_cmp = ctx.treasury, ctx.move_data, ctx.chart_url, ctx.venue_cmp
     lines: list[str] = [
         f"## FedWatch & US Rates Daily Briefing — {now_hkt.strftime('%Y-%m-%d %H:%M HKT')}",
         "",
@@ -1685,13 +1678,15 @@ def build_markdown(
     lines: list[str] = []
     lines.extend(
         _render_executive_snapshot(
-            now_hkt=now_hkt, regime=regime, stance=stance, effr=effr,
-            t_low=plumbing.get("target_low"), t_high=plumbing.get("target_high"),
-            sofr=sofr, sofr_p99=plumbing.get("sofr_p99"), sofr_spr=plumbing.get("sofr_effr_spread_bp"),
-            rrp_bn=rrp_bn, implied_terminal=implied_terminal, peak_cum_bps=peak_cum_bps,
-            peak_label=peak_label, y2=y2, y10=y10, real10=real10, be10=be10,
-            fwd5y5y=fwd5y5y, treasury=treasury, move_data=move_data, chart_url=chart_url,
-            venue_cmp=venue_cmp,
+            FedWatchReportContext(
+                now_hkt=now_hkt, regime=regime, stance=stance, effr=effr,
+                t_low=plumbing.get("target_low"), t_high=plumbing.get("target_high"),
+                sofr=sofr, sofr_p99=plumbing.get("sofr_p99"), sofr_spr=plumbing.get("sofr_effr_spread_bp"),
+                rrp_bn=rrp_bn, implied_terminal=implied_terminal, peak_cum_bps=peak_cum_bps,
+                peak_label=peak_label, y2=y2, y10=y10, real10=real10, be10=be10,
+                fwd5y5y=fwd5y5y, treasury=treasury, move_data=move_data, chart_url=chart_url,
+                venue_cmp=venue_cmp,
+            )
         )
     )
     lines.extend(_render_fomc_section(meetings, polymarket, venue_cmp, effr))
@@ -1734,6 +1729,73 @@ def send_webhook(webhook_url: str, markdown: str) -> None:
     _common_send_webhook(webhook_url, markdown, user_agent=USER_AGENT, timeout=15, max_chars=1900)
 
 
+@dataclass(frozen=True)
+class FedWatchConfig:
+    """Runtime configuration for one FedWatch & US Rates monitor execution."""
+
+    output_path: str | None = None
+    history_path: str = ""
+    chart_path: str = ""
+    chart_url: str = ""
+    ai_credit_csv_path: str = "data/ai-credit-history.csv"
+    tauric_api_key: str = ""
+    webhook_url: str = ""
+
+
+def config_from_env(
+    *,
+    output_path: str | None = None,
+    history_path: str = "",
+    chart_path: str = "",
+    chart_url: str = "",
+    ai_credit_csv_path: str = "data/ai-credit-history.csv",
+    tauric_api_key: str | None = None,
+    webhook_url: str | None = None,
+) -> FedWatchConfig:
+    """Build FedWatchConfig from CLI flags and runtime environment variables."""
+    t_key = (
+        tauric_api_key.strip()
+        if tauric_api_key is not None
+        else os.getenv("TAURIC_API_KEY", TAURIC_API_KEY).strip()
+    )
+    hook = (
+        webhook_url.strip()
+        if webhook_url is not None
+        else os.getenv("ALERT_WEBHOOK_URL", "").strip()
+    )
+    return FedWatchConfig(
+        output_path=output_path,
+        history_path=history_path,
+        chart_path=chart_path,
+        chart_url=chart_url,
+        ai_credit_csv_path=ai_credit_csv_path,
+        tauric_api_key=t_key,
+        webhook_url=hook,
+    )
+
+
+def _collect_fedwatch_feeds(
+    cfg: FedWatchConfig,
+    now_utc: dt.datetime,
+    feed_states: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Fetch all independent FedWatch, Treasury, NY Fed, Tauric, Finviz, and news feeds concurrently."""
+    fetched, merged_states = collect_feeds_parallel(
+        {
+            "meetings": lambda fs: fetch_fomc_probabilities(max_meetings=8, feed_states=fs),
+            "polymarket": lambda fs: fetch_polymarket_fomc_odds(max_meetings=8, feed_states=fs),
+            "treasury": lambda fs: fetch_treasury_curves(now_utc, feed_states=fs),
+            "plumbing": lambda fs: fetch_nyfed_plumbing(feed_states=fs),
+            "move_data": lambda fs: fetch_tauric_move(cfg.tauric_api_key, feed_states=fs),
+            "tape": lambda fs: fetch_rates_transmission_tape(feed_states=fs),
+            "news": lambda fs: fetch_fed_news(limit=6, feed_states=fs),
+        },
+        max_workers=7,
+    )
+    feed_states.update(merged_states)
+    return fetched
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Daily Institutional FedWatch, US Rates & Liquidity Monitor")
     parser.add_argument("--output", "-o", help="Write markdown report to file")
@@ -1743,43 +1805,31 @@ def main() -> int:
     parser.add_argument("--ai-credit-csv", default="data/ai-credit-history.csv", help="Optional prior AI credit history CSV path")
     args = parser.parse_args()
 
+    cfg = config_from_env(
+        output_path=args.output,
+        history_path=args.history,
+        chart_path=args.chart,
+        chart_url=args.chart_url,
+        ai_credit_csv_path=args.ai_credit_csv,
+    )
     now_utc = dt.datetime.now(dt.timezone.utc)
     credit_stress = (
-        read_prior_credit_stress(Path(args.ai_credit_csv), ref_date=us_market_date(now_utc))
-        if args.ai_credit_csv
+        read_prior_credit_stress(Path(cfg.ai_credit_csv_path), ref_date=us_market_date(now_utc))
+        if cfg.ai_credit_csv_path
         else False
     )
     feed_states: dict[str, dict[str, Any]] = {}
-    def _wrap(fn: Any, *args: Any, **kwargs: Any) -> Any:
-        def _call() -> tuple[Any, dict[str, dict[str, Any]]]:
-            fs: dict[str, dict[str, Any]] = {}
-            return fn(*args, feed_states=fs, **kwargs), fs
-        return _call
+    fetched = _collect_fedwatch_feeds(cfg, now_utc, feed_states)
+    meetings = fetched["meetings"]
+    polymarket = fetched["polymarket"]
+    treasury = fetched["treasury"]
+    plumbing = fetched["plumbing"]
+    move_data = fetched["move_data"]
+    tape = fetched["tape"]
+    news = fetched["news"]
 
-    fetched = run_parallel(
-        {
-            "meetings": _wrap(fetch_fomc_probabilities, max_meetings=8),
-            "polymarket": _wrap(fetch_polymarket_fomc_odds, max_meetings=8),
-            "treasury": _wrap(fetch_treasury_curves, now_utc),
-            "plumbing": _wrap(fetch_nyfed_plumbing),
-            "move_data": _wrap(fetch_tauric_move, TAURIC_API_KEY),
-            "tape": _wrap(fetch_rates_transmission_tape),
-            "news": _wrap(fetch_fed_news, limit=6),
-        },
-        max_workers=7,
-    )
-    meetings, fs_meetings = fetched["meetings"]
-    polymarket, fs_polymarket = fetched["polymarket"]
-    treasury, fs_treasury = fetched["treasury"]
-    plumbing, fs_plumbing = fetched["plumbing"]
-    move_data, fs_move = fetched["move_data"]
-    tape, fs_tape = fetched["tape"]
-    news, fs_news = fetched["news"]
-    for sub_fs in (fs_meetings, fs_polymarket, fs_treasury, fs_plumbing, fs_move, fs_tape, fs_news):
-        feed_states.update(sub_fs)
-
-    if args.chart and treasury and treasury.get("series_60d"):
-        render_rates_svg(treasury["series_60d"], Path(args.chart))
+    if cfg.chart_path and treasury and treasury.get("series_60d"):
+        render_rates_svg(treasury["series_60d"], Path(cfg.chart_path))
 
     md, overlay = build_markdown(
         meetings,
@@ -1788,28 +1838,18 @@ def main() -> int:
         now_utc,
         plumbing=plumbing,
         tape=tape,
-        chart_url=args.chart_url,
+        chart_url=cfg.chart_url,
         polymarket=polymarket,
         move_data=move_data,
         feed_states=feed_states,
         credit_stress=credit_stress,
     )
 
-    if args.history and treasury:
-        update_history_csv(Path(args.history), treasury.get("series_60d", []), overlay)
+    if cfg.history_path and treasury:
+        update_history_csv(Path(cfg.history_path), treasury.get("series_60d", []), overlay)
 
-    if args.output:
-        Path(args.output).write_text(md, encoding="utf-8")
-    else:
-        print(md)
-
-    webhook_url = os.getenv("ALERT_WEBHOOK_URL", "").strip()
-    if webhook_url:
-        try:
-            send_webhook(webhook_url, md)
-        except Exception as exc:
-            print(f"[warn] Webhook delivery failed: {exc}", file=sys.stderr)
-
+    emit_report_output(md, cfg.output_path)
+    dispatch_webhook_safe(cfg.webhook_url, md, sender=send_webhook)
     return 0
 
 

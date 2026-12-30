@@ -6,12 +6,26 @@ import atexit
 import json
 import sys
 import threading
-from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor
-from typing import Any, TypeVar
+from collections.abc import Callable
+from typing import TypeVar
 
 import httpx
 from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter, wait_none
+
+from scripts.common.concurrency import run_parallel
+
+__all__ = [
+    "DEFAULT_USER_AGENT",
+    "RETRYABLE_STATUS_CODES",
+    "close_http_client",
+    "get_http_client",
+    "http_get_bytes",
+    "http_get_text",
+    "http_request",
+    "read_bounded",
+    "run_parallel",
+    "send_webhook",
+]
 
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -56,17 +70,6 @@ def close_http_client() -> None:
 atexit.register(close_http_client)
 
 
-def run_parallel(tasks: Mapping[str, Callable[[], Any]], *, max_workers: int = 6) -> dict[str, Any]:
-    """Run independent callables concurrently and return results in deterministic input key order."""
-    if not tasks:
-        return {}
-    if len(tasks) == 1 or max_workers <= 1:
-        return {k: fn() for k, fn in tasks.items()}
-    with ThreadPoolExecutor(max_workers=min(max_workers, len(tasks))) as executor:
-        futures = {k: executor.submit(fn) for k, fn in tasks.items()}
-        return {k: futures[k].result() for k in tasks}
-
-
 def _run_with_retry(
     fn: Callable[[], _T],
     *,
@@ -99,9 +102,6 @@ def read_bounded(resp: httpx.Response, max_bytes: int | None) -> bytes:
             raise ValueError(f"response exceeded {max_bytes} bytes")
         chunks.append(chunk)
     return b"".join(chunks)
-
-
-_read_bounded = read_bounded
 
 
 def http_request(

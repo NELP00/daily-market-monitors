@@ -1,4 +1,4 @@
-"""Shared pure domain helpers and HTTP, parsing, provenance, CSV, Tauric, and SVG adapters."""
+"""Shared pure domain helpers, protocols, and HTTP, parsing, provenance, CSV, RSS, Finviz, Tauric, and SVG adapters."""
 
 from __future__ import annotations
 
@@ -8,15 +8,27 @@ from scripts.common.analytics import (
     evaluate_hysteresis,
     parse_tauric_credit_ladder,
     parse_tauric_move_bars,
+    replay_hysteresis_note,
+    rms_annualized_vol,
 )
-from scripts.common.csv_history import load_csv_by_date, parse_float, upsert_csv_rows, write_csv_rows
-from scripts.common.errors import classify_fetch_error, is_http_auth_or_blocked
+from scripts.common.concurrency import collect_feeds_parallel, run_parallel
+from scripts.common.csv_history import (
+    find_prior_csv_value,
+    load_csv_by_date,
+    load_dated_csv_rows,
+    load_latest_csv_snapshot,
+    parse_float,
+    upsert_csv_rows,
+    write_csv_rows,
+)
+from scripts.common.errors import ErrorStyle, classify_fetch_error, is_http_auth_or_blocked
 from scripts.common.feed_state import (
     format_feed_provenance_rows,
     format_feed_status_badge,
     make_feed_state,
     render_feed_provenance_markdown,
 )
+from scripts.common.finviz import build_finviz_screener_url, fetch_finviz_screener_views
 from scripts.common.html_parsers import (
     extract_finviz_snapshot_cells,
     extract_html_tables,
@@ -32,7 +44,6 @@ from scripts.common.http import (
     http_get_text,
     http_request,
     read_bounded,
-    run_parallel,
     send_webhook,
 )
 from scripts.common.models import (
@@ -43,23 +54,35 @@ from scripts.common.models import (
     TauricErrorEnvelope,
     WatchlistItem,
 )
+from scripts.common.monitor_io import dispatch_webhook_safe, emit_report_output
 from scripts.common.parsing import clean_text, fmt_num, safe_median
+from scripts.common.protocols import (
+    HysteresisPolicy,
+    IssueTracker,
+    MonitorStage,
+    ReportPublisher,
+    TauricRateLimiter,
+    TauricResponseCache,
+)
+from scripts.common.rss import RssEntry, build_google_news_rss_url, parse_rss_feed
 from scripts.common.svg import render_svg_document, svg_escape
 from scripts.common.tauric import (
     TAURIC_BASE_URL,
-    TAURIC_DEFAULT_CACHE_TTL_SEC,
     TAURIC_MAX_BYTES,
-    TAURIC_RATE_LIMIT_MAX_CALLS,
-    TAURIC_RATE_LIMIT_WINDOW_SEC,
-    canonicalize_tauric_cache_key,
-    fetch_tauric_move_series,
-    format_tauric_run_stats,
-    get_tauric_run_stats,
+    TauricClient,
+    TauricRequestConfig,
     parse_tauric_http_error,
-    reset_tauric_rate_state,
-    reset_tauric_run_stats,
     tauric_http_get,
     tauric_http_post,
+)
+from scripts.common.tauric_cache import (
+    TAURIC_DEFAULT_CACHE_TTL_SEC,
+    TAURIC_NEG_CACHE_MAX_BYTES,
+    FileTauricCache,
+    canonicalize_tauric_cache_key,
+    default_cache_dir,
+    default_cache_ttl,
+    extract_tauric_error_envelope,
 )
 from scripts.common.tauric_feeds import (
     TAURIC_DEFAULT_OHLCV_LIMIT,
@@ -67,12 +90,25 @@ from scripts.common.tauric_feeds import (
     TAURIC_SECURITY_ENRICHMENT_ENDPOINTS,
     extract_options_breakdown_totals,
     fetch_tauric_credit_ladder,
+    fetch_tauric_move_series,
     fetch_tauric_ohlcv_series,
     fetch_tauric_options_bundle,
     fetch_tauric_security_enrichment,
     history_has_recent_oas,
     parse_tauric_oas_observations,
     series_calendar_delta,
+)
+from scripts.common.tauric_rate_limit import (
+    TAURIC_RATE_LIMIT_MAX_CALLS,
+    TAURIC_RATE_LIMIT_WINDOW_SEC,
+    FileBackedTauricRateLimiter,
+    default_rate_state_path,
+    empty_run_stats,
+    format_tauric_run_stats,
+    get_tauric_run_stats,
+    normalize_run_stats,
+    reset_tauric_rate_state,
+    reset_tauric_run_stats,
 )
 from scripts.common.templates import render_template
 from scripts.common.time_utils import HKT, US_EASTERN_TZ_NAME, format_hkt_timestamp, iso_date_age_days, us_market_date
@@ -84,34 +120,59 @@ __all__ = [
     "TAURIC_DEFAULT_CACHE_TTL_SEC",
     "TAURIC_DEFAULT_OHLCV_LIMIT",
     "TAURIC_MAX_BYTES",
+    "TAURIC_NEG_CACHE_MAX_BYTES",
     "TAURIC_OAS_HISTORY_COLS",
     "TAURIC_RATE_LIMIT_MAX_CALLS",
     "TAURIC_RATE_LIMIT_WINDOW_SEC",
     "TAURIC_SECURITY_ENRICHMENT_ENDPOINTS",
     "US_EASTERN_TZ_NAME",
+    "ErrorStyle",
     "FeedState",
+    "FileBackedTauricRateLimiter",
+    "FileTauricCache",
     "GloomCdsSnapshot",
+    "HysteresisPolicy",
+    "IssueTracker",
+    "MonitorStage",
     "ReportIndexEntry",
+    "ReportPublisher",
+    "RssEntry",
+    "TauricClient",
     "TauricErrorDetail",
     "TauricErrorEnvelope",
+    "TauricRateLimiter",
+    "TauricRequestConfig",
+    "TauricResponseCache",
     "WatchlistItem",
+    "build_finviz_screener_url",
+    "build_google_news_rss_url",
     "canonicalize_tauric_cache_key",
     "classify_fetch_error",
     "clean_text",
     "close_http_client",
+    "collect_feeds_parallel",
     "compute_ohlcv_core",
     "compute_percentile",
+    "default_cache_dir",
+    "default_cache_ttl",
+    "default_rate_state_path",
+    "dispatch_webhook_safe",
+    "emit_report_output",
+    "empty_run_stats",
     "evaluate_hysteresis",
     "extract_finviz_snapshot_cells",
     "extract_html_tables",
     "extract_jsonld_scripts",
     "extract_options_breakdown_totals",
+    "extract_tauric_error_envelope",
     "extract_visible_text",
+    "fetch_finviz_screener_views",
     "fetch_tauric_credit_ladder",
     "fetch_tauric_move_series",
     "fetch_tauric_ohlcv_series",
     "fetch_tauric_options_bundle",
     "fetch_tauric_security_enrichment",
+    "find_prior_csv_value",
     "fmt_num",
     "format_feed_provenance_rows",
     "format_feed_status_badge",
@@ -126,9 +187,13 @@ __all__ = [
     "is_http_auth_or_blocked",
     "iso_date_age_days",
     "load_csv_by_date",
+    "load_dated_csv_rows",
+    "load_latest_csv_snapshot",
     "make_feed_state",
+    "normalize_run_stats",
     "parse_finviz_screener_html",
     "parse_float",
+    "parse_rss_feed",
     "parse_tauric_credit_ladder",
     "parse_tauric_http_error",
     "parse_tauric_move_bars",
@@ -137,8 +202,10 @@ __all__ = [
     "render_feed_provenance_markdown",
     "render_svg_document",
     "render_template",
+    "replay_hysteresis_note",
     "reset_tauric_rate_state",
     "reset_tauric_run_stats",
+    "rms_annualized_vol",
     "run_parallel",
     "safe_median",
     "send_webhook",

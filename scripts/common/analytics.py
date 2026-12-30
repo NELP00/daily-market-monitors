@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 from scripts.common.parsing import clean_text, parse_float
+from scripts.common.protocols import HysteresisPolicy
 
 
 def compute_percentile(value: float, series: Sequence[float]) -> float | None:
@@ -15,6 +16,16 @@ def compute_percentile(value: float, series: Sequence[float]) -> float | None:
         return None
     below = sum(1 for x in series if x <= value)
     return round((below / len(series)) * 100.0, 1)
+
+
+def rms_annualized_vol(window_lrs: Sequence[float], *, decimals: int = 2) -> float | None:
+    """Compute annualized RMS volatility (%) from daily log returns."""
+    if not window_lrs:
+        return None
+    return round(
+        math.sqrt(sum(r * r for r in window_lrs) / len(window_lrs)) * math.sqrt(252.0) * 100.0,
+        decimals,
+    )
 
 
 def compute_ohlcv_core(
@@ -54,13 +65,8 @@ def compute_ohlcv_core(
         if o1 is not None and o1 > 0:
             gap_lrs.append(math.log(o1 / c0))
 
-    def _rms_ann(window_lrs: list[float]) -> float | None:
-        if not window_lrs:
-            return None
-        return round(
-            math.sqrt(sum(r * r for r in window_lrs) / len(window_lrs)) * math.sqrt(252.0) * 100.0,
-            rv_decimals,
-        )
+    def _rms_ann(window_lrs: Sequence[float]) -> float | None:
+        return rms_annualized_vol(window_lrs, decimals=rv_decimals)
 
     all_lrs = [x[2] for x in log_rets]
     rv_5d = _rms_ann(all_lrs[-5:]) if len(all_lrs) >= 5 else None
@@ -326,4 +332,59 @@ def evaluate_hysteresis(
         "freeze_adds": False,
         "streak": streak,
     }
+
+
+def replay_hysteresis_note(
+    prior_rows: Sequence[Mapping[str, Any]] | None,
+    *,
+    session_date: str,
+    current_directive: str,
+    current_score: float | None,
+    rank_fn: Callable[[str], int | None],
+    policy: HysteresisPolicy,
+    fast_derisk: bool = False,
+    suppress_freeze_suffix: bool = False,
+    unavailable: bool = False,
+) -> str:
+    """Replay prior CSV rows against a HysteresisPolicy and return a formatted banner note."""
+    if not prior_rows:
+        return ""
+    cutoff_date = session_date.strip()[:10]
+    entries: list[tuple[str, int, float | None]] = []
+    for row in prior_rows:
+        if not isinstance(row, Mapping):
+            continue
+        raw_date = ""
+        for col in policy.date_cols:
+            cand = str(row.get(col) or "").strip()[:10]
+            if cand:
+                raw_date = cand
+                break
+        if not raw_date or (cutoff_date and raw_date >= cutoff_date):
+            continue
+        rk = rank_fn(str(row.get(policy.directive_col) or ""))
+        if rk is None:
+            continue
+        entries.append((raw_date, rk, parse_float(row.get(policy.score_col))))
+    entries.sort(key=lambda x: x[0])
+
+    cur_rk = rank_fn(current_directive)
+    if cur_rk is not None:
+        hy = evaluate_hysteresis(
+            entries,
+            cur_rk,
+            current_score,
+            band_cutoff=policy.band_cutoffs.get(cur_rk),
+            band_cutoffs=policy.band_cutoffs,
+            fast_derisk=fast_derisk,
+            confirm_sessions=policy.confirm_sessions,
+        )
+        note = f"`{hy['status']}`"
+        if hy.get("freeze_adds") and not suppress_freeze_suffix:
+            note += policy.freeze_suffix
+        return note
+    if unavailable and policy.unavailable_note:
+        return policy.unavailable_note
+    return ""
+
 

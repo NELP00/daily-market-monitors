@@ -18,7 +18,26 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from scripts.common.models import WatchlistItem
+from scripts.common.protocols import ReportPublisher
+from scripts.ops.github_issues import (
+    append_step_summary,
+    load_open_issues_map,
+    make_cached_issue_resolver,
+)
 from scripts.ops.publish_report import publish_report
+
+StockMonitorRunner = Callable[..., str]
+
+__all__ = [
+    "StockMonitorRunner",
+    "build_stock_monitor_env",
+    "load_open_issues_map",
+    "load_watchlist",
+    "main",
+    "make_cached_issue_resolver",
+    "run_ticker_pipeline",
+    "select_watchlist_targets",
+]
 
 
 def load_watchlist(watchlist_path: Path) -> list[dict[str, object]]:
@@ -52,56 +71,6 @@ def build_stock_monitor_env(
     env["SEC_CIK"] = cik
     env["NEWS_LOOKBACK_HOURS"] = "36"
     return env
-
-
-def load_open_issues_map(
-    env: dict[str, str],
-    *,
-    check_output: Callable[..., str] = subprocess.check_output,
-) -> dict[str, str]:
-    """Fetch open GitHub Issues once and map exact title -> lowest open issue number string."""
-    issues_raw = check_output(
-        ["gh", "issue", "list", "--state", "open", "--limit", "100", "--json", "number,title"],
-        env=env,
-        text=True,
-    )
-    issues = json.loads(issues_raw)
-    mapping: dict[str, int] = {}
-    for issue in issues:
-        title = str(issue.get("title") or "")
-        num = int(issue["number"])
-        if title and (title not in mapping or num < mapping[title]):
-            mapping[title] = num
-    return {title: str(num) for title, num in mapping.items()}
-
-
-def make_cached_issue_resolver(
-    open_issues: dict[str, str],
-    *,
-    check_output: Callable[..., str] = subprocess.check_output,
-) -> Callable[[str, str, dict[str, str]], str]:
-    """Return an issue resolver backed by a single pre-fetched open-issues map."""
-
-    def _resolve(ticker: str, company: str, env: dict[str, str]) -> str:
-        issue_title = f"{ticker} Daily News & Catalyst Monitor"
-        if issue_title in open_issues:
-            return open_issues[issue_title]
-
-        body = (
-            f"Automated daily briefing thread for **{ticker} ({company})** "
-            "price, positioning, options flow, sentiment, SEC EDGAR filings, and news catalysts. "
-            "Subscribe to this issue to receive daily notifications at 6:45 AM HKT."
-        )
-        url = check_output(
-            ["gh", "issue", "create", "--title", issue_title, "--body", body],
-            env=env,
-            text=True,
-        ).strip()
-        issue_num = url.rstrip("/").split("/")[-1]
-        open_issues[issue_title] = issue_num
-        return issue_num
-
-    return _resolve
 
 
 def _find_or_create_issue(
@@ -154,8 +123,8 @@ def run_ticker_pipeline(
     base_env: dict[str, str] | None = None,
     runner: Callable[..., Any] = subprocess.run,
     issue_resolver: Callable[[str, str, dict[str, str]], str] = _find_or_create_issue,
-    monitor_runner: Callable[..., str] | None = None,
-    publisher: Callable[..., Any] | None = publish_report,
+    monitor_runner: StockMonitorRunner | None = None,
+    publisher: ReportPublisher | None = publish_report,
 ) -> str:
     """Run monitor_stock in-process, post the rolling GitHub Issue comment, and publish one ticker report."""
     ticker = str(item.get("ticker", "")).strip().upper()
@@ -168,10 +137,9 @@ def run_ticker_pipeline(
     active_monitor = monitor_runner if monitor_runner is not None else _run_stock_monitor_in_process
     active_monitor(item, out_file=out_file, history_csv=history_csv, env=env)
 
+    digest_path = Path(out_file)
     if summary_path:
-        digest_text = Path(out_file).read_text(encoding="utf-8")
-        with open(summary_path, "a", encoding="utf-8") as sf:
-            sf.write(digest_text + "\n")
+        append_step_summary(summary_path, digest_path)
 
     issue_num = issue_resolver(ticker, company, env)
     runner(
@@ -182,7 +150,7 @@ def run_ticker_pipeline(
     if publisher is not None:
         publisher(
             ticker.lower(),
-            Path(out_file),
+            digest_path,
             issue_number=int(issue_num),
             repo=repo,
         )
