@@ -9,8 +9,9 @@ Use this skill when adding a new daily market monitor, modifying an existing `sc
 ## Architecture Contract
 
 1. **Shared `scripts/common/` Layer & Locked `uv` Allowlist**
-   - Reuse `scripts/common/` (`protocols.py`, `analytics.py`, `http.py`, `concurrency.py`, `feed_state.py`, `tauric.py`, `tauric_rate_limit.py`, `tauric_cache.py`, `tauric_feeds.py`, `html_parsers.py`, `finviz.py`, `rss.py`, `models.py`, `templates.py`, `csv_history.py`, `monitor_io.py`, `svg.py`) rather than duplicating HTTP/retry, concurrency, HTML/RSS/Finviz parsing, hysteresis replay, provenance, or report/webhook I/O inside `scripts/monitors/monitor_*.py`.
-   - `scripts/ops/verify_gates.py` enforces Layer 0 purity (no HTTP/BS4/Jinja2/L1–L3 imports) and forbids Layer 1 outward imports into `scripts.monitors`/`scripts.ops` via `ast.parse`.
+   - Put **provider-neutral per-data-kind analysis** (typed canonical inputs, summary math, regime cutoffs/enums under Option A) in `scripts/common/core_analysis/<kind>.py` (Layer 0, zero vendor tokens or raw payload parsing). Put vendor-specific payload parsing, unit conversions, error schemas, and transport ports in Layer 1 (`tauric_feeds.py`, `tauric_schemas.py`, `tauric_ports.py`, `gloom.py`, `ohlcv_adapters.py`, etc.), and keep monitor-specific Markdown narrative wording in Layer 2.
+   - Reuse `scripts/common/` (`core_analysis/`, `protocols.py`, `analytics.py`, `http.py`, `concurrency.py`, `feed_state.py`, `tauric.py`, `tauric_ports.py`, `tauric_schemas.py`, `tauric_rate_limit.py`, `tauric_cache.py`, `tauric_feeds.py`, `gloom.py`, `ohlcv_adapters.py`, `html_parsers.py`, `finviz.py`, `rss.py`, `models.py`, `templates.py`, `csv_history.py`, `monitor_io.py`, `svg.py`) rather than duplicating HTTP/retry, concurrency, HTML/RSS/Finviz parsing, hysteresis replay, provenance, or report/webhook I/O inside `scripts/monitors/monitor_*.py`.
+   - `scripts/ops/verify_gates.py` enforces Layer 0 purity (no HTTP/BS4/Jinja2/`subprocess`/`socket`/`http.client`/L1–L3 imports and zero provider tokens via `INV-CA-9`), forbids Layer 1 outward imports into `scripts.monitors`/`scripts.ops`, and requires every `scripts/common/` module to be classified in `LAYER0_MODULES`, `core_analysis/`, or `LAYER1_ADAPTER_MODULES` (`INV-CA-10`) via `ast.parse`.
    - Only imports from Python 3.12 stdlib, `scripts.*`, and `[project].dependencies` in `pyproject.toml` (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`) locked in `uv.lock` are allowed. `scripts/ops/verify_gates.py` must stay **stdlib-only**.
    - Never add raw `pip install` steps to workflows; use `./.github/actions/setup-monitor-env` (`astral-sh/setup-uv@v5` + `uv sync --frozen --no-dev`) and `uv run --no-sync python`.
 
@@ -40,7 +41,7 @@ Run the executable gates first; they cover most boxes below mechanically:
 
 ```bash
 uv sync --frozen
-uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/ops/*.py
+uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/common/core_analysis/*.py scripts/ops/*.py
 uv run ruff check scripts tests
 uv run mypy scripts/common scripts/ops
 uv run pytest -v

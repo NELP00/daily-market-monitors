@@ -76,12 +76,12 @@ free-market-data-sources ─▶ market-monitor-dev ───▶ institutional-re
 | **Parallel** | [`swarm-repo-workflow`](./.agents/skills/swarm-repo-workflow/SKILL.md) | File-ownership boundaries and handoff gates for parallel `/swarm` agent runs across `scripts/`, `web/`, and `docs/`. |
 
 - **Dependency Policy Invariants:** Locked Python 3.12 allowlist via `pyproject.toml` + `uv.lock` (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`) for `scripts/` (`scripts/ops/verify_gates.py` remains stdlib-only); Node.js 22 built-ins only (`web/`).
-- **Specifications Index:** Full index in [`docs/README.md`](./docs/README.md) — covering [PM Decision Framework (`v1.3`)](./docs/specs/pm-decision-framework.md), [`architecture/clean-architecture-and-code-standards.md`](./docs/architecture/clean-architecture-and-code-standards.md) (`v1.3`), [`architecture/workflow-loops-and-architecture-spec.md`](./docs/architecture/workflow-loops-and-architecture-spec.md) (`v1.5`), [AI Credit (`v4.1`)](./docs/specs/ai-credit/architecture-provenance.md), [Positioning (`v4.1`)](./docs/specs/positioning/architecture-provenance.md), and [Stocks Watchlist (`v4.1`)](./docs/specs/stock/architecture-provenance.md).
+- **Specifications Index:** Full index in [`docs/README.md`](./docs/README.md) — covering [PM Decision Framework (`v1.3`)](./docs/specs/pm-decision-framework.md), [`architecture/clean-architecture-and-code-standards.md`](./docs/architecture/clean-architecture-and-code-standards.md) (`v1.4`), [`architecture/workflow-loops-and-architecture-spec.md`](./docs/architecture/workflow-loops-and-architecture-spec.md) (`v1.6`), [AI Credit (`v4.1`)](./docs/specs/ai-credit/architecture-provenance.md), [Positioning (`v4.1`)](./docs/specs/positioning/architecture-provenance.md), and [Stocks Watchlist (`v4.1`)](./docs/specs/stock/architecture-provenance.md).
 
 ```bash
 # Full verification (also runs in CI: .github/workflows/ci.yml)
 uv sync --frozen
-uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/ops/*.py
+uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/common/core_analysis/*.py scripts/ops/*.py
 uv run ruff check scripts tests
 uv run mypy scripts/common scripts/ops
 uv run pytest -v

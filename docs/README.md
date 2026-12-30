@@ -6,8 +6,8 @@ Normative architecture docs and domain-level institutional specifications for **
 
 | Document | Scope |
 | :--- | :--- |
-| [`clean-architecture-and-code-standards.md`](./architecture/clean-architecture-and-code-standards.md) | 4-layer architecture w/ selective ports (`v1.3`, L0–L3), provider-neutral `core_analysis/` target (Option A), SOLID matrix, Layer 0+1 AST purity, `ADR-01..05`, `INV-CA-1..10` & peer-review checklist |
-| [`workflow-loops-and-architecture-spec.md`](./architecture/workflow-loops-and-architecture-spec.md) | Daily 5-wave polymorphic DAG (`v1.5`), layered `scripts/common/` runtime adapters, 27-file typed shared/ops layer, 10 `GateSpec` CI gates, FMEA & traceability |
+| [`clean-architecture-and-code-standards.md`](./architecture/clean-architecture-and-code-standards.md) | 4-layer architecture w/ selective ports (`v1.4`, L0–L3), enforced provider-neutral `core_analysis/` (Option A), SOLID matrix, Layer 0+1 AST purity, `ADR-01..05`, `INV-CA-1..10` & 38-file typed peer-review checklist |
+| [`workflow-loops-and-architecture-spec.md`](./architecture/workflow-loops-and-architecture-spec.md) | Daily 5-wave polymorphic DAG (`v1.6`), layered `scripts/common/` runtime adapters, 38-file typed shared/ops layer, 10 `GateSpec` CI gates (`INV-CA-9`/`10`), FMEA & traceability |
 | [`open-source-companion-stack-proposal.md`](./architecture/open-source-companion-stack-proposal.md) | Peer-review RFC *(non-normative)*: Tier 1–3 open-source companion tools (`edgartools`, `ib_async`, `skfolio`, `OpenBB V5`, `QuantStats`, `TradingAgents`, `FinRobot`, `qlib`, `LEAN`), rejected HFT/crypto repos, isolation diagram & sign-off checklist |
 
 ## Portfolio-Level PM & Trader Decision Governance

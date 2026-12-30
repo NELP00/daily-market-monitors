@@ -1,9 +1,9 @@
 # Workflow Loops, Shared Architecture & Dependency Governance Specification
 
-**Document Version:** `1.5`  
+**Document Version:** `1.6`  
 **Effective Date:** `2026-12-30`  
 **Status:** Normative operational and architectural specification for the automated daily monitor loop, runtime HTTP/retry/provenance pipeline, and developer/CI quality-gate loop  
-**Companion Architecture Spec:** [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) *(4-layer Clean Architecture, SOLID compliance, AST Layer 0+1 purity, ADRs, and Clean Code standards)*  
+**Companion Architecture Spec:** [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) *(4-layer architecture w/ selective ports, provider-neutral `core_analysis/`, SOLID compliance, AST Layer 0+1 purity, ADRs, and Clean Code standards)*  
 **Primary Entry Points:**
 - Composite Actions: [`.github/actions/setup-monitor-env/action.yml`](../../.github/actions/setup-monitor-env/action.yml), [`.github/actions/publish-monitor-issue/action.yml`](../../.github/actions/publish-monitor-issue/action.yml), [`.github/actions/commit-monitor-data/action.yml`](../../.github/actions/commit-monitor-data/action.yml)
 - Workflows: [`.github/workflows/daily-monitors-dag.yml`](../../.github/workflows/daily-monitors-dag.yml) *(unified scheduled 5-wave DAG)*; manual `workflow_dispatch`-only: [`.github/workflows/gpu-rent-daily-monitor.yml`](../../.github/workflows/gpu-rent-daily-monitor.yml), [`.github/workflows/fedwatch-daily-monitor.yml`](../../.github/workflows/fedwatch-daily-monitor.yml), [`.github/workflows/ai-credit-daily-monitor.yml`](../../.github/workflows/ai-credit-daily-monitor.yml), [`.github/workflows/positioning-daily-monitor.yml`](../../.github/workflows/positioning-daily-monitor.yml), [`.github/workflows/cybersecurity-daily-monitor.yml`](../../.github/workflows/cybersecurity-daily-monitor.yml), [`.github/workflows/stocks-daily-monitor.yml`](../../.github/workflows/stocks-daily-monitor.yml); CI: [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)
@@ -243,9 +243,9 @@ See [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-s
 - **Jobs:**
   - `python-and-web` (`ubuntu-latest`, `astral-sh/setup-uv@v5` cached Python `3.12`, Node `22`):
     1. `uv sync --frozen` (installs runtime + dev groups strictly matching `uv.lock`)
-    2. `uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/ops/*.py`
+    2. `uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/common/core_analysis/*.py scripts/ops/*.py`
     3. `uv run ruff check scripts tests` (`select = ["E4", "E7", "E9", "F", "I", "B"]`, `target-version = "py312"`, `line-length = 120`, `E402` allowed only on standalone `sys.path`-guarded entrypoints)
-    4. `uv run mypy scripts/common scripts/ops` *(shared/ops typing scope across all **27** files with `check_untyped_defs = true` and `warn_unused_ignores = true` — not full `--strict`; legacy multi-thousand-line monitor scripts are excluded from blocking `mypy` until incrementally annotated)*
+    4. `uv run mypy scripts/common scripts/ops` *(shared/ops typing scope across all **38** files with `check_untyped_defs = true` and `warn_unused_ignores = true` — not full `--strict`; legacy multi-thousand-line monitor scripts are excluded from blocking `mypy` until incrementally annotated)*
     5. `uv run pytest -v` (`testpaths = ["tests/python"]`, `pythonpath = ["."]`)
     6. `python3 scripts/ops/verify_gates.py` *(invoked on **stock** system `python3`, proving the gate runner stays 100% stdlib-only)*
     7. `node --check web/server.js && node --check web/app.js && node tests/web/check_summary_contract.js && node tests/web/test_portfolio_reconciliation.js`
@@ -265,7 +265,7 @@ All 10 gates are registered as uniform `GateSpec(name, check)` entries invoked w
 | `skills-catalog` | Every `.agents/skills/*/SKILL.md` has valid frontmatter and is listed in `AGENTS.md` + `README.md`; no dangling skill refs. | `parse_frontmatter` |
 | `brief-hubs` | Every id in `web/server.js` `hubDefs` corresponds to a published `data/reports/<id>.md`. | `hubDefs` regex vs `data/reports/*.md` |
 | `agents-md` | Every repo path cited in backticks in `AGENTS.md` exists, and every verification command in Section 4 runs in `.github/workflows/ci.yml`. | Path existence + substring match vs `ci.yml` |
-| `architecture-and-docs` | Layer 0 domain purity (`protocols.py` included — no forbidden external or outward L1–L3 imports via `ast.parse`), Layer 1 inward rule (no outward `scripts.monitors` / `scripts.ops` imports), relative link integrity across `docs/**/*.md` (fenced code blocks ignored), every `monitor_*.py` has `docs/specs/<slug>/*.md`, every `docs/architecture/*.md` & `docs/specs/**/*.md` linked from `docs/README.md`, zero stale stdlib-only claims in `docs/specs/`. | `ast.parse` (`_layer0_import_violations`, `_layer1_import_violations`) + `FENCED_CODE_RE` + `MD_LINK_RE` + `STALE_STDLIB_CLAIM_RE` |
+| `architecture-and-docs` | Layer 0 domain purity (`core_analysis/*.py` + `LAYER0_MODULES` — zero forbidden external/system adapters `httpx`/`tenacity`/`bs4`/`jinja2`/`urllib`/`requests`/`subprocess`/`socket`/`http.client` or L1–L3 imports, zero provider tokens in filenames/identifiers/docstrings via `INV-CA-9`), Layer 1 inward rule (no outward `scripts.monitors` / `scripts.ops` imports), exhaustive `scripts/common/` module classification (`INV-CA-10`), relative link integrity across `docs/**/*.md` (fenced code blocks ignored), every `monitor_*.py` has `docs/specs/<slug>/*.md`, every `docs/architecture/*.md` & `docs/specs/**/*.md` linked from `docs/README.md`, zero stale stdlib-only claims in `docs/specs/`. | `ast.parse` (`_layer0_import_violations`, `_layer0_provider_token_violations`, `_layer1_import_violations`) + `FENCED_CODE_RE` + `MD_LINK_RE` + `STALE_STDLIB_CLAIM_RE` |
 
 ### 4.3 Dependency Allowlist Governance Procedure
 

@@ -1,6 +1,6 @@
 # Clean Architecture & Code Standards Specification
 
-**Document Version:** `1.3`  
+**Document Version:** `1.4`  
 **Effective Date:** `2026-12-30`  
 **Status:** Normative architecture & coding standard for `scripts/` (`common/`, `monitors/`, `ops/`, `templates/`)  
 **Companion Architecture Spec:** [`workflow-loops-and-architecture-spec.md`](./workflow-loops-and-architecture-spec.md)  
@@ -15,6 +15,7 @@ The Python codebase under `scripts/` follows a **layered architecture with selec
 ```mermaid
 flowchart TB
     subgraph L3["Layer 3 — Ops & CI Entrypoints (scripts/ops/)"]
+        OPS0["protocols.py (IssueTracker, ReportPublisher, MonitorStage)"]
         OPS1["publish_report.py"]
         OPS2["github_issues.py (GitHubIssueTracker)"]
         OPS3["run_stocks_watchlist.py (StockMonitorRunner)"]
@@ -35,12 +36,12 @@ flowchart TB
     subgraph L1["Layer 1 — Infrastructure & Presentation Adapters (scripts/common/ + templates/)"]
         A1["http.py (httpx + tenacity)"]
         A2["concurrency.py (run_parallel, collect_feeds_parallel)"]
-        A3["tauric.py (TauricClient + TauricRequestConfig)"]
+        A3["tauric.py / tauric_ports.py / tauric_schemas.py"]
         A4["tauric_rate_limit.py (flock limiter & stats)"]
         A5["tauric_cache.py (positive & terminal-404 cache)"]
         A6["tauric_feeds.py (shared Tauric datasets)"]
-        A7["errors.py (ErrorStyle registry)"]
-        A8["feed_state.py (provenance table)"]
+        A7["gloom.py & ohlcv_adapters.py (vendor/raw adapters)"]
+        A8["errors.py & feed_state.py (provenance table)"]
         A9["html_parsers.py (BeautifulSoup4)"]
         A10["finviz.py & rss.py (screener & RSS adapters)"]
         A11["csv_history.py (CSV I/O, snapshots & WoW)"]
@@ -49,13 +50,13 @@ flowchart TB
         TPL["scripts/templates/*.j2"]
     end
 
-    subgraph L0["Layer 0 — Pure Domain Core (scripts/common/, zero I/O)"]
-        D1["models.py (Pydantic v2 schemas)"]
-        D2["protocols.py (segregated Protocols + HysteresisPolicy)"]
+    subgraph L0["Layer 0 — Pure Provider-Neutral Domain Core (scripts/common/, zero I/O)"]
+        D1["models.py (FeedState, WatchlistItem, ReportIndexEntry)"]
+        D2["protocols.py (HysteresisPolicy)"]
         D3["time_utils.py (HKT & DST US Eastern)"]
         D4["parsing.py (clean_text, finite parse_float)"]
-        D5["analytics.py (OHLCV, rms_annualized_vol, hysteresis)"]
-        D6["core_analysis/ (target Phases 2–5: per-data-kind analysis)"]
+        D5["analytics.py (hysteresis policy evaluation)"]
+        D6["core_analysis/ (stats, move, credit_oas, ohlcv, cds)"]
     end
 
     L3 --> L2
@@ -67,26 +68,24 @@ flowchart TB
     A13 --> TPL
 ```
 
-> **Inward Rule (Enforced by AST Gate):** Layer 0 modules (`models.py`, `time_utils.py`, `parsing.py`, `analytics.py`, `protocols.py`, and `scripts/common/core_analysis/*.py` from Phase 2) **MUST NOT** import `httpx`, `tenacity`, `bs4`, `jinja2`, `urllib`, `requests` (plus `subprocess`, `socket`, `http.client` in Phase 6), any Layer 1 adapter module, `scripts.monitors`, or `scripts.ops` (`_layer0_import_violations`). All Layer 1 adapter modules **MUST NOT** import outward into `scripts.monitors` or `scripts.ops` (`_layer1_import_violations`, absolute or relative). Checked automatically on every run of `python3 scripts/ops/verify_gates.py` via `ast.parse`.
+> **Inward & Provider-Neutrality Rules (Enforced by AST Gate):** Layer 0 modules (`models.py`, `time_utils.py`, `parsing.py`, `analytics.py`, `protocols.py`, and `scripts/common/core_analysis/*.py`) **MUST NOT** import `httpx`, `tenacity`, `bs4`, `jinja2`, `urllib`, `requests`, `subprocess`, `socket`, `http.client`, any Layer 1 adapter module, `scripts.monitors`, or `scripts.ops` (`_layer0_import_violations`), and **MUST NOT** contain provider tokens in module names, identifiers, or docstrings (`_layer0_provider_token_violations`, `INV-CA-9`). All Layer 1 adapter modules **MUST NOT** import outward into `scripts.monitors` or `scripts.ops` (`_layer1_import_violations`, absolute or relative), and every `scripts/common/**/*.py` file (except root `__init__.py`) **MUST** be explicitly classified (`INV-CA-10`). Checked automatically on every run of `python3 scripts/ops/verify_gates.py` via `ast.parse`.
 
-### 1.1 Provider-Neutral Layer 0 per Data Kind (Option A — Target Standard)
+### 1.1 Provider-Neutral Layer 0 per Data Kind (Option A — Enforced Standard)
 
 As additional data kinds and distributors are onboarded, **Layer 0 stays completely independent of data providers**:
 
 1. **Per-kind analysis modules (`scripts/common/core_analysis/`):** Each data kind gets a cohesive, provider-free module holding canonical typed inputs, summary math, series identifier constant, and regime cutoffs/enum:
-   - `scripts/common/core_analysis/__init__.py` — docstring-only package marker (no eager imports).
-   - `scripts/common/core_analysis/stats.py` — generic pure time-series helpers (`calendar_delta`, `compute_percentile`, `rms_annualized_vol`).
-   - `scripts/common/core_analysis/move.py` *(Phase 2)* — `MOVE_SERIES_ID = "ice_bofa_move"`, `MoveObservation`, `MoveRegime` (`CONTAINED` `<85` · `MODERATE` `85–100` · `ELEVATED` `100–120` · `ACUTE` `≥120`), `classify_move_regime`, `MoveSummary`, `summarize_move`.
-   - `scripts/common/core_analysis/credit_oas.py` *(Phase 3)* — `CREDIT_OAS_SERIES_PREFIX = "ice_bofa_oas"`, `CreditLadder` (always bps), `compute_ladder_spreads(ladder, decimals)`, `CreditRegime` (`TAIL_DECOMPRESSION` · `BROAD_HY_WIDENING` · `ORDERLY`), `classify_credit_regime`.
-   - `scripts/common/core_analysis/ohlcv.py` *(Phase 4)* — typed `OhlcvBar` and `compute_ohlcv_core(bars, *, rv_decimals)`.
-   - `scripts/common/core_analysis/cds.py` *(Phase 5)* — provider-neutral `CdsObservation`.
+   - [`scripts/common/core_analysis/__init__.py`](../../scripts/common/core_analysis/__init__.py) — docstring-only package marker (no eager imports).
+   - [`scripts/common/core_analysis/stats.py`](../../scripts/common/core_analysis/stats.py) — generic pure time-series helpers (`calendar_delta`, `compute_percentile`, `rms_annualized_vol`, `history_has_recent_values`).
+   - [`scripts/common/core_analysis/move.py`](../../scripts/common/core_analysis/move.py) — `MOVE_SERIES_ID = "ice_bofa_move"`, `MoveObservation`, `MoveRegime` (`CONTAINED` `<85` · `MODERATE` `85–100` · `ELEVATED` `100–120` · `ACUTE` `≥120`), `classify_move_regime`, `MoveSummary`, `summarize_move`.
+   - [`scripts/common/core_analysis/credit_oas.py`](../../scripts/common/core_analysis/credit_oas.py) — `CREDIT_OAS_SERIES_PREFIX = "ice_bofa_oas"`, `CreditLadder` (always bps), `compute_ladder_spreads(ladder, decimals)`, `CreditRegime` (`TAIL_DECOMPRESSION` · `BROAD_HY_WIDENING` · `ORDERLY`), `classify_credit_regime`.
+   - [`scripts/common/core_analysis/ohlcv.py`](../../scripts/common/core_analysis/ohlcv.py) — typed `OhlcvBar` and `compute_ohlcv_core(bars, *, rv_decimals)`.
+   - [`scripts/common/core_analysis/cds.py`](../../scripts/common/core_analysis/cds.py) — provider-neutral `CdsObservation`.
 2. **Option A — Cutoffs vs. Narrative Ownership:** Layer 0 owns numeric regime **cutoffs** and returns a canonical regime enum. Layer 2 monitors map each enum member to monitor-specific Markdown narrative wording; monitors **MUST NOT** re-encode regime cutoff ladders inline once a kind is migrated.
-3. **Per-provider Layer 1 adapters:** Payload parsing, field naming, unit conversions (e.g. `% pts × 100 → bps`), string token cleanup (`"$"`, `"%"`, `","`), `"series:"` prefix stripping, error envelopes, and transport ports live in Layer 1 (`tauric_feeds.py`, `tauric_schemas.py`, `tauric_ports.py`, `gloom.py`, etc.).
+3. **Per-provider Layer 1 adapters:** Payload parsing, field naming, unit conversions (e.g. `% pts × 100 → bps`), string token cleanup (`"$"`, `"%"`, `","`), `"series:"` prefix stripping, error envelopes, and transport ports live in Layer 1 ([`tauric_feeds.py`](../../scripts/common/tauric_feeds.py), [`tauric_schemas.py`](../../scripts/common/tauric_schemas.py), [`tauric_ports.py`](../../scripts/common/tauric_ports.py), [`gloom.py`](../../scripts/common/gloom.py), [`ohlcv_adapters.py`](../../scripts/common/ohlcv_adapters.py), etc.).
 4. **Distributor vs. Proxy Rule:** Automatic fallback is permitted **only** across distributors of the **same canonical `series_id`** (e.g. two vendors serving the ICE BofA MOVE Index). Market proxies (e.g. `TLT` realized vol used in place of `MOVE`) **MUST** remain explicit, separately labelled fallbacks in Layer 2 — never disguised as the same series inside Layer 1.
 5. **Open Analysis Decision (D3 — intentionally deferred):** Two different `MOVE` 1W change definitions coexist today and are preserved verbatim as separate named fields (`chg_1w_bars` = 5-bar delta rounded 2 dp in `fedwatch`/`positioning`; `chg_1w_calendar` = 5–10-day calendar window rounded 1 dp in `ai-credit`) until an explicit analysis review unifies them.
-6. **Non-domain Layer 0 cleanup (Phase 5 target):** Move `TauricErrorDetail` / `TauricErrorEnvelope` to `scripts/common/tauric_schemas.py` (L1), `TauricRateLimiter` / `TauricResponseCache` to `scripts/common/tauric_ports.py` (L1), `IssueTracker` / `ReportPublisher` / `MonitorStage` to `scripts/ops/protocols.py` (L3, typing `MonitorStage.run(wave, ctx: DagExecutionContext)` under `TYPE_CHECKING`), and split `GloomCdsSnapshot` into `core_analysis/cds.py` (`CdsObservation`) + `scripts/common/gloom.py` (L1 validation/adapter). `HysteresisPolicy` stays in Layer 0.
-
-*Note on current migration state:* Phases 2–5 are complete — Layer 0 (`core_analysis/{stats,move,credit_oas,ohlcv,cds}.py`, `models.py`, `protocols.py`, `time_utils.py`, `parsing.py`, `analytics.py`) contains zero provider tokens, raw payload parsers, or ops orchestration protocols. Phase 6 enforces this permanently in `verify_gates.py`.
+6. **Clean Layer Boundaries for Non-Domain Ports & Schemas:** `TauricErrorDetail` / `TauricErrorEnvelope` live in [`scripts/common/tauric_schemas.py`](../../scripts/common/tauric_schemas.py) (L1), `TauricRateLimiter` / `TauricResponseCache` live in [`scripts/common/tauric_ports.py`](../../scripts/common/tauric_ports.py) (L1), `IssueTracker` / `ReportPublisher` / `MonitorStage` live in [`scripts/ops/protocols.py`](../../scripts/ops/protocols.py) (L3, typing `MonitorStage.run(wave, ctx: DagExecutionContext)` under `TYPE_CHECKING`), and `GloomCdsSnapshot` lives in [`scripts/common/gloom.py`](../../scripts/common/gloom.py) (L1) converting to L0 `CdsObservation`. `HysteresisPolicy` stays in Layer 0 [`protocols.py`](../../scripts/common/protocols.py).
 
 ---
 
@@ -144,7 +143,7 @@ All shared L0/L1 symbols are also re-exported from [`scripts/common/__init__.py`
 | **S — Single Responsibility** | Transport, pacing, caching, concurrency, RSS, Finviz multi-view fetch, report/webhook I/O, and GitHub Issue tracking each live in a single focused module; oversized monitor functions are decomposed into cohesive builders (`evaluate_credit_scorecard` 5 pillar helpers, `_render_stock_snapshot_table` 5 row builders, `_render_stock_peer_table` / `_render_stock_cross_monitor_section`). | `tauric_rate_limit.py`, `tauric_cache.py`, `concurrency.py`, `rss.py`, `finviz.py`, `monitor_io.py`, `github_issues.py`, `monitor_ai_credit.py`, `monitor_stock.py` |
 | **O — Open / Closed** | New error styles, DAG stages, CI gates, and monitor hysteresis scales register declaratively without editing core dispatch loops. | `ErrorStyle` / `_STYLE_HANDLERS` in `errors.py`, `MonitorStage` registry in `run_daily_dag.py`, `GateSpec` tuple in `verify_gates.py`, `HysteresisPolicy` + `replay_hysteresis_note` in `analytics.py` |
 | **L — Liskov Substitution** | Shared persistence and orchestration contracts accept covariant `Sequence`/`Mapping` inputs and uniform call signatures so stubs and production implementations are drop-in interchangeable. | `Sequence[str]` / `Sequence[Mapping[str, Any]]` in `csv_history.py`, uniform `GateSpec.check(GateContext)`, uniform `MonitorStage.run(wave, ctx)` |
-| **I — Interface Segregation** | Wide implicit module coupling is replaced with narrow `@runtime_checkable` protocols and cohesive frozen parameter objects (`*Config`, `*ReportContext`, `CreditScorecardInputs`, `StockSnapshotContext`) so callers depend only on what they use. | `scripts/common/protocols.py` (`TauricRateLimiter`, `TauricResponseCache`, `IssueTracker`, `ReportPublisher`, `MonitorStage`), monitor config/context dataclasses |
+| **I — Interface Segregation** | Wide implicit module coupling is replaced with narrow `@runtime_checkable` protocols in their owning layer (`tauric_ports.py` in L1, `scripts/ops/protocols.py` in L3) and cohesive frozen parameter objects (`*Config`, `*ReportContext`, `*Deps`, `CreditScorecardInputs`, `StockSnapshotContext`) so callers depend only on what they use. | `scripts/common/tauric_ports.py` (`TauricRateLimiter`, `TauricResponseCache`), `scripts/ops/protocols.py` (`IssueTracker`, `ReportPublisher`, `MonitorStage`), monitor config/context dataclasses |
 | **D — Dependency Inversion** | High-level clients, fetchers, and orchestrators depend on protocols/callables rather than concrete globals, disk paths, or `subprocess`. | `TauricClient` injecting `TauricRateLimiter` / `TauricResponseCache`, `fetch_finviz_screener_views` injecting `fetch_html` / `sleep_fn`, `DagExecutionContext` injecting `IssueTracker` / `ReportPublisher`, `run_stocks_watchlist` injecting `StockMonitorRunner` |
 
 ### 3.2 Cross-Cutting Clean Code Practices
@@ -178,9 +177,9 @@ All shared L0/L1 symbols are also re-exported from [`scripts/common/__init__.py`
 - **Consequences:** Eliminates duplicated plumbing across 6 monitors while keeping gate execution zero-bootstrap and Cloud Run Starter Tier free of `Dockerfile` / npm dependencies.
 
 ### ADR-02: Layer 0 & Layer 1 Dependency Purity Enforced via Stdlib `ast` Gate
-- **Context:** Pure regex import scanning misses edge cases such as multiline imports, `from scripts.common import http`, or relative imports (`from .errors import ...`).
-- **Decision:** Inspect Layer 0 modules (`models.py`, `time_utils.py`, `parsing.py`, `analytics.py`, `protocols.py`) via `_layer0_import_violations` and all Layer 1 adapter modules via `_layer1_import_violations` inside `gate_architecture_and_docs` in [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py), forbidding external adapter packages in L0 and outward L2/L3 imports in both L0 and L1.
-- **Consequences:** Guarantees pure domain logic stays fast to test and Layer 1 adapters remain reusable with zero extra tooling dependencies.
+- **Context:** Pure regex import scanning misses edge cases such as multiline imports, `from scripts.common import http`, or relative imports (`from .errors import ...`, `from ..tauric_feeds import ...`).
+- **Decision:** Inspect every `scripts/common/**/*.py` module (except root `__init__.py`) inside `gate_architecture_and_docs` in [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py), requiring explicit Layer 0 (`LAYER0_MODULES` + `core_analysis/*.py`) or Layer 1 (`LAYER1_ADAPTER_MODULES`) classification (`INV-CA-10`), forbidding external/system adapter packages and provider tokens in Layer 0 (`_layer0_import_violations`, `_layer0_provider_token_violations`, `INV-CA-9`), and forbidding outward L2/L3 imports in both Layer 0 and Layer 1.
+- **Consequences:** Guarantees pure provider-neutral domain logic stays fast to review/test and Layer 1 adapters remain reusable with zero extra tooling dependencies.
 
 ### ADR-03: Injectable Adapter Seams Preserving `mock.patch.object` Contracts
 - **Context:** Refactoring monitors to delegate directly into `scripts/common/` must not break existing unit tests that patch `mod.http_get`, `mod.tauric_http_get`, or `run_daily_dag.Path`.
@@ -194,8 +193,8 @@ All shared L0/L1 symbols are also re-exported from [`scripts/common/__init__.py`
 
 ### ADR-05: SOLID Protocol Segregation, Transport SRP & Polymorphic DAG/Gate Registries
 - **Context:** As the shared runtime and ops layers grew, `tauric.py` mixed HTTP transport, rate limiting, caching, and dataset parsing; `run_daily_dag.py` and `verify_gates.py` had special-cased branches per stage/gate; and 4 monitors duplicated hysteresis replay, RSS parsing, Finviz multi-view loops, and report/webhook I/O.
-- **Decision:** Define segregated `@runtime_checkable` protocols and `HysteresisPolicy` in Layer 0 `protocols.py` (stdlib-only); split `tauric_rate_limit.py`, `tauric_cache.py`, `concurrency.py`, `rss.py`, `finviz.py`, `monitor_io.py`, and `github_issues.py`; introduce `TauricClient` / `TauricRequestConfig` with DIP injection; drive `run_daily_dag.py` with `DagExecutionContext` + `MonitorStage` (`MacroMonitorStage`, `StocksWatchlistStage`) and `verify_gates.py` with uniform `GateContext` + `GateSpec`; and replace multi-dozen-kwarg renderer signatures with frozen `*Config` / `*ReportContext` / `CreditScorecardInputs` / `StockSnapshotContext` dataclasses.
-- **Consequences:** New error styles, DAG stages, gates, and monitor hysteresis policies extend declaratively (OCP); unit tests swap in-memory fakes with zero disk/network leakage (DIP/LSP); and monitor files lose duplicated plumbing without altering Markdown, CSV, SVG, or `web/server.js` contracts.
+- **Decision:** Keep provider-neutral `HysteresisPolicy` in Layer 0 `protocols.py` while homing transport ports (`TauricRateLimiter`, `TauricResponseCache`) in Layer 1 `tauric_ports.py` and ops orchestration protocols (`IssueTracker`, `ReportPublisher`, `MonitorStage`) in Layer 3 `scripts/ops/protocols.py`; split `tauric_rate_limit.py`, `tauric_cache.py`, `tauric_schemas.py`, `gloom.py`, `ohlcv_adapters.py`, `concurrency.py`, `rss.py`, `finviz.py`, `monitor_io.py`, and `github_issues.py`; isolate per-kind analysis in `core_analysis/`; introduce `TauricClient` / `TauricRequestConfig` with DIP injection; drive `run_daily_dag.py` with `DagExecutionContext` + `MonitorStage` (`MacroMonitorStage`, `StocksWatchlistStage`) and `verify_gates.py` with uniform `GateContext` + `GateSpec`; and replace multi-dozen-kwarg renderer signatures with frozen `*Config` / `*ReportContext` / `CreditScorecardInputs` / `StockSnapshotContext` dataclasses.
+- **Consequences:** New error styles, data kinds, DAG stages, gates, and monitor hysteresis policies extend declaratively (OCP); unit tests swap in-memory fakes with zero disk/network leakage (DIP/LSP); and monitor files lose duplicated plumbing without altering Markdown, CSV, SVG, or `web/server.js` contracts.
 
 ---
 
@@ -203,24 +202,24 @@ All shared L0/L1 symbols are also re-exported from [`scripts/common/__init__.py`
 
 | Invariant | Normative Requirement | Automated Enforcement |
 | :--- | :--- | :--- |
-| **`INV-CA-1`** | Layer 0 modules (`models.py`, `time_utils.py`, `parsing.py`, `analytics.py`, `protocols.py`) have zero imports of forbidden external adapters or L1–L3 modules; Layer 1 adapters have zero outward imports into `scripts.monitors` or `scripts.ops`. | `gate_architecture_and_docs` (`_layer0_import_violations`, `_layer1_import_violations`) in [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py) + `test_architecture_and_docs_gate` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) |
+| **`INV-CA-1`** | Layer 0 modules (`models.py`, `time_utils.py`, `parsing.py`, `analytics.py`, `protocols.py`, `core_analysis/*.py`) have zero imports of forbidden external/system adapters or L1–L3 modules; Layer 1 adapters have zero outward imports into `scripts.monitors` or `scripts.ops`. | `gate_architecture_and_docs` (`_layer0_import_violations`, `_layer1_import_violations`) in [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py) + `test_architecture_and_docs_gate` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) |
 | **`INV-CA-2`** | `scripts/ops/verify_gates.py` uses Python 3.12 stdlib only and runs under stock `python3`. | `gate_dependency_policy` + `.github/workflows/ci.yml` |
 | **`INV-CA-3`** | `us_market_date` uses DST-aware `America/New_York` (w/ `UTC-5` fallback); `HKT` is always `UTC+8`; `iso_date_age_days` makes clamping explicit. | `test_time_utils_dst_and_age` in [`tests/python/test_common.py`](../../tests/python/test_common.py) |
-| **`INV-CA-4`** | Numeric helpers (`parse_float`, `safe_median`, `fmt_num`) reject `NaN`/`Inf` and booleans; `compute_ohlcv_core` supports explicit `rv_decimals` parity (`positioning=2`, `stock=1`) and delegates to `rms_annualized_vol`. | `test_parsing_helpers`, `test_analytics_helpers` in [`tests/python/test_common.py`](../../tests/python/test_common.py) |
+| **`INV-CA-4`** | Numeric helpers (`parse_float`, `safe_median`, `fmt_num`) reject `NaN`/`Inf` and booleans; `core_analysis.ohlcv.compute_ohlcv_core` supports explicit `rv_decimals` parity (`positioning=2`, `stock=1`) on typed `OhlcvBar` inputs and delegates to `rms_annualized_vol`. | `test_parsing_helpers`, `test_analytics_helpers` in [`tests/python/test_common.py`](../../tests/python/test_common.py); [`tests/python/test_core_analysis_ohlcv.py`](../../tests/python/test_core_analysis_ohlcv.py) |
 | **`INV-CA-5`** | Shared ops entrypoints (`publish_report`, `run_ticker_pipeline`, `GitHubIssueTracker`) expose clean return values/injection seams and emit `[warn]` on corrupt `index.json` recovery. | `test_publish_report_fresh_update_and_corrupt_recovery`, `test_run_stocks_watchlist_helpers`, `test_dag_custom_stage_ocp_and_github_issue_tracker` in [`tests/python/test_common.py`](../../tests/python/test_common.py) |
 | **`INV-CA-6`** | Every `monitor_*.py` has normative docs under `docs/specs/<slug>/`, every doc under `docs/architecture/` and `docs/specs/` is indexed in `docs/README.md`, zero relative links are broken (ignoring fenced code blocks), and zero stale stdlib-only claims remain in `docs/specs/`. | `gate_architecture_and_docs` + `test_architecture_and_docs_gate` + `test_repo_workflows_pass_against_real_tree` |
 | **`INV-CA-7`** | Tauric transport enforces cross-process rate limiting, canonical query-param caching (`1800s`), terminal-only `404` (`retry == "never"`) negative caching, and hermetic behavior when `client` is injected without `rate_state_path`/`cache_dir`. | `test_tauric_rate_limit_429_cache_and_streamed_error`, `test_tauric_canonical_neg_cache_post_and_telemetry`, `test_tauric_feeds_shared_adapters` in [`tests/python/test_common.py`](../../tests/python/test_common.py) |
-| **`INV-CA-8`** | Concrete adapters conform to Layer 0 `@runtime_checkable` protocols; `TauricClient` accepts injected limiter/cache stubs; `replay_hysteresis_note` evaluates declarative `HysteresisPolicy`; `run_dag` executes custom `MonitorStage` implementations polymorphically; and `verify_gates.GATES` contains uniform `GateSpec` records. | `test_protocols_and_hysteresis_replay`, `test_concurrency_collect_feeds_parallel`, `test_tauric_client_dip_injection`, `test_rss_finviz_csv_snapshot_and_monitor_io`, `test_dag_custom_stage_ocp_and_github_issue_tracker` in [`tests/python/test_common.py`](../../tests/python/test_common.py); `test_gates_uniform_spec_and_run_clean` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) |
-| **`INV-CA-9`** *(enforced Phase 6)* | **Provider-neutral Layer 0:** Layer 0 modules (including `scripts/common/core_analysis/*.py`) contain zero provider tokens in identifiers or docstrings (`tauric`, `gloom`, `finviz`, `cboe`, `finra`, `kalshi`, `polymarket`, `ornn`, `edgar`, `fred`, `yahoo`), zero raw-payload/unit-conversion parsing, and zero `subprocess`, `socket`, or `http.client` imports. Regime cutoffs/enums live in Layer 0; monitor narrative wording stays in Layer 2. | Phase 6 provider-token + import AST check in [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py) + [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py); behavioral lock in [`tests/python/test_layer0_parity.py`](../../tests/python/test_layer0_parity.py) |
-| **`INV-CA-10`** *(enforced Phase 6)* | **Exhaustive module classification:** Every `scripts/common/**/*.py` module (other than `__init__.py`) is explicitly classified as Layer 0 (`core_analysis/*` or generic core) or Layer 1; unclassified modules fail the gate rather than being silently skipped. | Phase 6 unclassified-module check in [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py) + [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) |
+| **`INV-CA-8`** | Concrete adapters conform to `@runtime_checkable` protocols (`tauric_ports.py`, `scripts/ops/protocols.py`); `TauricClient` accepts injected limiter/cache stubs; `replay_hysteresis_note` evaluates declarative `HysteresisPolicy`; `run_dag` executes custom `MonitorStage` implementations polymorphically; and `verify_gates.GATES` contains uniform `GateSpec` records. | `test_protocols_and_hysteresis_replay`, `test_concurrency_collect_feeds_parallel`, `test_tauric_client_dip_injection`, `test_rss_finviz_csv_snapshot_and_monitor_io`, `test_dag_custom_stage_ocp_and_github_issue_tracker` in [`tests/python/test_common.py`](../../tests/python/test_common.py); `test_gates_uniform_spec_and_run_clean` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) |
+| **`INV-CA-9`** | **Provider-neutral Layer 0:** Layer 0 modules (including `scripts/common/core_analysis/*.py`) contain zero provider tokens in module names, identifiers, or docstrings (`tauric`, `gloom`, `finviz`, `cboe`, `finra`, `kalshi`, `polymarket`, `ornn`, `edgar`, `fred`, `yahoo`), zero raw-payload/unit-conversion parsing, and zero `subprocess`, `socket`, or `http.client` imports. Regime cutoffs/enums live in Layer 0; monitor narrative wording stays in Layer 2. | `_layer0_provider_token_violations` + `_layer0_import_violations` in [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py) + `test_layer0_provider_tokens_extra_imports_and_unclassified_module` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py); behavioral lock in [`tests/python/test_layer0_parity.py`](../../tests/python/test_layer0_parity.py) |
+| **`INV-CA-10`** | **Exhaustive module classification:** Every `scripts/common/**/*.py` module (other than root `__init__.py`) is explicitly classified as Layer 0 (`core_analysis/*` or `LAYER0_MODULES`) or Layer 1 (`LAYER1_ADAPTER_MODULES`); unclassified modules fail the gate rather than being silently skipped. | `gate_architecture_and_docs` in [`scripts/ops/verify_gates.py`](../../scripts/ops/verify_gates.py) + `test_layer0_provider_tokens_extra_imports_and_unclassified_module` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) |
 
 ---
 
 ## 6. Peer-Review Sign-Off Checklist
 
-- [ ] **Layer boundaries:** Confirm no Layer 0 module imports HTTP, BS4, Jinja2, or L1–L3 code and no Layer 1 adapter imports L2–L3 code (`python3 scripts/ops/verify_gates.py` reports `[PASS] architecture-and-docs`).
-- [ ] **Type coverage:** Confirm `uv run mypy scripts/common scripts/ops` passes with `0` errors (`python_version = "3.12"`, `warn_unused_ignores = true`, `check_untyped_defs = true` — **not** `strict = true`) across all **27** shared/ops modules (including `__init__.py` files; count rises as `core_analysis/` and L1/L3 split modules land).
-- [ ] **Behavioral parity:** Confirm monitor decompositions changed zero dashboard summary regex outputs (`node tests/web/check_summary_contract.js` passes all 11 reports) and kept `### Coverage Boundary` intact.
+- [ ] **Layer boundaries:** Confirm no Layer 0 module imports HTTP, BS4, Jinja2, `subprocess`, `socket`, `http.client`, or L1–L3 code, no Layer 0 module contains provider tokens, no Layer 1 adapter imports L2–L3 code, and no `scripts/common/` module is unclassified (`python3 scripts/ops/verify_gates.py` reports `[PASS] architecture-and-docs`).
+- [ ] **Type coverage:** Confirm `uv run mypy scripts/common scripts/ops` passes with `0` errors (`python_version = "3.12"`, `warn_unused_ignores = true`, `check_untyped_defs = true` — **not** `strict = true`) across all **38** shared/ops modules (including `__init__.py` files).
+- [ ] **Behavioral parity:** Confirm monitor decompositions changed zero dashboard summary regex outputs (`node tests/web/check_summary_contract.js` passes all 11 reports), kept [`test_layer0_parity.py`](../../tests/python/test_layer0_parity.py) green, and kept `### Coverage Boundary` intact.
 - [ ] **DST & sign semantics:** Confirm `monitor_ai_credit.py` uses DST-aware `us_market_date` and `monitor_positioning.py` preserves `clamp_non_negative=False` for `_csv_row_age_days`.
 - [ ] **Zero scope creep:** Confirm `pyproject.toml`, `uv.lock`, `web/`, and `data/` are unmodified.
 - [ ] **Known deferred scope:** Expanding `mypy` (`check_untyped_defs = true` or `strict = true`) into the 6 multi-thousand-line monitor scripts under `scripts/monitors/`, decomposing large domain XBRL/FINRA TRACE parsers, unifying `MOVE` 1W change definitions (D3: `chg_1w_bars` vs. `chg_1w_calendar`), and making `scripts/common/__init__.py` docstring-only/lazy remain intentionally deferred.
