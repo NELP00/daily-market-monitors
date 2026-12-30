@@ -54,3 +54,41 @@ def calendar_delta(
         return None
     cands.sort(key=lambda x: x[0])
     return round(cur_v - cands[0][1], decimals)
+
+
+def history_has_recent_values(
+    existing_history: Mapping[str, Mapping[str, object]] | None,
+    ref_date: str,
+    *,
+    cols: Sequence[tuple[str, str]],
+    max_gap_days: int = 4,
+    wow_min_days: int = 5,
+    wow_max_days: int = 10,
+) -> bool:
+    """Return True if local history covers all ``cols`` with a WoW anchor and no gap exceeding ``max_gap_days``."""
+    from scripts.common.parsing import parse_float
+
+    if not existing_history or not ref_date:
+        return False
+    try:
+        lat_d = dt.date.fromisoformat(ref_date[:10])
+    except ValueError:
+        return False
+    for _, col in cols:
+        valid_dates: list[dt.date] = []
+        for d_s, row in existing_history.items():
+            if not isinstance(row, Mapping) or parse_float(row.get(col)) is None:
+                continue
+            try:
+                d_obj = dt.date.fromisoformat(d_s[:10])
+            except ValueError:
+                continue
+            if d_obj <= lat_d:
+                valid_dates.append(d_obj)
+        if not valid_dates:
+            return False
+        has_wow_anchor = any(wow_min_days <= (lat_d - d_obj).days <= wow_max_days for d_obj in valid_dates)
+        latest_gap = (lat_d - max(valid_dates)).days
+        if not has_wow_anchor or latest_gap > max_gap_days:
+            return False
+    return True

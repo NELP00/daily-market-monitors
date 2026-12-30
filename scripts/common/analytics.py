@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from scripts.common.core_analysis.stats import compute_percentile as compute_percentile
 from scripts.common.core_analysis.stats import rms_annualized_vol as rms_annualized_vol
-from scripts.common.parsing import clean_text, parse_float
+from scripts.common.parsing import parse_float
 from scripts.common.protocols import HysteresisPolicy
 
 
@@ -77,53 +77,6 @@ def compute_ohlcv_core(
         "gap_vol_ratio": gap_vol_ratio,
         "rms_ann": _rms_ann,
     }
-
-
-def parse_tauric_credit_ladder(
-    payload: Any,
-    *,
-    allowed_ratings: Collection[str] | None = None,
-    decimals: int = 1,
-) -> tuple[dict[str, float], dict[str, str], str]:
-    """Parse Tauric /v1/markets/credit/spreads OAS rating ladder (% pts -> bps)."""
-    if not isinstance(payload, dict):
-        raise ValueError("Tauric credit spreads payload not a dict")
-    rows = payload.get("data")
-    if not isinstance(rows, list) or not rows:
-        raise ValueError("Tauric credit spreads payload missing data list")
-    allowed = {r.upper() for r in allowed_ratings} if allowed_ratings is not None else None
-    tiers_bp: dict[str, float] = {}
-    series_keys: dict[str, str] = {}
-    latest_date = ""
-    for item in rows:
-        if not isinstance(item, dict):
-            continue
-        label = clean_text(item.get("label")).upper()
-        if not label or (allowed is not None and label not in allowed):
-            continue
-        ser = item.get("series")
-        if isinstance(ser, dict):
-            sk = clean_text(ser.get("key"))
-            if sk.startswith("series:"):
-                sk = sk[len("series:") :]
-            if sk:
-                series_keys[label] = sk
-        latest = item.get("latest")
-        if not isinstance(latest, dict):
-            continue
-        val = latest.get("value")
-        if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val):
-            continue
-        # Tauric ICE BofA OAS values are reported in percentage points -> convert to bps
-        tiers_bp[label] = round(float(val) * 100.0, decimals)
-        period = latest.get("period")
-        if isinstance(period, dict):
-            end_s = clean_text(period.get("end") or period.get("label"))
-            if end_s and end_s > latest_date:
-                latest_date = end_s
-    if not tiers_bp:
-        raise ValueError("Tauric credit spreads payload contained 0 valid spreads")
-    return tiers_bp, series_keys, latest_date
 
 
 def evaluate_hysteresis(

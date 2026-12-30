@@ -39,8 +39,9 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.analytics import parse_tauric_credit_ladder, replay_hysteresis_note
+from scripts.common.analytics import replay_hysteresis_note
 from scripts.common.concurrency import collect_feeds_parallel
+from scripts.common.core_analysis.credit_oas import compute_ladder_spreads
 from scripts.common.core_analysis.move import summarize_move
 from scripts.common.csv_history import (
     find_prior_csv_value,
@@ -80,6 +81,7 @@ from scripts.common.tauric_feeds import (
     series_calendar_delta as _series_calendar_delta,  # noqa: F401  # retained for test seam
 )
 from scripts.common.tauric_feeds import (
+    tauric_credit_ladder,
     tauric_move_observations,
 )
 from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
@@ -2789,27 +2791,18 @@ def tauric_http_get(
 
 def parse_tauric_credit_spreads(payload: Any) -> Dict[str, Any]:
     """Validate and normalize Tauric /v1/markets/credit/spreads (AAA-CCC OAS in bps)."""
-    tiers_bp, series_keys, latest_date = parse_tauric_credit_ladder(
+    ladder, series_keys = tauric_credit_ladder(
         payload,
         allowed_ratings=CREDIT_OAS_RATINGS,
         decimals=1,
     )
-    ccc_bb_bp = (
-        round(tiers_bp["CCC"] - tiers_bp["BB"], 1)
-        if ("CCC" in tiers_bp and "BB" in tiers_bp)
-        else None
-    )
-    hy_ig_bp = (
-        round(tiers_bp["BB"] - tiers_bp["BBB"], 1)
-        if ("BB" in tiers_bp and "BBB" in tiers_bp)
-        else None
-    )
+    spreads = compute_ladder_spreads(ladder, decimals=1)
     return {
-        "tiers_bp": tiers_bp,
+        "tiers_bp": dict(ladder.tiers_bp),
         "series_keys": series_keys,
-        "date": latest_date,
-        "ccc_bb_bp": ccc_bb_bp,
-        "hy_ig_bp": hy_ig_bp,
+        "date": ladder.as_of,
+        "ccc_bb_bp": spreads.ccc_bb_bp,
+        "hy_ig_bp": spreads.hy_ig_bp,
     }
 
 

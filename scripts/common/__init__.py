@@ -6,11 +6,21 @@ from scripts.common.analytics import (
     compute_ohlcv_core,
     compute_percentile,
     evaluate_hysteresis,
-    parse_tauric_credit_ladder,
     replay_hysteresis_note,
     rms_annualized_vol,
 )
 from scripts.common.concurrency import collect_feeds_parallel, run_parallel
+from scripts.common.core_analysis.credit_oas import (
+    CREDIT_BB_WIDE_BP,
+    CREDIT_CCC_BB_TAIL_BP,
+    CREDIT_CCC_TAIL_BP,
+    CREDIT_OAS_SERIES_PREFIX,
+    CreditLadder,
+    CreditLadderSpreads,
+    CreditRegime,
+    classify_credit_regime,
+    compute_ladder_spreads,
+)
 from scripts.common.core_analysis.move import (
     MOVE_REGIME_CUTOFFS,
     MOVE_SERIES_ID,
@@ -20,7 +30,7 @@ from scripts.common.core_analysis.move import (
     classify_move_regime,
     summarize_move,
 )
-from scripts.common.core_analysis.stats import calendar_delta
+from scripts.common.core_analysis.stats import calendar_delta, history_has_recent_values
 from scripts.common.csv_history import (
     find_prior_csv_value,
     load_csv_by_date,
@@ -104,9 +114,11 @@ from scripts.common.tauric_feeds import (
     fetch_tauric_options_bundle,
     fetch_tauric_security_enrichment,
     history_has_recent_oas,
+    parse_tauric_credit_ladder,
     parse_tauric_move_bars,
     parse_tauric_oas_observations,
     series_calendar_delta,
+    tauric_credit_ladder,
     tauric_move_observations,
 )
 from scripts.common.tauric_rate_limit import (
@@ -125,6 +137,10 @@ from scripts.common.templates import render_template
 from scripts.common.time_utils import HKT, US_EASTERN_TZ_NAME, format_hkt_timestamp, iso_date_age_days, us_market_date
 
 __all__ = [
+    "CREDIT_BB_WIDE_BP",
+    "CREDIT_CCC_BB_TAIL_BP",
+    "CREDIT_CCC_TAIL_BP",
+    "CREDIT_OAS_SERIES_PREFIX",
     "DEFAULT_USER_AGENT",
     "HKT",
     "MOVE_REGIME_CUTOFFS",
@@ -139,6 +155,9 @@ __all__ = [
     "TAURIC_RATE_LIMIT_WINDOW_SEC",
     "TAURIC_SECURITY_ENRICHMENT_ENDPOINTS",
     "US_EASTERN_TZ_NAME",
+    "CreditLadder",
+    "CreditLadderSpreads",
+    "CreditRegime",
     "ErrorStyle",
     "FeedState",
     "FileBackedTauricRateLimiter",
@@ -164,11 +183,13 @@ __all__ = [
     "build_google_news_rss_url",
     "calendar_delta",
     "canonicalize_tauric_cache_key",
+    "classify_credit_regime",
     "classify_fetch_error",
     "classify_move_regime",
     "clean_text",
     "close_http_client",
     "collect_feeds_parallel",
+    "compute_ladder_spreads",
     "compute_ohlcv_core",
     "compute_percentile",
     "default_cache_dir",
@@ -199,6 +220,7 @@ __all__ = [
     "get_http_client",
     "get_tauric_run_stats",
     "history_has_recent_oas",
+    "history_has_recent_values",
     "http_get_bytes",
     "http_get_text",
     "http_request",
@@ -230,6 +252,7 @@ __all__ = [
     "series_calendar_delta",
     "summarize_move",
     "svg_escape",
+    "tauric_credit_ladder",
     "tauric_http_get",
     "tauric_http_post",
     "tauric_move_observations",

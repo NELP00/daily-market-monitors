@@ -57,11 +57,15 @@ if str(_REPO_ROOT) not in sys.path:
 
 from scripts.common.analytics import (
     compute_ohlcv_core,
-    parse_tauric_credit_ladder,
     replay_hysteresis_note,
 )
 from scripts.common.analytics import compute_percentile as _common_compute_percentile
 from scripts.common.concurrency import collect_feeds_parallel, run_parallel
+from scripts.common.core_analysis.credit_oas import (
+    CreditRegime,
+    classify_credit_regime,
+    compute_ladder_spreads,
+)
 from scripts.common.core_analysis.move import MoveRegime, classify_move_regime
 from scripts.common.csv_history import load_csv_by_date, upsert_csv_rows
 from scripts.common.errors import is_http_auth_or_blocked
@@ -83,6 +87,7 @@ from scripts.common.tauric_feeds import (
     fetch_tauric_ohlcv_series,
     fetch_tauric_options_bundle,
     parse_tauric_move_bars,
+    tauric_credit_ladder,
 )
 from scripts.common.time_utils import HKT, iso_date_age_days
 from scripts.common.time_utils import us_market_date as _common_us_market_date
@@ -1746,33 +1751,30 @@ def fetch_tauric_move(
     )
 
 
+CREDIT_REGIME_TEXT: dict[CreditRegime, str] = {
+    CreditRegime.TAIL_DECOMPRESSION: "**HY TAIL DECOMPRESSION (`CCC ≥ 1,000 bp`)** — distressed lower-tier credit diverging beneath calm equity vol",
+    CreditRegime.BROAD_HY_WIDENING: "**BROAD HY WIDENING (`BB ≥ 350 bp`)** — systemic credit tightening",
+    CreditRegime.ORDERLY: "Broad IG/BB credit spreads orderly",
+}
+
+
 def parse_tauric_credit_spreads(payload: Any) -> dict[str, Any]:
     """Parse Tauric /v1/markets/credit/spreads OAS rating ladder (percentage points -> bps)."""
-    ladder_bp, _series_keys, latest_date = parse_tauric_credit_ladder(payload, decimals=0)
-    bbb = ladder_bp.get("BBB")
-    bb = ladder_bp.get("BB")
-    b_oas = ladder_bp.get("B")
-    ccc = ladder_bp.get("CCC")
-    ccc_bb = round(ccc - bb, 0) if (ccc is not None and bb is not None) else None
-    hy_ig = round(bb - bbb, 0) if (bb is not None and bbb is not None) else None
-    distress = bool((ccc is not None and ccc >= 1000.0) or (ccc_bb is not None and ccc_bb >= 700.0))
-    if distress:
-        read = "**HY TAIL DECOMPRESSION (`CCC ≥ 1,000 bp`)** — distressed lower-tier credit diverging beneath calm equity vol"
-    elif bb is not None and bb >= 350.0:
-        read = "**BROAD HY WIDENING (`BB ≥ 350 bp`)** — systemic credit tightening"
-    else:
-        read = "Broad IG/BB credit spreads orderly"
+    ladder, _series_keys = tauric_credit_ladder(payload, decimals=0)
+    ladder_bp = dict(ladder.tiers_bp)
+    spreads = compute_ladder_spreads(ladder, decimals=0)
+    regime = classify_credit_regime(ladder, ccc_bb_bp=spreads.ccc_bb_bp)
     return {
-        "date": latest_date,
+        "date": ladder.as_of,
         "ladder_bp": ladder_bp,
-        "bbb_bp": bbb,
-        "bb_bp": bb,
-        "b_bp": b_oas,
-        "ccc_bp": ccc,
-        "ccc_bb_bp": ccc_bb,
-        "hy_ig_bp": hy_ig,
-        "distress": distress,
-        "read": read,
+        "bbb_bp": ladder_bp.get("BBB"),
+        "bb_bp": ladder_bp.get("BB"),
+        "b_bp": ladder_bp.get("B"),
+        "ccc_bp": ladder_bp.get("CCC"),
+        "ccc_bb_bp": spreads.ccc_bb_bp,
+        "hy_ig_bp": spreads.hy_ig_bp,
+        "distress": regime == CreditRegime.TAIL_DECOMPRESSION,
+        "read": CREDIT_REGIME_TEXT[regime],
     }
 
 
