@@ -1,95 +1,95 @@
-## AVGO Daily Briefing — 2026-12-31 06:54 HKT
+## AVGO Daily Briefing — 2027-01-01 06:51 HKT
 
 **Setup Trend: `UPTREND (>50D & >200D)`**
-**PM Sizing Directive: `QUARTER WEIGHT / DEFENSIVE (0.25x)`** (Score **-2**, range -12..+7)
-> **Desk Alerts:** **CLUSTER INSIDER SELLING (6 Form 4 sales, 3 discretionary, ~$276M in 14d)** · **REAL-RATE HEADWIND (`10Y Real 2.90%`)** · **SYSTEMIC AI CREDIT CONTAGION / DEFENSIVE DIRECTIVE — quarter-weight cap** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF` · PM -5** · XBRL fundamental inflection (RPO +458.6% YoY) · LIGHT SESSION VOLUME (`Rel Vol 0.57x`, ~$6.5B/d) — liquid tape, weaker breakout confirmation
-> **Trade Expression:** Cash delta only (wide ATM spread 16% — avoid multi-leg options slippage) · Pair hedge: ~$75 `SMH` per $100 notional (β=0.75, R²=64%, ~10% self-weight)
-> **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **10.0%** (1σ 1W 7.9%) · Target **2.5%** (0.25x) · Starter ≤**5.0%** · Drift band ±**1.0%**
-> **Hysteresis / Confirmation:** `CONFIRMED (2 sessions)`
-> **Execution Timing Flags:** LIGHT SESSION VOLUME (`Rel Vol 0.57x`, ~$6.5B/d) — liquid tape, weaker breakout confirmation
+**PM Sizing Directive: `NO NEW ADDS / MACRO & EVENT VETO`** (Score **-3**, range -12..+7)
+> **Desk Alerts:** **CLUSTER INSIDER SELLING (4 Form 4 sales, 3 discretionary, ~$26M in 14d)** · **REAL-RATE HEADWIND (`10Y Real 3.01%`)** · **SYSTEMIC AI CREDIT CONTAGION / DEFENSIVE DIRECTIVE — quarter-weight cap** · **MACRO FLOWS: `MECHANICAL FLUSH` · PM -6** · XBRL fundamental inflection (RPO +458.6% YoY) · LIGHT SESSION VOLUME (`Rel Vol 0.49x`, ~$5.4B/d) — liquid tape, weaker breakout confirmation
+> **Trade Expression:** No new cash adds; if holding core, protective puts / put spreads are cheap (VRP -11.2%) · Pair hedge: ~$75 `SMH` per $100 notional (β=0.75, R²=64%, ~10% self-weight)
+> **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **10.0%** (1σ 1W 7.5%) · Target **0.0%** (0.00x; core hold cap **2.5%**) · Starter ≤**5.0%** · Drift band ±**1.0%**
+> **Hysteresis / Confirmation:** `FAST DE-RISK (T+0)`
+> **Execution Timing Flags:** LIGHT SESSION VOLUME (`Rel Vol 0.49x`, ~$5.4B/d) — liquid tape, weaker breakout confirmation
 
 ### Price, Valuation, Positioning & Sentiment
 | Metric | Snapshot |
 | :--- | :--- |
-| **Last Price** | **$393.69** (**-1.08%** / $-4.29) · Day $390.61 – $402.04 |
-| **Valuation & EV** | Mkt Cap **$1883.40B** · EV **$1913.16B** · TTM Sales $106.53B · EV/Sales **18.0x** · Fwd P/E **12.69x** · P/FCF 41.59x · P/S 17.68x · P/B 16.74x |
+| **Last Price** | **$386.85** (**-1.74%** / $-6.84) · Day $385.25 – $391.85 |
+| **Valuation & EV** | Mkt Cap **$1850.68B** · EV **$1880.44B** · TTM Sales $106.53B · EV/Sales **17.7x** · Fwd P/E **12.47x** · P/FCF 40.87x · P/S 17.37x · P/B 16.45x |
 | **Growth & Margins** | Sales Q/Q **96.74%** · EPS Next Y **$31.03** (YoY 56.90%) · GM **66.69%** / OM **51.74%** / PM **42.68%** · Curr Ratio **2.94** (Quick 2.69) |
 | **Balance Sheet & Dilution** | Est. Cash **~$28.58B** ($5.98/sh) · Implied Net Debt **~$29.76B** · Debt/Eq **0.52** · Out 4.78B (Float 4.69B) |
 | **Audited XBRL & Cash Quality** | _10-K FY 2026-11-01_ · Cash **$28.62B** · Debt **$57.22B** (Net Debt **$28.60B**) · RPO Backlog **$186.00B** · Cust. Prepay **$12.09B** · Lease Oblig $1.50B · Inventory **$5.73B** (FG 32.1% · Raw+WIP 67.9%) · OCF **+$47.24B** (OCF/NI **104%**) · CapEx **$1.96B** (2% rev) · FCF **+$45.28B** (+42.5% mgn) |
 | **XBRL Multi-Q Trajectory** | Rev YoY **+66.7%** · RPO YoY **+458.6%** (QoQ +3.8%) · Inv YoY **+152.6%** (QoQ +26.8%) · GM YoY **+70 bp** · Shares YoY **+0.6%** · OCF/NI YoY **-15.2 pp** · CapEx/Rev YoY **+0.8 pp** |
-| **Technicals & Perf** | 52W High **$495.00** (-20.47%) · 52W Low $278.00 (+41.62%) · 52W Pos **53%** · vs SMA20 8.83% / SMA50 15.16% / SMA200 6.28% · Perf 1W **1.22%** · 1M **21.40%** · YTD **13.75%** |
-| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$361.35** / 50D **$341.35** / 200D **$369.12** · 1σ 1W Move **±$31.12** (±7.9%, RV) · ATR(14) $16.10 (+3.3 ATR vs 50D) · C2C 21D RV **57.0%** (Gap share 0.58x) · VRP **-14.2%** (Options cheap vs RV) |
-| **Earnings Calendar** | **2027-03-03** _(in 63d)_ · Est. EPS **$3.83** · Est. Rev **$38.80B** _(Tauric)_ |
-| **Short Interest** | **1.36%** of float · 63.68M shares · 2.21 days to cover |
+| **Technicals & Perf** | 52W High **$495.00** (-21.85%) · 52W Low $278.00 (+39.15%) · 52W Pos **50%** · vs SMA20 6.25% / SMA50 12.81% / SMA200 4.34% · Perf 1W **-3.20%** · 1M **13.16%** · YTD **11.77%** |
+| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$363.70** / 50D **$342.41** / 200D **$369.46** · 1σ 1W Move **±$29.13** (±7.5%, RV) · ATR(14) $15.55 (+2.9 ATR vs 50D) · C2C 21D RV **54.3%** (Gap share 0.59x) · VRP **-11.2%** (Options cheap vs RV) |
+| **Earnings Calendar** | **2027-03-03** _(in 62d)_ · Est. EPS **$3.83** · Est. Rev **$38.80B** _(Tauric)_ |
+| **Short Interest** | **1.36%** of float · 63.68M shares · 2.22 days to cover |
 | **Ownership** | Institutional **80.40%** · Insider **1.87%** |
-| **Options Flow** | **217.66K** contracts (2026-12-30) · Put/Call Vol **0.87** |
-| **Options OI & IV** | OI **2.22M** (30d avg 2.5M, 0.89x) · P/C OI **1.09** · 30d IV **42.8%** (IV Rank **19**) · Call Wall **$400** / Put Wall **$320** / Max Pain **$380** (2026-12-31) _(Tauric OI)_ · 25Δ Skew **+0.2 pts** (balanced) · Unsigned OI-GEX **$170.4M/1%** · IV Term **1.43x** (backwardation) · Front Straddle **±1.8%**, spread 12.3% ⚠️ · Pin: near Call Wall $400 (+1.6%) |
-| **Tape / Momentum** | RSI(14) **62.45** · Rel Vol **0.57x** (Avg 28.77M) _(light session vol, ~$6.5B/d)_ · 60D β_SMH **0.75** (R² 64%) · β_SPY **1.94** (R² 47%) · Idio 1D **-0.5%** (-0.2σ vs `SMH` / 5D -0.7%) · Finviz β 1.47 |
-| **Analyst Consensus** | **48 Buy** (9 SB / 39 B) / 3 Hold / 0 Sell (47 analysts · `STRONG_BUY`) · Mean Target **$502.07** (**+27.5%**) (Med $490.00 · Range $350.00–$690.00) · Target vs prev **+$12.90** (+2.6%) · Fwd EPS **$30.81** (TTM $9.31) _(Tauric)_ |
+| **Options Flow** | **226.95K** contracts (2026-12-31) · Put/Call Vol **0.89** |
+| **Options OI & IV** | OI **2.21M** (30d avg 2.49M, 0.89x) · P/C OI **1.11** · 30d IV **43.1%** (IV Rank **20**) · Call Wall **$400** / Put Wall **$320** / Max Pain **$395** (2027-01-04) _(Tauric OI)_ · 25Δ Skew **+3.8 pts** (balanced) · Unsigned OI-GEX **$22.8M/1%** · IV Term **0.75x** (contango) · Front Straddle **±2.3%**, spread 8.7% · Pin: near Max Pain $395 (+2.1%) |
+| **Tape / Momentum** | RSI(14) **59.07** · Rel Vol **0.49x** (Avg 28.71M) _(light session vol, ~$5.4B/d)_ · 60D β_SMH **0.75** (R² 64%) · β_SPY **1.93** (R² 47%) · Idio 1D **-0.5%** (-0.2σ vs `SMH` / 5D -0.7%) · Finviz β 1.45 |
+| **Analyst Consensus** | **48 Buy** (9 SB / 39 B) / 3 Hold / 0 Sell (47 analysts · `STRONG_BUY`) · Mean Target **$502.07** (**+29.8%**) (Med $490.00 · Range $350.00–$690.00) · Fwd EPS **$30.81** (TTM $9.31) _(Tauric)_ |
 | **Insider Sentiment** | MSPR **-100.0** · Net -860,541 shares (2026-12) · 90D Form 4: 6 sales (3 discr, ~$276M, 0.02% float, max 7% of stake) / 0 buyers |
-| **Headline Sentiment** | **Bullish** (21 bullish / 64 neutral / 8 bearish) · Tauric Digest: 5+ / 2− |
+| **Headline Sentiment** | **Bullish** (22 bullish / 63 neutral / 6 bearish) · Tauric Digest: 2+ / 2− |
 
 ### Institutional Relative Value & Macro Read-Across
 | Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | P/B | Sales Q/Q | GM | Debt/Eq | Short Flt |
 | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **AVGO** | $393.69 | 1.22% / 21.40% / 13.75% | $1883.40B | 18.0x | 12.69x | 16.74x | 96.74% | 66.69% | 0.52 | 1.36% |
-| NVDA | $136.67 | 1.29% / -10.41% / -26.72% | $3280.08B | 8.9x | 8.28x | 12.33x | 103.21% | 74.92% | 0.15 | 1.59% |
-| MRVL | $157.96 | -2.21% / 8.99% / 85.88% | $138.61B | 13.3x | 18.28x | 7.27x | 52.09% | 51.82% | 0.29 | 4.68% |
-| AMD | $473.05 | -0.54% / 10.58% / 120.89% | $775.84B | 16.9x | 26.77x | 11.34x | 44.68% | 51.19% | 0.13 | 2.54% |
-| ANET | $233.24 | 3.07% / 28.06% / 78.01% | $294.68B | 23.6x | 38.44x | 17.92x | 58.45% | 62.88% | 0.00 | 1.35% |
-| **Peer Median** | — | +0.4% / +9.8% / +81.9% | — | 15.1x | 22.5x | 11.8x | +55.3% | 57.4% | 0.14 | 2.1% |
+| **AVGO** | $386.85 | -3.20% / 13.16% / 11.77% | $1850.68B | 17.7x | 12.47x | 16.45x | 96.74% | 66.69% | 0.52 | 1.36% |
+| NVDA | $134.85 | -4.23% / -13.93% / -27.69% | $3236.40B | 8.8x | 8.17x | 12.17x | 103.21% | 74.92% | 0.15 | 1.59% |
+| MRVL | $155.54 | -5.49% / 1.22% / 83.03% | $136.49B | 13.1x | 18.00x | 7.16x | 52.09% | 51.82% | 0.29 | 4.68% |
+| AMD | $466.37 | -4.36% / 0.58% / 117.77% | $764.89B | 16.7x | 26.40x | 11.18x | 44.68% | 51.19% | 0.13 | 2.54% |
+| ANET | $228.02 | -1.64% / 16.51% / 74.02% | $288.08B | 23.0x | 37.58x | 17.52x | 58.45% | 62.88% | 0.00 | 1.35% |
+| **Peer Median** | — | -4.3% / +0.9% / +78.5% | — | 14.9x | 22.2x | 11.7x | +55.3% | 57.4% | 0.14 | 2.1% |
 
-- **Relative Valuation vs Peers:** EV/Sales **+19.2%** vs peer median · Fwd P/E **-43.7%** vs peer median · P/B **+41.4%** vs peer median
-- **Custom ASIC vs. Merchant GPU (`AVGO` vs. `NVDA`):** 1W **-0.1%** · 1M **+31.8%** · YTD **+40.5%**
-- **AI Compute Demand Pulse (GPU Spot Rent) (2026-12-31):** **B300** Ornn **$9.67/hr** (Gloom $8.06) · **B200** Ornn **$7.84/hr** (Gloom $6.53) · **H200** Ornn **$4.75/hr** (Gloom $4.22) · **H100** Ornn **$2.68/hr** (Gloom $3.21) · B300/H100 **3.61x**
-- **AI Inference Token Economics (Ornn OTPI, 2026-12-31):** Closed **$0.6375** vs Open **$0.0478/Mtok** (**13.3x** frontier moat)
-- **AI Hyperscaler Credit & CapEx Backdrop (2026-12-30):** Neocloud Counterparty CRWV 5Y CDS **1,158.8 bp** [ELEVATED (1,000–1,300 bp)] (+4.4 bp WoW) _(info only)_ · ORCL 5Y CDS **365.1 bp** (+8.6 bp WoW) · Hyperscaler 5Y Bond Avg **55.5 bp**
-- **Rates & Discount-Rate Backdrop (2026-12-30):** 10Y UST **5.06%** (+2 bp WoW) (Real **2.90%** +3bp / BE 2.16%) · Regime `REAL-RATE SHOCK (5%+ UST)`
-- **Systematic Positioning Gate (2026-12-30):** Regime **`FRAGILE / TRIGGER CLIFF`** · VIX **15.55** · SKEW **149.95** · CTA **-22/100** · PM **-5** (`DEFENSIVE / HEDGED — TRIM HIGH-BETA GROSS, TIGHT NET, OWN CHEAP INDEX PUTS`) · MOVE **89.14**
+- **Relative Valuation vs Peers:** EV/Sales **+18.8%** vs peer median · Fwd P/E **-43.8%** vs peer median · P/B **+40.9%** vs peer median
+- **Custom ASIC vs. Merchant GPU (`AVGO` vs. `NVDA`):** 1W **+1.0%** · 1M **+27.1%** · YTD **+39.5%**
+- **AI Compute Demand Pulse (GPU Spot Rent) (2027-01-01):** **B300** Ornn **$9.50/hr** (Gloom $8.06) · **B200** Ornn **$7.77/hr** (Gloom $6.36) · **H200** Ornn **$4.81/hr** (Gloom $4.22) · **H100** Ornn **$2.77/hr** (Gloom $3.21) · B300/H100 **3.43x**
+- **AI Inference Token Economics (Ornn OTPI, 2027-01-01):** Closed **$0.6124** vs Open **$0.0400/Mtok** (**15.3x** frontier moat)
+- **AI Hyperscaler Credit & CapEx Backdrop (2026-12-31):** Neocloud Counterparty CRWV 5Y CDS **1,153.3 bp** [ELEVATED (1,000–1,300 bp)] (-1.1 bp WoW) _(info only)_ · ORCL 5Y CDS **364.4 bp** (+7.9 bp WoW) · Hyperscaler 5Y Bond Avg **57.9 bp**
+- **Rates & Discount-Rate Backdrop (2026-12-31):** 10Y UST **5.21%** (+17 bp WoW) (Real **3.01%** +14bp / BE 2.20%) · Regime `REAL-RATE SHOCK (5%+ UST)`
+- **Systematic Positioning Gate (2026-12-31):** Regime **`MECHANICAL FLUSH`** · VIX **16.82** · SKEW **149.14** · CTA **-38/100** · PM **-6** (`DEFENSIVE / HEDGED — TRIM HIGH-BETA GROSS, TIGHT NET, OWN CHEAP INDEX PUTS`) · MOVE **88.64**
 
 ### Tauric AI Daily Digest & Thesis
-> **Tauric Research Stance:** ⚪ `POSITIVE` _(prepared 2026-12-30)_
+> **Tauric Research Stance:** ⚪ `POSITIVE` _(prepared 2026-12-31)_
 
-> **Daily Digest (2026-12-30):** Broadcom to lend Oracle up to $15.7 billion to fund OpenAI Jalapeño chip purchases, report says
-- 🟢 `[partnership]` The Information reported, citing two people familiar with the deal, that Oracle has arranged to borrow up to $15.7 billion from Broadcom to buy OpenAI's custom-designed Jalapeño chips, under an arrangement that could see Oracle own the chips outright and lease them back to OpenAI. Oracle and Broadcom disclosed matching terms in separate regulatory filings without naming each other or the chips, and Oracle said it could draw funds through March 29, 2029, at a fixed 5.5% annual rate with repayments in quarterly installments over five years; Reuters could not immediately verify the report, and Oracle, Broadcom and OpenAI did not immediately respond to requests for comment.
-- 🔴 `[legal regulatory]` The Export Controls Modernisation Act passed the Senate on Dec. 20 and the House of Representatives on Dec. 21, and will become law without President Donald Trump's signature if he takes no action by Jan. 1; news24 said the bill's commercial impacts extend beyond Nvidia and could potentially hurt sales at companies including Advanced Micro Devices, Broadcom and ASML. Separately, chipmaker shares have lost ground ahead of Friday's implementation of a U.S. law further restricting China's access to advanced U.S. chips and chipmaking equipment.
-- 🔴 `[price move]` Broadcom gave up 3% before the opening bell on Tuesday, Dec. 29, extending the chipmakers' decline from Monday's sell-off, and was separately quoted slipping 0.7% in early Tuesday trading. Shares had rebounded sharply in recent days after a second-half 2026 sell-off in U.S. and Chinese AI-related stocks, with Broadcom up 24.6% in December and gaining 1.44% to $404.12 on Dec. 28.
-- 🟢 `[partnership]` A report on Anthropic's custom silicon push said Anthropic is poised to become Broadcom's largest custom-chip customer in 2027, with purchases set to keep scaling up. In Broadcom's last quarterly update, it indicated that Anthropic would purchase 5 gigawatts worth of its custom chips in 2027 and 10 gigawatts worth the following year.
-- 🟢 Broadcom CEO Hock Tan said on the December earnings call that custom AI chips, or XPUs, are rapidly gaining share from merchant GPUs among the company's five frontier model customers, who he said drive more than 80% of AI workloads. Broadcom's fourth-quarter AI semiconductor sales increased 245% to $22.3 billion.
+> **Daily Digest (2026-12-31):** Broadcom reportedly agreed to lend Oracle up to $15.7 billion to buy OpenAI's Jalapeño chips
+- 🟢 `[partnership]` The Information reported on Dec. 29 that Broadcom has agreed to lend Oracle up to $15.7 billion to purchase OpenAI's custom-designed Jalapeño inference chip, in an arrangement that could see Oracle own the chips outright and lease them back to OpenAI; Broadcom and OpenAI did not immediately respond to Reuters requests for comment outside regular business hours.
+- ⚪ Broadcom's SEC filing describes a secured delayed draw term loan credit agreement entered in October 2026 with a customer providing aggregate commitments of up to $15.7 billion to facilitate the customer's AI rack purchases for its data center deployments, with loans drawable in tranches from October 30, 2026 to March 29, 2029, each tranche maturing in five years, secured by first-priority liens on the AI racks, and no loans drawn as of November 1, 2026; Oracle and Broadcom disclosed matching terms in separate regulatory filings this month but neither identified the other party or the hardware involved.
+- ⚪ The loan carries a fixed interest rate of 5.5%, and one analysis notes Broadcom is lending to a BBB- rated borrower at roughly its own borrowing cost: Broadcom's January 2031 bonds yield 5.79% and the loan works out to about 60 basis points over Treasuries, compared with investment grade chip financings that have paid mostly 200 basis points or more over the benchmark this year, while Oracle's own notes yield 8.08% for November 2031 and more than 9% for 2046s (a separate account puts Oracle's November five-year bonds at 7.45%).
+- 🔴 Sizing up Broadcom's exposure, the full loan would equal about a third of the $45.3 billion of free cash flow the company generated in fiscal 2026 (the year ended Nov. 1), or about four months of free cash flow, and Broadcom guarantees part of what customers owe on AI equipment leases, which management expects to grow from $1.5 billion on Nov. 1 to about $50 billion by the end of fiscal 2027; adding the loan and the expected guarantees comes to about $66 billion, almost a year and a half of free cash flow at last fiscal year's rate.
+- 🔴 Customer concentration is also cited: Broadcom's five largest end customers accounted for about half of revenue in fiscal 2026, up from about 40% in fiscal 2025.
 
 **Key Watch Items:**
-- Whether Oracle, Broadcom or OpenAI comment on or confirm the reported up-to-$15.7 billion loan arrangement, which Reuters could not immediately verify, and any draws Oracle makes under it after reporting no outstanding borrowings as of Nov. 30.
-- Friday's implementation of the U.S. law further restricting China's access to advanced U.S. chips and chipmaking equipment, and whether Trump takes action before Jan. 1 on the Export Controls Modernisation Act.
-- Whether OpenAI signs any external sale agreement for the Jalapeño chip, with mass shipments reported as expected by late 2027 and production ramping in 2028.
+- Watch for any confirmation or comment from Broadcom on the reported up-to-$15.7 billion loan to Oracle, which Broadcom did not immediately address on the request for comment.
+- Watch whether Oracle draws any amount under the facility, which runs to March 29, 2029, and whether either company names the counterparty or the hardware.
+- Watch the growth of Broadcom's equipment lease guarantees from $1.5 billion on Nov. 1 toward the roughly $50 billion management expects by the end of fiscal 2027.
 
-**Live Thesis Narrative (2026-12-30):** Broadcom's custom AI ramp still anchors the evidence: fiscal 2026 revenue rose 66.7% to $106.5 billion, fourth-quarter revenue of $35.4 billion beat expectations, and fiscal 2027 AI semiconductor revenue guidance was raised to $125 billion. New reporting adds a financing dimension to that ramp: The Information reported, citing two people familiar with the deal, that Oracle has arranged to borrow up to $15.7 billion from Broadcom to buy OpenAI's custom-designed Jalapeño chips, though Reuters could not immediately verify it. Policy remains the swing factor — the Export Controls Modernisation Act passed the Senate on Dec. 20 and the House on Dec. 21 and will become law without President Trump's signature if he takes no action by Jan. 1, with chipmaker shares already losing ground into that implementation. Broadcom had gained 24.6% in December, closing at $404.12 on Dec. 28, then gave up 3% before the open Dec. 29; the reported price was $397.98 on Dec. 29, a market value of about $1.90 trillion.
+**Live Thesis Narrative (2026-12-31):** Broadcom enters 2027 having just reported fiscal 2026 fourth-quarter revenue of $35.44 billion, up 96.7% year over year, with AI semiconductor revenue of $22.3 billion, up 245% and above its own $21.7 billion guide (reported December 9), and has lifted its fiscal 2027 AI revenue target to $125 billion from $115 billion while guiding Q1 FY2027 revenue to about $38.7 billion. CEO Hock Tan says custom XPUs are 'rapidly gaining share from merchant GPUs' across five frontier model customers and that demand exceeds supply; the board added a $20 billion buyback and an 11% dividend increase to $0.72. Against that, the stock is moving on a widening set of financing and policy exposures: residual-value/lease guarantees management expects to grow from $1.5 billion to roughly $50 billion by the end of fiscal 2027, a reported up-to-$15.7 billion Oracle loan facility tied to OpenAI's Jalapeño chips, roughly half of fiscal 2026 revenue from five customers, gross margin guided to about 71% from 73%, and an Export Controls Modernisation Act set to become law Jan. 2 amid Chinese countermeasure warnings. Shares were $393.69 on December 30, having risen about 24.6% in December after the report but also showing sharp AI-sector drawdowns earlier in the month.
 
 **Key Drivers:**
-- Fiscal 2026 revenue reached $106.5 billion, a 66.7% increase, with fourth-quarter revenue of $35.4 billion up 96.7% year-over-year, driven by AI semiconductor sales of $22.3 billion, a 245% increase; the quarter reported December 9 beat expectations of about $34.9 billion and adjusted earnings of $3.91 topped the $3.82 consensus.
-- Management raised its fiscal 2027 AI semiconductor revenue forecast to $125 billion from a prior $115 billion, and guided for first-quarter fiscal 2027 revenue of $38.7 billion with AI revenue of $26 billion, exceeding Wall Street estimates of $37.2 billion.
-- CEO Hock Tan stated that custom XPUs are rapidly gaining share from merchant GPUs at the company's five frontier model customers, with XPU revenue growing 270% year-over-year to account for approximately 75% of AI revenue, and that demand continues to exceed Broadcom's ability to supply.
+- Broadcom's fiscal 2026 fourth quarter, reported December 9, delivered record revenue of $35.44 billion, up 96.7% year over year, with AI semiconductor revenue up 245% to $22.3 billion versus its own $21.7 billion forecast, adjusted EPS of $3.91 above the $3.81 estimate, and semiconductor solutions revenue up 140% to $26.53 billion.
+- The company raised its fiscal 2027 AI semiconductor revenue forecast to $125 billion from $115 billion and guided first-quarter fiscal 2027 revenue to approximately $38.7 billion, including $26 billion of AI semiconductors, above the roughly $37.2 billion Wall Street estimate.
+- CEO Hock Tan said custom XPUs are 'rapidly gaining share from merchant GPUs' among Broadcom's five frontier model customers, with XPU revenue up 270% to about 75% of AI revenue; the company shipped three XPUs in high volume for three customers in fiscal 2026 and expects four different XPUs to four customers in fiscal 2027.
 
 **Key Risks:**
-- Broadcom's residual value guarantee exposure for customer compute deals is expected to climb from $1.5 billion to approximately $50 billion by the end of fiscal 2027, tied to money-losing AI labs such as Anthropic and OpenAI; a Financial Times report said Broadcom has agreed to backstop most of the tens of billions of dollars OpenAI's chip deployment needs.
-- Alphabet is reportedly reducing orders for Broadcom's TPU 8i chips by 1 million units, or 20% of planned 2027 shipments, to reallocate capital to MediaTek-designed chips, which would cut approximately 5% of Broadcom's total AI chip revenue.
-- President Trump said Sunday he will not sign the Export Controls Modernization Act of 2026 and will let sweeping restrictions on Chinese access to advanced American AI chips become law without his signature; the package passed the Senate on Dec. 20 and the House on Dec. 21 and will become law if he takes no action by Jan. 1, and news24 said its commercial impacts extend beyond Nvidia and could potentially hurt sales at companies including Advanced Micro Devices, Broadcom and ASML.
+- Broadcom's customer equipment-lease guarantees are expected to climb from $1.5 billion on November 1 to about $50 billion by the end of fiscal 2027 — including a residual value guarantee capped at $43 billion tied to $63 billion of Anthropic financing — and one analysis puts the loan plus expected guarantees at about $66 billion, almost a year and a half of fiscal 2026 free cash flow.
+- The Export Controls Modernisation Act of 2026, passed 331-0 in the House and unanimously in the Senate, is set to become law January 2 after President Trump said he would not sign it; coverage flags commercial impacts for Broadcom and ASML among others, China has vowed 'resolute countermeasures' and is reported to be considering sweeping rare earth export restrictions, and Broadcom shares dipped on the news.
+- Customer concentration is rising: Broadcom's five largest end customers accounted for about half of fiscal 2026 revenue, up from about 40% in fiscal 2025, and analyst Patrick Moorhead said concentration among a handful of hyperscalers and AI labs is both a moat and a potential risk.
 
 **Upcoming Catalysts:**
-- The Export Controls Modernisation Act, passed by the Senate on Dec. 20 and the House on Dec. 21, will become law without President Trump's signature if he takes no action by Jan. 1, the same day a U.S. law further restricting China's access to advanced U.S. chips and chipmaking equipment is implemented.
-- Broadcom's fiscal first-quarter 2027 earnings report is scheduled for March 3, 2027, with revenue guidance of $38.7 billion and AI semiconductor revenue of $26 billion; management expects about 100% year-over-year revenue growth and adjusted gross margin of about 71%.
-- Implementation deadlines in the new law include a 150-day window for allied countries such as the Netherlands and Japan to align their own export controls, and a requirement that key provisions of the Chip Security Act be implemented within a year of enactment.
+- Broadcom's fiscal first-quarter 2027 report, guided to $38.7 billion revenue including $26 billion of AI semiconductors, against a Wall Street estimate of $3.88 per share.
+- The Export Controls Modernisation Act becomes law without the president's signature, and coverage points to chip-share pressure on Broadcom among affected companies.
+- Frore Systems, which says it is collaborating with Broadcom to cool its next-generation AI XPUs, is to demonstrate LiquidJet products at CES.
 
 **Open Questions:**
-- Will Oracle, Broadcom or OpenAI confirm the reported up-to-$15.7 billion loan arrangement that Reuters could not immediately verify, and whether OpenAI signs any external sale agreement for the Jalapeño chip?
-- How will Commerce implement the new law, including the requirement that key Chip Security Act provisions be implemented within a year of enactment, and what is the size of Broadcom's commercial exposure to the Chinese market?
-- Will China's vowed countermeasures, including the reported rare earth restrictions or outright ban, disrupt Broadcom's supply chain, and how will allies such as the Netherlands and Japan tighten chipmaking equipment exports?
+- Will Broadcom or Oracle confirm the reported up-to-$15.7 billion loan facility — the parties disclosed matching terms without naming each other or the hardware — and how much Oracle actually draws?
+- What triggers payments under the customer lease guarantees management expects to reach about $50 billion, given the CFO describes them as 'purely contingent' with 'de minimis' expected payouts?
+- Is the reported ~20% Google cut to 2027 TPU shipments real, and how much does the unresolved report weigh on 2027 custom-chip volume assumptions?
 
 ### SEC EDGAR Filings (CIK 0001730168)
-- **`4`** (2026-12-23) 🆕 — [O'Toole Amie Thuener (Chief Financial Officer) sold 787 shares @ $394.19 (~$310,228) (holds 46,260 shares after) [10b5-1]](https://www.sec.gov/Archives/edgar/data/1730168/000173016826000104/0001730168-26-000104-index.html)
-- **`4`** (2026-12-23) 🆕 — [TAN HOCK E (President and CEO) sold 43,836 shares @ $392.66 (~$17,212,647) (holds 750,638 shares after)](https://www.sec.gov/Archives/edgar/data/1211588/000173016826000102/0001730168-26-000102-index.html)
-- **`4`** (2026-12-23) 🆕 — [Kawwas Charlie B (President, SSG) sold 9,190 shares @ $395.61 (~$3,635,667) (holds 777,994 shares after)](https://www.sec.gov/Archives/edgar/data/1608425/000160842526000004/0001608425-26-000004-index.html)
-- **`4`** (2026-12-23) 🆕 — [Brazeal Mark David (Chief Legal & Corp Affairs Ofc) gifted 7,343 shares; sold 12,657 shares @ $398.77 (~$5,047,232) (holds 158,871 shares after)](https://www.sec.gov/Archives/edgar/data/1627720/000173016826000100/0001730168-26-000100-index.html)
-- **`144`** (2026-12-23) 🆕 — [Brazeal Mark David (Officer) filed notice to sell (12,657 shares, ~$5,047,238) around 12/23/2026](https://www.sec.gov/Archives/edgar/data/1627720/000192109426001368/0001921094-26-001368-index.html)
+- **`4`** (2026-12-23) — [O'Toole Amie Thuener (Chief Financial Officer) sold 787 shares @ $394.19 (~$310,228) (holds 46,260 shares after) [10b5-1]](https://www.sec.gov/Archives/edgar/data/1730168/000173016826000104/0001730168-26-000104-index.html)
+- **`4`** (2026-12-23) — [TAN HOCK E (President and CEO) sold 43,836 shares @ $392.66 (~$17,212,647) (holds 750,638 shares after)](https://www.sec.gov/Archives/edgar/data/1211588/000173016826000102/0001730168-26-000102-index.html)
+- **`4`** (2026-12-23) — [Kawwas Charlie B (President, SSG) sold 9,190 shares @ $395.61 (~$3,635,667) (holds 777,994 shares after)](https://www.sec.gov/Archives/edgar/data/1608425/000160842526000004/0001608425-26-000004-index.html)
+- **`4`** (2026-12-23) — [Brazeal Mark David (Chief Legal & Corp Affairs Ofc) gifted 7,343 shares; sold 12,657 shares @ $398.77 (~$5,047,232) (holds 158,871 shares after)](https://www.sec.gov/Archives/edgar/data/1627720/000173016826000100/0001730168-26-000100-index.html)
+- **`144`** (2026-12-23) — [Brazeal Mark David (Officer) filed notice to sell (12,657 shares, ~$5,047,238) around 12/23/2026](https://www.sec.gov/Archives/edgar/data/1627720/000192109426001368/0001921094-26-001368-index.html)
 - **`4`** (2026-12-17) — [O'Toole Amie Thuener (Chief Financial Officer) withheld for tax 1,550 shares @ $349.95 (~$542,422) (holds 47,047 shares after)](https://www.sec.gov/Archives/edgar/data/1730168/000173016826000098/0001730168-26-000098-index.html)
 - **`4`** (2026-12-17) — [Brazeal Mark David (Chief Legal & Corp Affairs Ofc) withheld for tax 8,059 shares @ $349.95 (~$2,820,247) (holds 178,871 shares after)](https://www.sec.gov/Archives/edgar/data/1627720/000173016826000096/0001730168-26-000096-index.html)
 - **`10-K`** (2026-12-16) — [Annual Report (10-K): The aggregate market value of voting and non-voting common equity held by non-affiliates as of May 1, 2026, based upon the closing sale price of such shares on The Nasdaq Global...](https://www.sec.gov/Archives/edgar/data/1730168/000173016826000094/avgo-20261101.htm)
@@ -98,50 +98,50 @@
 - **`8-K`** (2026-12-09) — [Current Report / Material Event (8-K): Item 2.02 (Results of Operations), Item 8.01 (Other Events), Item 9.01 (Financial Statements & Exhibits) — OF THE SECURITIES EXCHANGE ACT OF 1934](https://www.sec.gov/Archives/edgar/data/1730168/000173016826000089/avgo-20261209.htm)
 - **`8-K`** (2026-10-27) — [Current Report / Material Event (8-K): Item 2.03 (Direct Financial Obligation) — OF THE SECURITIES EXCHANGE ACT OF 1934](https://www.sec.gov/Archives/edgar/data/1730168/000119312526434271/d148323d8k.htm)
 
-### News & Catalysts (Last 36h — 117 items)
+### News & Catalysts (Last 36h — 107 items)
 
 **Flagged Catalyst Headlines:**
+- `[FINANCING]` [OpenAI’s Own Chips Just Got $15.7 Billion of Broadcom Financing. AMD Has a Big Problem](https://finnhub.io/api/news?id=62202ad6c09094336cdcace74cfdc95797ada06e8ae2a4250c74cfa5b8dff531) — _Yahoo_ (Jan 01 04:37 HKT)
+- `[CONTRACTS]` [Broadcom’s Reported $15.7B Oracle Deal Locks Out Nvidia—Buy the Custom Silicon Breakout](https://finnhub.io/api/news?id=4c2bba5a94c9b322b52771791b46efa276a5f2a31b0fcf99ea144944d557d2b9) — _Yahoo_ (Jan 01 01:55 HKT)
+- `[ANALYST]` [Broadcom (NASDAQ:AVGO) Stock Rating Upgraded by Erste Group Bank - MarketBeat](https://news.google.com/rss/articles/CBMiwgFBVV95cUxNWGVlVjVLTVFrVG1yekdrTDV3cFFKR3E2SDlZOGI3OTFaRk1OeFY4d2lTSTA2QnhZd2x0X3psejJVQ2NycFk2T0piRGxCYWl3QkRBRXhHczc5NWNiWTNwOFk5V25HRGV2WE0xYkxaTkFabGhUWlZMNm1aMDBxY3QzTERPWFoxODRsbmVCYjBBRzIwcS16NVQyLWw0aDhNVno4R0o0cHRkMDdnN2RTeU1wVVhYWlhsSjFLSjRoRmFEWDF3QQ?oc=5) — _MarketBeat_ (Jan 01 00:13 HKT)
+- `[EARNINGS]` [Broadcom Is Only Up 13% in 2026, but Its Adjusted Earnings Grew 72%. Time to Buy?](https://finnhub.io/api/news?id=788ed2304ac9d3e1ce5867d3f932d729b7d5a5c5c9b508378ccafdb42f4c4b02) — _Yahoo_ (Dec 31 21:51 HKT)
+- `[EARNINGS]` [Broadcom (AVGO) Stock Price Prediction: $390.30 tests support after Q4 revenue jumped 97% and AI revenue guidance rose to $125 billion - Blockchain News](https://news.google.com/rss/articles/CBMinAFBVV95cUxOWWVRWGJZVk1LYjlmam9fN3lSdENLZE5nUjdyWXByMVVHcXpxTjJ0Y0Q1eFgzYzNrUjFfNW9QcVBMSUZibGxQb2diODV0RTZnSm1ZbUp6SzRlS2dlOU9YUGxfdHc3dVg0SlZ2LXZiblh6ZnAyR01iY3lvWFJhN29hVkJ0VzExbnB6WjgyS1pyWTJ2LUNBTC00cldNbUI?oc=5) — _Blockchain News_ (Dec 31 16:20 HKT)
 - `[FINANCING]` [Why Broadcom’s $15.7B AI Loan Deserves a Closer Look](https://finnhub.io/api/news?id=54bae536c0c595d9a26207cd274d237ead91118ad3884348faf03b09fa8d88f7) — _Yahoo_ (Dec 31 05:33 HKT)
 - `[FINANCING]` [Oracle Eyes $15.7 Billion Broadcom Loan for OpenAI Chips](https://finnhub.io/api/news?id=b3ff8bbd82627a4fe9a0c12f4d6d9697a9dc1e8af816fbae16bef24b44235f83) — _Yahoo_ (Dec 31 02:11 HKT)
 - `[CONTRACTS]` `[FINANCING]` [Broadcom-Oracle Chip Financing Deal May Add Pressure on Nvidia, Wedbush Says](https://finnhub.io/api/news?id=e0d0a20c001052702547c5cb38f8c80973c6f75dd4ec85bf83e28229be7b7cef) — _Yahoo_ (Dec 31 01:11 HKT)
 - `[FINANCING]` [Broadcom Agreed To Lend Up To $15.7 Billion, Reportedly To Oracle. The Loan Isn't The Real Risk](https://finnhub.io/api/news?id=9bce8ccf56155d9aed7b8d6ec48da97ac32640aa6f677872ec50cebbc5389e24) — _Yahoo_ (Dec 31 00:00 HKT)
 - `[CONTRACTS]` [Broadcom Stock Takes Center Stage in $15.7 Billion Oracle Chip Deal](https://finnhub.io/api/news?id=a5aed32df164bf2dfe36d45942f44f8dcbeb51ff003d29eb87ce4e455e97acee) — _Yahoo_ (Dec 30 21:50 HKT)
-- `[CONTRACTS]` `[FINANCING]` [Broadcom, not Nvidia, is financing Oracle's $15.7 billion AI chip deal: Report](https://finnhub.io/api/news?id=ebddd78fe016fd078368b8a8921f382c34da38743b6e92f9f7ccf37602a1b770) — _Yahoo_ (Dec 30 20:59 HKT)
-- `[EARNINGS]` [AI predicts Broadcom stock price for Q1 2027 - Finbold](https://news.google.com/rss/articles/CBMic0FVX3lxTE9RaEVrczNfVmtxblo4Sm1hZVA5TmdiU1FTQjE3cDh1RUxjZVNkcEY4blhXYzJzLWxxRXRib1ZESEV3NmlSLUlLUGQ0MDUyQXBvR095MzZHNVRmSmJ6RktpbXdqakNYU1hrN2JvWkNqUGRrOVE?oc=5) — _Finbold_ (Dec 30 20:49 HKT)
-- `[FINANCING]` [Oracle secures $16bn Broadcom loan for OpenAI chips](https://finnhub.io/api/news?id=4fe305d95c2903058cd0e1cc8fe96c0a074a6e7002f25d6ab4bb07950b397920) — _Yahoo_ (Dec 30 18:58 HKT)
-- `[FINANCING]` [Oracle Taps Broadcom for Up to $15.7 Billion Financing for OpenAI’s Jalapeño Chips, Potentially Boosting - Benzinga](https://news.google.com/rss/articles/CBMioAJBVV95cUxNSEc0TUJ2aDhiOUpNWVNZaV9Tby14Z2VJdTc0dG9Hd1pLUnBhSHpKd0hoQVVBdkhvNjE5cklRbTdfQ0dHX3U5ZHY2RjZPMWU5RTlyQWRvcDc3aEJBZEhHbmJQR0lPbTQ5a0hJVnREWnJReW41MDc3bTdhTzZvSEdOMWFBNkdRZDYyWlBJYS1Vc1ZRNmdFQ2c5dVVtSlY1QXp4SkVLV25Cc1lLdWhkektXeGFaNDdpQ0RVNVZsSVRzSUNtUWNWWWc4cHlQaTlOWTJTcGtjUC1heXk4RzFCbEFOYTNNWVgwYVNGLWMtclYwaWllemJQUkpjRDRHX281NzdUanhCdmNmbUszQVhOVzFienphUUc3X1hzRjRZQWN0ejk?oc=5) — _Benzinga_ (Dec 30 15:51 HKT)
-- `[EARNINGS]` [Erste Upgrades Broadcom Stock to Buy as Contracted Revenue Reaches $186 Billion](https://finnhub.io/api/news?id=156260b6d0640e9e7829ca49be00c1d254652e1a189eb762b568e6dec188415d) — _Yahoo_ (Dec 30 04:53 HKT)
 
 **Other Recent Headlines:**
-- [Broadcom (NASDAQ:AVGO) Shares Down 1.1% - Should You Sell? - MarketBeat](https://news.google.com/rss/articles/CBMisAFBVV95cUxPRF9rY25ZdlVsTlZXWDJYYTh4cVBuYTRObUNIUU1iLUhxVUVJcE5wV2k4ejc1WXFIQThxb0pvRTVyMml2MHJySEk2ZGNDSDdWSEZaTGZWNmFxRllQcWptbklKNC1HWHl6ZDJPUUFROHZ3VXdodEdyZjIwMTRjTlpKZnpERFh2QU0wOXR3ZWtteG5WWEtRUmpVTE1URG85aHJ5QzY2NGRGczVrckFpT1Q0RQ?oc=5) — _MarketBeat_ (Dec 31 06:35 HKT)
-- [Even if Micron’s 2027 Profits “Go Down 50%,” It Would Still Out-Earn Broadcom. So Which One Is Mispriced?](https://finnhub.io/api/news?id=704a95193cb3336161a9b70843190c3fc5e06e53403d856f6e6549c2fb158d71) — _Yahoo_ (Dec 31 04:15 HKT)
-- [Michael Burry Swapped His NVIDIA Calls for Broadcom Last Week. Broadcom Has Climbed 26% in a Month, While NVIDIA Is Falling 3% Today](https://finnhub.io/api/news?id=cfd8d679eeeddcce8a31f5ae0ff2a4fc41c44855e3d280fca28e73b9648387c0) — _Yahoo_ (Dec 31 03:56 HKT)
-- [Form 4 Broadcom Inc For: 30 December By Investing.com - Investing.com India](https://news.google.com/rss/articles/CBMinAFBVV95cUxQM1ktaWJsZnNlSnpsdEQ4NG9rVVp0dGVUVVVkd3YyZzFpM2dxUjBMT0I2VU1saTlIcWh6OEhoMkJzQVlJUWk5UWxaNFpzczFhMEM3eTAxWXFSdnIzU0p3LUlLenFKOHZPTUlTemx6ZHVJWHlCRVRNM1ZkTzl0cFRMTnJ6VEFhRTZKYUFWeTFXbmlmX1BtQnNLOHgycG0?oc=5) — _Investing.com India_ (Dec 31 02:20 HKT)
-- [Broadcom Will Lend Oracle $15.7 Billion to Buy Broadcom’s Own Chips](https://finnhub.io/api/news?id=5ee2b4af51d43aea2b7dbd8579057e0647e50040a9d3a82e2e34062fe30a04f6) — _Yahoo_ (Dec 31 02:19 HKT)
-- [Broadcom Could Lend Oracle $15.7 Billion for OpenAI's Nvidia Rival](https://finnhub.io/api/news?id=3a311a5836070396ba3eb96e90b3abab6f5d54a99456d114c12e48053c348b61) — _Yahoo_ (Dec 31 02:15 HKT)
-- [Nvidia, Micron or Broadcom: Where Would $1,000 Go the Furthest?](https://finnhub.io/api/news?id=0833608ae37fbe758d26387912d8bec9c5ff7204a13ffb65b221c803f5eb88f2) — _Yahoo_ (Dec 31 01:03 HKT)
-- [Why this strategist favors Nvidia and Broadcom despite tech fears](https://finnhub.io/api/news?id=ce5493c3e1bbad7190e696fc3b0a659f31fd8ac97bce164ffc97586648bb9c09) — _Yahoo_ (Dec 31 00:25 HKT)
+- [Broadcom (NASDAQ:AVGO) Shares Down 1.7% - Here's What Happened - MarketBeat](https://news.google.com/rss/articles/CBMitgFBVV95cUxQVnREQkFvaVlZOXk2N3NRODVhN2w0aVJTSFVVeXRoZFRhNDJxcGFFSDVkRFRHQ29ESGFyZjlkWEVFc2lSeVMtbEk3UTc0ZHljSU5nZnh3RmdOMURJdVluRkpqcnNRaGlJM1o2cWw1M2MtVXo0ZUNPRU1rLWptZFZYcF9wbU5QTjE4S0Q5MkFPN0ZTa0F6N2t4ZGVKZVczVC0xcGdtNUdyWjhCSEQzSy15TlplcHVvdw?oc=5) — _MarketBeat_ (Jan 01 06:21 HKT)
+- [Broadcom Reportedly Agrees to Lend Oracle Up to $15.7 Billion for OpenAI’s Chips as Nvidia Pushes Back. That’s More OpenAI Risk for Broadcom](https://finnhub.io/api/news?id=18c6b8e16d6e88466d57f6a6867c6fbd5dbe1da9de0bdd8368dee9e912979af9) — _Yahoo_ (Jan 01 05:20 HKT)
+- [Broadcom (AVGO) Customers Face Up To Two Year Waits For AI Chips](https://finnhub.io/api/news?id=fc2aa58ab83f4198e50e356ff5656b7bacba1b0e5df2de79e6b79494d50cfd03) — _Yahoo_ (Jan 01 05:07 HKT)
+- [Form 4 Broadcom Inc For: 31 December By Investing.com - Investing.com Nigeria](https://news.google.com/rss/articles/CBMinAFBVV95cUxQTE41aUVSbDB0RHBlV09LMkJkVGZZVjBpNUhMU1BqcjZ6NEdxaG00aFktY0tJTFk0ZGl0dVM5anlwS1Z4YXVKdmNubU9jdGROVXJXVWtJVGRkbmNjSkZFMjgtcngxclVNQTduOHdSZnRSQTZVSEg1MVBpd3JQOS1XTDFXbmpZWmdMd2hnS1pJLU1ObGg5UlljRFFRVno?oc=5) — _Investing.com Nigeria_ (Jan 01 04:42 HKT)
+- [In 2028, Anthropic “Will Be Broadcom’s Largest Customer,” per Gil Luria. Broadcom’s Growth Now Rides on Two AI Labs](https://finnhub.io/api/news?id=06ce90dd5aa3cf40dbc884f67fbc1fd4170f1506c908474797e9f625179bffc1) — _Yahoo_ (Jan 01 02:26 HKT)
+- [Broadcom, Marvell Can’t Keep Up With Demand for Key AI Chips, Leaving Some Buyers Waiting Up to 2 Years](https://finnhub.io/api/news?id=0ec1797b3316ef67bf2d79137047b0eef12a26fbd4152cb62c6db447e3f7b2cc) — _Yahoo_ (Dec 31 23:45 HKT)
+- [Broadcom, Marvell AI Chip Buyers Face 2-Year Waits - Broadcom (NASDAQ:AVGO) - Benzinga](https://news.google.com/rss/articles/CBMiogFBVV95cUxOTkgzbzV4dXJkdGdtRnNqaGZ3TTJzTVNUNzd0cTcwZ1lfWm1YUV9tdV9BRDJnMjROdk0wc0lhQ1JNR0tQM2daVVN6OGFQajdTbU9aZGpqUzVlSkk0QmsyRElyeEk4N0lLN1FOMW01SW5ISXNvWkFSME1pazVfV0k2MzVqd0hoWkc4T1ZzVWZLdGlnWXRLWm8yMUlBOEVoLVc3Q0E?oc=5) — _Benzinga_ (Dec 31 23:45 HKT)
+- [Broadcom Is Reportedly Lending Oracle Up to $15.7 Billion](https://finnhub.io/api/news?id=30822b0217b2b43f4a59e5044f9b9af04444e3ae292630a26b8f027065bab812) — _Yahoo_ (Dec 31 22:52 HKT)
 
 ### Feed Provenance & Health
 | Feed | Status | As Of | Detail / Reason | Retryable |
 | :--- | :--- | :--- | :--- | :--- |
-| Finnhub (`Quote`) | `OK` | 2026-12-30 | last $393.69 | — |
+| Finnhub (`Quote`) | `OK` | 2026-12-31 | last $386.85 | — |
 | Finviz (`Valuation & Positioning`) | `OK` | session | 42 fields | — |
-| Tauric (`Daily OHLCV 260D`) | `OK` | 2026-12-30 | 260 bars · C2C 21D RV 57.0% | — |
-| Factor Benchmarks (`OLS Beta/R²`) | `OK` | 2026-12-30 | SMH, SPY | — |
-| OptionCharts (`IV & OI Flow`) | `OK` | 2026-12-30 | 11 metrics | — |
-| Tauric (`Options Breakdown & Walls`) | `OK` | 2026-12-30 | CW $400 · PW $320 · MP $380 · 25Δ Skew +0.2pts · OI-GEX $170.4M/1% | — |
+| Tauric (`Daily OHLCV 260D`) | `OK` | 2026-12-31 | 260 bars · C2C 21D RV 54.3% | — |
+| Factor Benchmarks (`OLS Beta/R²`) | `OK` | 2026-12-31 | SMH, SPY | — |
+| OptionCharts (`IV & OI Flow`) | `OK` | 2026-12-31 | 11 metrics | — |
+| Tauric (`Options Breakdown & Walls`) | `OK` | 2026-12-31 | CW $400 · PW $320 · MP $395 · 25Δ Skew +3.8pts · OI-GEX $22.8M/1% | — |
 | SEC EDGAR (`XBRL Financials`) | `OK` | 2026-11-01 | 10-K FY · Cash $28.62B · RPO $186.00B | — |
 | SEC EDGAR / Finnhub (`Filings`) | `OK` | 2026-12-23 | 12 filings via Finnhub | — |
 | Finnhub (`Analyst & Insider MSPR`) | `OK` | 2026-12 | MSPR 2026-12 | — |
 | Finviz Batch (`Peers & Benchmarks`) | `OK` | session | 4/4 peers | — |
-| Local Repo CSVs (`Macro Read-Across`) | `OK` | 2026-12-31 | 4/4 fresh (gpu, credit, fedwatch, positioning) | — |
+| Local Repo CSVs (`Macro Read-Across`) | `OK` | 2027-01-01 | 4/4 fresh (gpu, credit, fedwatch, positioning) | — |
 | Tauric (`Analyst Consensus`) | `OK` | live | 47 analysts · mean $502.07 | — |
 | Tauric (`Earnings Calendar`) | `OK` | live | next earnings 2027-03-03 | — |
-| Tauric (`Security Digest`) | `OK` | 2026-12-30 | 7 bullets · 4 watch items | — |
-| Tauric (`Live Thesis`) | `OK` | 2026-12-30 | 6 drivers · 6 risks · 4 catalysts | — |
-| Tauric (`Research Stance`) | `OK` | 2026-12-30 | stance: POSITIVE | — |
-| News (`Finnhub / Google RSS`) | `OK` | 36h window | 203 headlines (2/2 feeds) | — |
+| Tauric (`Security Digest`) | `OK` | 2026-12-31 | 7 bullets · 4 watch items | — |
+| Tauric (`Live Thesis`) | `OK` | 2026-12-31 | 6 drivers · 6 risks · 3 catalysts | — |
+| Tauric (`Research Stance`) | `OK` | 2026-12-31 | stance: POSITIVE | — |
+| News (`Finnhub / Google RSS`) | `OK` | 36h window | 236 headlines (2/2 feeds) | — |
 
 ### Coverage Boundary — What Free Public Data Cannot Observe
 - **Real-Time Short Borrow Utilization & Cost-to-Borrow (`CTB`) (Lagged):** Public Short Interest updates twice monthly with a ~10–14d settlement lag; live shares-on-loan, borrow-fee spikes, and prime-broker recall squeeze risk require IBKR SLB, ORTEX, or S3 Partners.

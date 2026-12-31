@@ -1,54 +1,54 @@
-## BE Daily Briefing — 2026-12-31 06:54 HKT
+## BE Daily Briefing — 2027-01-01 06:51 HKT
 
 **Setup Trend: `COUNTER-TREND BOUNCE (>50D, <200D)`**
-**PM Sizing Directive: `QUARTER WEIGHT / DEFENSIVE (0.25x)`** (Score **-6**, range -12..+7)
-> **Desk Alerts:** **CLUSTER INSIDER SELLING (4 Form 4 sales, 2 discretionary, ~$3M in 14d)** · **HEAVY SHARE DILUTION (+39.0% YoY XBRL)** · **REAL-RATE HEADWIND (`10Y Real 2.90%`)** · **OFFTAKER CREDIT OVERHANG (`ORCL CDS 365 bp`)** · **SYSTEMIC AI CREDIT CONTAGION / DEFENSIVE DIRECTIVE — quarter-weight cap** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF` · PM -5** · Working-capital drag (XBRL OCF/NI 52% — cash conversion lags GAAP) · XBRL fundamental inflection (GM +480 bp / Rev +144.9% YoY) · LIGHT SESSION VOLUME (`Rel Vol 0.44x`, ~$1.4B/d) — liquid tape, weaker breakout confirmation
-> **Trade Expression:** Defensive posture — reduced cash delta, protective put spreads or collar; avoid naked call-spread chasing against trend · Pair hedge: ~$150 `GRID` per $100 notional (β=2.94, R²=76%, capped 1.5x)
-> **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **8.0%** (1σ 1W 12.5%) · Target **2.0%** (0.25x) · Starter ≤**4.0%** · Drift band ±**1.0%**
-> **Hysteresis / Confirmation:** `CONFIRMED (3 sessions)`
-> **Execution Timing Flags:** LIGHT SESSION VOLUME (`Rel Vol 0.44x`, ~$1.4B/d) — liquid tape, weaker breakout confirmation
+**PM Sizing Directive: `NO NEW ADDS / MACRO & EVENT VETO`** (Score **-8**, range -12..+7)
+> **Desk Alerts:** **CLUSTER INSIDER SELLING (4 Form 4 sales, 2 discretionary, ~$3M in 14d)** · **HEAVY SHARE DILUTION (+39.0% YoY XBRL)** · **REAL-RATE HEADWIND (`10Y Real 3.01%`)** · **OFFTAKER CREDIT OVERHANG (`ORCL CDS 364 bp`)** · **SYSTEMIC AI CREDIT CONTAGION / DEFENSIVE DIRECTIVE — quarter-weight cap** · **MACRO FLOWS: `MECHANICAL FLUSH` · PM -6** · Working-capital drag (XBRL OCF/NI 52% — cash conversion lags GAAP) · XBRL fundamental inflection (GM +480 bp / Rev +144.9% YoY) · LIGHT SESSION VOLUME (`Rel Vol 0.36x`, ~$1.1B/d) — liquid tape, weaker breakout confirmation
+> **Trade Expression:** No new cash adds; hold reduced/hedged exposure until macro/trend veto clears · Pair hedge: ~$150 `GRID` per $100 notional (β=2.94, R²=76%, capped 1.5x)
+> **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **9.1%** (1σ 1W 11.0%) · Target **0.0%** (0.00x; core hold cap **2.3%**) · Starter ≤**4.5%** · Drift band ±**1.0%**
+> **Hysteresis / Confirmation:** `FAST DE-RISK (T+0)`
+> **Execution Timing Flags:** LIGHT SESSION VOLUME (`Rel Vol 0.36x`, ~$1.1B/d) — liquid tape, weaker breakout confirmation
 
 ### Price, Valuation, Positioning & Sentiment
 | Metric | Snapshot |
 | :--- | :--- |
-| **Last Price** | **$210.36** (**+0.89%** / +$1.85) · Day $206.29 – $218.25 |
-| **Valuation & EV** | Mkt Cap **$62.19B** · EV **$62.52B** · TTM Sales $3.83B · EV/Sales **16.3x** · Fwd P/E **39.17x** · P/FCF 141.59x · P/S 16.24x · P/B 32.16x |
+| **Last Price** | **$205.54** (**-2.29%** / $-4.82) · Day $202.00 – $210.97 |
+| **Valuation & EV** | Mkt Cap **$60.77B** · EV **$61.10B** · TTM Sales $3.83B · EV/Sales **16.0x** · Fwd P/E **38.27x** · P/FCF 138.34x · P/S 15.87x · P/B 31.43x |
 | **Growth & Margins** | Sales Q/Q **138.10%** · EPS Next Y **$5.37** (YoY 67.81%) · GM **32.31%** / OM **14.80%** / PM **13.53%** · Curr Ratio **3.67** (Quick 2.98) |
 | **Balance Sheet & Dilution** | Est. Cash **~$2.49B** ($8.41/sh) · Implied Net Debt **~$330M** · Debt/Eq **1.44** · Out 295.54M (Float 278.13M) |
 | **Audited XBRL & Cash Quality** | _10-Q 9M 2026-09-30_ · Cash **$2.49B** · Debt **$2.48B** (Net Cash **$10M**) · Cust. Prepay **$93M** · Lease Oblig $162M · OCF **+$273M** (OCF/NI **52%** ⚠️) · CapEx **$231M** (8% rev) · FCF **+$42M** (+1.4% mgn) |
 | **XBRL Multi-Q Trajectory** | Rev YoY **+144.9%** · GM YoY **+480 bp** · Shares YoY **+39.0%** ⚠️ · CapEx/Rev YoY **+4.9 pp** |
-| **Technicals & Perf** | 52W High **$351.28** (-40.12%) · 52W Low $84.14 (+150.01%) · 52W Pos **47%** · vs SMA20 3.76% / SMA50 7.00% / SMA200 -8.28% · Perf 1W **1.62%** · 1M **9.32%** · YTD **142.10%** |
-| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$202.75** / 50D **$196.59** / 200D **$229.34** · 1σ 1W Move **±$26.28** (±12.5%, RV) · ATR(14) $15.15 (+0.9 ATR vs 50D) · C2C 21D RV **90.1%** (Gap share 0.64x) · VRP **-11.6%** (Options cheap vs RV) |
-| **Earnings Calendar** | **2027-02-04** _(in 36d)_ · Est. EPS **$1.12** · Est. Rev **$1.46B** _(Tauric)_ |
-| **Short Interest** | **8.57%** of float · 23.83M shares · 1.56 days to cover |
+| **Technicals & Perf** | 52W High **$351.28** (-41.49%) · 52W Low $84.14 (+144.28%) · 52W Pos **45%** · vs SMA20 1.89% / SMA50 4.73% / SMA200 -10.47% · Perf 1W **-5.50%** · 1M **-9.54%** · YTD **136.55%** |
+| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$201.73** / 50D **$196.25** / 200D **$229.57** · 1σ 1W Move **±$22.66** (±11.0%, IV) · ATR(14) $14.71 (+0.6 ATR vs 50D) · C2C 21D RV **69.8%** (Gap share 0.70x) · VRP **+9.7%** (Fairly priced vs RV) |
+| **Earnings Calendar** | **2027-02-04** _(in 35d)_ · Est. EPS **$1.12** · Est. Rev **$1.46B** _(Tauric)_ |
+| **Short Interest** | **8.57%** of float · 23.83M shares · 1.58 days to cover |
 | **Ownership** | Institutional **80.58%** · Insider **5.93%** |
-| **Options Flow** | **56.99K** contracts (2026-12-30) · Put/Call Vol **0.60** |
-| **Options OI & IV** | OI **1.01M** (30d avg 1.07M, 0.94x) · P/C OI **1.02** · 30d IV **78.5%** (IV Rank **7**) · Call Wall **$250** / Put Wall **$200** / Max Pain **$205** (2026-12-31) _(Tauric OI)_ · 25Δ Skew **+2.5 pts** (balanced) · Unsigned OI-GEX **$37.4M/1%** · IV Term **1.04x** (flat) · Front Straddle **±3.2%**, spread 6.0% · Pin: near Max Pain $205 (-2.5%) |
-| **Tape / Momentum** | RSI(14) **54.15** · Rel Vol **0.44x** (Avg 15.23M) _(light session vol, ~$1.4B/d)_ · 60D β_GRID **2.94** (R² 76%) · β_SPY **3.91** (R² 57%) · Idio 1D **+2.3%** (+0.7σ vs `GRID` / 5D -1.5%) · Finviz β 3.74 |
-| **Analyst Consensus** | **16 Buy** (6 SB / 10 B) / 10 Hold / 2 Sell (25 analysts · `BUY`) · Mean Target **$274.68** (**+30.6%**) (Med $289.00 · Range $102.00–$354.00) · Fwd EPS **$5.38** (TTM $1.62) _(Tauric)_ |
+| **Options Flow** | **74.52K** contracts (2026-12-31) · Put/Call Vol **0.67** |
+| **Options OI & IV** | OI **1.02M** (30d avg 1.07M, 0.95x) · P/C OI **1.02** · 30d IV **79.5%** (IV Rank **8**) · Call Wall **$220** / Put Wall **$200** / Max Pain **$205** (2027-01-08) _(Tauric OI)_ · 25Δ Skew **+5.0 pts** (balanced) · Unsigned OI-GEX **$46.5M/1%** · IV Term **0.95x** (contango) · Front Straddle **±8.8%**, spread 5.3% · Pin: near Put Wall $200 (-2.7%), near Max Pain $205 (-0.3%) |
+| **Tape / Momentum** | RSI(14) **51.78** · Rel Vol **0.36x** (Avg 15.09M) _(light session vol, ~$1.1B/d)_ · 60D β_GRID **2.94** (R² 76%) · β_SPY **3.89** (R² 56%) · Idio 1D **+0.7%** (+0.2σ vs `GRID` / 5D -2.3%) · Finviz β 3.73 |
+| **Analyst Consensus** | **16 Buy** (6 SB / 10 B) / 10 Hold / 2 Sell (25 analysts · `BUY`) · Mean Target **$274.68** (**+33.6%**) (Med $289.00 · Range $102.00–$354.00) · Fwd EPS **$5.38** (TTM $1.62) _(Tauric)_ |
 | **Insider Sentiment** | MSPR **-29.2** · Net -82,357 shares (2026-05) _(stale >60d)_ · 90D Form 4: 10 sales (2 discr, ~$10M, 0.02% float, max 11% of stake) / 0 buyers |
-| **Headline Sentiment** | **Bearish** (1 bullish / 23 neutral / 3 bearish) · Tauric Digest: 5+ / 2− |
+| **Headline Sentiment** | **Bearish** (1 bullish / 17 neutral / 6 bearish) · Tauric Digest: 5+ / 2− |
 
 ### Institutional Relative Value & Macro Read-Across
 | Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | P/B | Sales Q/Q | GM | Debt/Eq | Short Flt |
 | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **BE** | $210.36 | 1.62% / 9.32% / 142.10% | $62.19B | 16.3x | 39.17x | 32.16x | 138.10% | 32.31% | 1.44 | 8.57% |
-| GEV | $807.05 | 0.98% / 3.97% / 23.48% | $213.61B | 4.6x | 31.81x | 18.77x | 26.87% | 21.65% | 0.25 | 4.36% |
-| VST | $142.48 | -3.87% / 12.30% / -11.68% | $48.36B | 3.4x | 14.74x | 12.45x | 24.89% | 29.25% | 3.35 | 2.70% |
-| CEG | $270.99 | -3.15% / 13.05% / -23.29% | $95.28B | 3.5x | 20.37x | 2.91x | 38.46% | 16.08% | 0.71 | 3.49% |
-| VRT | $180.58 | -0.62% / -3.81% / 11.46% | $69.53B | 5.3x | 18.15x | 12.64x | 61.18% | 35.93% | 0.61 | 4.09% |
-| **Peer Median** | — | -1.9% / +8.1% / -0.1% | — | 4.0x | 19.3x | 12.5x | +32.7% | 25.4% | 0.66 | 3.8% |
+| **BE** | $205.54 | -5.50% / -9.54% / 136.55% | $60.77B | 16.0x | 38.27x | 31.43x | 138.10% | 32.31% | 1.44 | 8.57% |
+| GEV | $796.68 | -2.22% / -0.75% / 21.90% | $210.86B | 4.5x | 31.40x | 18.53x | 26.87% | 21.65% | 0.25 | 4.36% |
+| VST | $138.68 | -6.25% / 5.85% / -14.04% | $47.07B | 3.3x | 14.35x | 12.12x | 24.89% | 29.25% | 3.35 | 2.70% |
+| CEG | $267.20 | -5.13% / 5.43% / -24.36% | $93.95B | 3.5x | 20.08x | 2.87x | 38.46% | 16.08% | 0.71 | 3.49% |
+| VRT | $176.13 | -5.80% / -13.09% / 8.72% | $67.82B | 5.1x | 17.70x | 12.33x | 61.18% | 35.93% | 0.61 | 4.09% |
+| **Peer Median** | — | -5.5% / +2.3% / -2.7% | — | 4.0x | 18.9x | 12.2x | +32.7% | 25.4% | 0.66 | 3.8% |
 
-- **Relative Valuation vs Peers:** EV/Sales **+302.5%** vs peer median · Fwd P/E **+103.4%** vs peer median · P/B **+156.4%** vs peer median
-- **AI Compute Demand Pulse (GPU Spot Rent) (2026-12-31):** **B300** Settle **$8.06/hr** (CRWV $18.80) · **B200** Settle **$6.53/hr** (CRWV $14.38) · **H200** Settle **$4.22/hr** (CRWV $8.14) · **H100** Settle **$3.21/hr** (CRWV $8.07)
-- **AI Inference Token Economics (Ornn OTPI, 2026-12-31):** Closed **$0.6375** vs Open **$0.0478/Mtok** (**13.3x** frontier moat)
-- **Power Fuel Input (2026-12-30):** Henry Hub NG **$2.76/MMBtu** (-0.1% 1D / -21.6% 1M) — _lower feedstock cost tailwind for behind-the-meter fuel-cell & gas-turbine $/kWh_
-- **AI Data-Center Offtaker Credit (2026-12-30):** ORCL 5Y CDS **365.1 bp** [ELEVATED (250–400 bp)] (+8.6 bp WoW) · Hyperscaler 5Y Bond Avg **55.5 bp** · US HY CCC OAS **1,335 bp** [DISTRESSED]
-- **Rates & Discount-Rate Backdrop (2026-12-30):** 10Y UST **5.06%** (+2 bp WoW) (Real **2.90%** +3bp / BE 2.16%) · Regime `REAL-RATE SHOCK (5%+ UST)`
-- **Systematic Positioning Gate (2026-12-30):** Regime **`FRAGILE / TRIGGER CLIFF`** · VIX **15.55** · SKEW **149.95** · CTA **-22/100** · PM **-5** (`DEFENSIVE / HEDGED — TRIM HIGH-BETA GROSS, TIGHT NET, OWN CHEAP INDEX PUTS`) · MOVE **89.14**
+- **Relative Valuation vs Peers:** EV/Sales **+300.0%** vs peer median · Fwd P/E **+102.6%** vs peer median · P/B **+157.1%** vs peer median
+- **AI Compute Demand Pulse (GPU Spot Rent) (2027-01-01):** **B300** Settle **$8.06/hr** (CRWV $18.80) · **B200** Settle **$6.36/hr** (CRWV $14.38) · **H200** Settle **$4.22/hr** (CRWV $8.14) · **H100** Settle **$3.21/hr** (CRWV $8.07)
+- **AI Inference Token Economics (Ornn OTPI, 2027-01-01):** Closed **$0.6124** vs Open **$0.0400/Mtok** (**15.3x** frontier moat)
+- **Power Fuel Input (2026-12-31):** Henry Hub NG **$2.70/MMBtu** (-23.4% 1M) — _lower feedstock cost tailwind for behind-the-meter fuel-cell & gas-turbine $/kWh_
+- **AI Data-Center Offtaker Credit (2026-12-31):** ORCL 5Y CDS **364.4 bp** [ELEVATED (250–400 bp)] (+7.9 bp WoW) · Hyperscaler 5Y Bond Avg **57.9 bp** · US HY CCC OAS **1,344 bp** [DISTRESSED]
+- **Rates & Discount-Rate Backdrop (2026-12-31):** 10Y UST **5.21%** (+17 bp WoW) (Real **3.01%** +14bp / BE 2.20%) · Regime `REAL-RATE SHOCK (5%+ UST)`
+- **Systematic Positioning Gate (2026-12-31):** Regime **`MECHANICAL FLUSH`** · VIX **16.82** · SKEW **149.14** · CTA **-38/100** · PM **-6** (`DEFENSIVE / HEDGED — TRIM HIGH-BETA GROSS, TIGHT NET, OWN CHEAP INDEX PUTS`) · MOVE **88.64**
 
 ### Tauric AI Daily Digest & Thesis
-> **Tauric Research Stance:** ⚪ `POSITIVE` _(prepared 2026-12-30)_
+> **Tauric Research Stance:** ⚪ `POSITIVE` _(prepared 2026-12-31)_
 
 > **Daily Digest (2026-12-30):** Bloom Energy Slips 1.9% on China Chip-Curbs Anxiety, With Mizuho Seeing Limited Damage
 - 🔴 `[price move]` Bloom Energy shares fell 1.9% on Monday, Dec. 29, 2026, amid anxiety over tightening U.S. chip export policy toward China, with President Trump signaling he would approve legislation restricting chip exports; analysts at Mizuho suggested the curbs would inflict limited damage on the company.
@@ -103,51 +103,50 @@
 - **`4`** (2026-10-02) — [IMMELT JEFFREY R (Director) acquired/granted 81 shares @ $276.98 (~$22,435) (holds 201,324 shares after)](https://www.sec.gov/Archives/edgar/data/1233164/000119312526412559/0001193125-26-412559-index.html)
 - **`4`** (2026-10-02) — [WARNER CYNTHIA J (Director) acquired/granted 83 shares @ $276.98 (~$22,989) (holds 34,978 shares after)](https://www.sec.gov/Archives/edgar/data/1570212/000119312526412558/0001193125-26-412558-index.html)
 
-### News & Catalysts (Last 36h — 28 items)
+### News & Catalysts (Last 36h — 26 items)
 
 **Flagged Catalyst Headlines:**
-- `[CAPACITY / DC]` [Bloom Energy Is Up 28% in a Month. Is SpaceX’s 4.3 GW Permit Filing Really That Good? - TIKR.com](https://news.google.com/rss/articles/CBMirAFBVV95cUxObzk3am85ekJ0OGNQZm9wZkdNUTRGUE4waUlNWFZZelJqa3ZDMjZncnZCWl9sei1ibnJSeUE3SFRiZ2pSXzZ0NjdaYUdoenFrMkYwWEg5WmFXNldnZlRRRWNHMzk5allOeWJEYlJNdGlGdWtUWjRpcXNDRWt2RU5iLVBQVnY2TktHa1FhLXVxRkZ6elZRT3cyaTk4WE9TS0Z0QVM1eGJfRkgzOE45?oc=5) — _TIKR.com_ (Dec 30 23:00 HKT)
+- `[CAPACITY / DC]` [Texas’s Governor-Elect Vows to Block Data Center Permits. That’s a Risk for SpaceX’s $24 Billion Starbase Campus](https://finnhub.io/api/news?id=d3438ee9791ee16d4c46f7c445c3e1d5a0dbf6e50eb0c48216b6da3048e7c1ac) — _Yahoo_ (Jan 01 02:36 HKT)
+- `[EARNINGS]` [Bloom Energy (BE) Stock May Be 37% Undervalued After Q3 Revenue Jump - Simply Wall St](https://news.google.com/rss/articles/CBMizAFBVV95cUxNdzN2Rm9nNFk4TU9jMFJNZUNaUWZpVjNLWFltQmJ2ZHNIOUJxRnVBWmtEZ25TMzdKb0cxMnhhLXk4LTl1YmNBdFBYLW8wM0tsdnFOWEZpM3VRYnNrUy10UU1nc3VKb0ZZMmh3d3NZMThwWkh2dXJwY3Zfb05xaHEwcmE2UzUtdER1RFJqMGZSSnJVNDIxMjIwVHViMXc1U01RM1ZocWRhR0Rmemx1MmQxMFAtOW8zWnItS1FPS2FaSlY2ekZYeXp4ME5rdTjSAdIBQVVfeXFMUDZ5NnRFcV9XVXZ6MmduaG50N2NBcXhpeW1TR3U5QkN2b3JEem0tVHNVQ3htYXFjUDhWZDJwR1llX3NobUZESUtGcC01bTFtYWlVOTJCM1VwZU1EXzhvdkxVeXl1aFUyMUZCSmN1cG5DZ0tBd01RMFVXcFB1LW5zTTNYRGltRVFrM0RBTTAwYmpMWmhVTTJ4aVFHZ1ZBQlV1UDZEemhEanpIQXlUWmVpd3FwWjFjNzEzbEdUaGJMOFlPZDFTRm9fcGRFMWZEdERnVEJn?oc=5) — _Simply Wall St_ (Jan 01 02:11 HKT)
+- `[CAPACITY / DC]` `[CONTRACTS]` [FuelCell Energy Slides 4% a Day After Amending Its CEO’s Contract to Boost Severance, Extending a 34% One-Month Plunge](https://finnhub.io/api/news?id=181fed9e43311203a5228fd3718c7664c5e8293cebc9418bacfe718c02b0b6c8) — _Yahoo_ (Jan 01 00:02 HKT)
+- `[CAPACITY / DC]` [Bloom Energy stock faces delay risk at Oracle Project Jupiter - AD HOC NEWS](https://news.google.com/rss/articles/CBMiwgFBVV95cUxOWnQ5dFBvQnpyQU81Mjh2RzJmUE5ROFZCRW5ZSUJqR2hyWmF3aEx4YTZHNjA1emlvQ0x4bHhER2F0VEx0VEg5RU5OX0tUTC1uajN3NXVtYUtHdm9MVmtVTnZOZ3BxaHE5c2VDdDFCR01aWmphVXF4VlE5YTNLUHI5UkNLcDFSN3h1bjZWODZKYVRyZmxjVmZnQS1CMDdTWVJtNDhza3J1bDB4djFrUk5wSXhTWmt6eTJpZHkyOGNPTEstUQ?oc=5) — _AD HOC NEWS_ (Dec 31 19:52 HKT)
+- `[CAPACITY / DC]` [3 AI Infrastructure Stocks for Rising Data Center Power Demand](https://finnhub.io/api/news?id=c9618361aa8fd2c9e002497572af536bf7d7d34c9498052b9367867e0675776a) — _Yahoo_ (Dec 31 09:10 HKT)
+- `[CAPACITY / DC]` [Bloom Energy Is Up 28% in a Month. Is SpaceX’s 4.3 GW Permit Filing Really That Good? - TIKR.com](https://news.google.com/rss/articles/CBMiqwFBVV95cUxPelJYaG9aS21tc25naHZzcUI4VU5VUW9IdjlEMnVScF96aEIwRlVoa0Z4cVpHZjZuVksxV3djSTdVZjN3S2NaOFp4ZDViVTZIbmc1SGh3Zmx5RHBzNjlvdGFaQmdXRFZIN0RVb3A5elVhZDhnQjYyeHRLT05KMmh4QWJYWnp5SjU0S1hvLVg1TzJLVjdudW9MdzV2cmJSaXNMWnB4ajVqWFRQT1E?oc=5) — _TIKR.com_ (Dec 30 21:49 HKT)
 - `[PEER READ-THROUGH]` `[CAPACITY / DC]` [GE Vernova: Watch Turbine Prices, Not Just Orders](https://finnhub.io/api/news?id=a55f70ba00976be807ab9a07cbb2da2d2b0d3fe54a08b4bf6bc325e36d078cf7) — _Yahoo_ (Dec 30 21:10 HKT)
 - `[EARNINGS]` [Bloom Energy’s $4.6 Billion Revenue Target Could Change Its Stock Outlook - The Globe and Mail](https://news.google.com/rss/articles/CBMi6AFBVV95cUxORUhaMXE4SWNJVXBjNTUyb05JQUFqVzhoVE0tOUxIMXNBaDY4ZURqWGJXa0hlUk1nSkVYdjNwVWVCeHFmX0otb2hXekJwN040VVp4bmVQendDLUd0VXNJWF9OV244Y1hVUGhxZUJDS194anpSdUdXdjNqTjEtRjJrVm1uM0E0Z0NtZHk0cEtlTncxZ1RRUzRKZzFTYTJjLTFrVWYzVDMtM3BEWElMMTFzOG15YnRFUzJ6RUs5dWJaYWFsTEFIRTZVd0J3LXY2aF9MNkNuazZUQVR1NktRSFNGRlF6TkJvRVds?oc=5) — _The Globe and Mail_ (Dec 30 21:05 HKT)
 - `[CAPACITY / DC]` [Bloom Energy Jumps 28% in a Month on SpaceX Permit Filing, but No Order Yet - BigGo Finance](https://news.google.com/rss/articles/CBMidkFVX3lxTE12RWt0M2tBOThoc1I1N1ZzMlo2Qnp0TUZiSm4yR00yenQxM25xbnNMRjNLVl9sXzVoQlVtdXFSeTM4S3N1UXI5dGJEaFExQ1lRelFLT0s2WFFKZ2FxSktrTTBObmZkdk5ZNl81UXZxcEVtNEMzUHc?oc=5) — _BigGo Finance_ (Dec 30 21:05 HKT)
-- `[CAPACITY / DC]` `[ANALYST]` [Key facts: Bloom Energy lifts outlook; SpaceX plans 4.3 GW; Mizuho backs 2027 long bet - TradingView](https://news.google.com/rss/articles/CBMi3gFBVV95cUxNeGxsZWI2cm5kSUNMZjV2TVBOWHViVmV4VjFyWVk4SDFqWTdlaWNFT01hX1lKdEFZU0pZT1poYlJoRm00ZHNHRmNJNXJhOFU0NTdpWDB0TUlKZDJ4Nlc2QXk2T0pLa1k2blZtWFJuOENxN3lSTWZraDhERm5ENm82MGxSLWNsUG5Ebi1qYkhPYUc4MmJJLTNJb2RQZUZITm1FdWpVWER5R0wwRGN0b2JuUU54eGpJT1JPdDhyNUdtU00wa2ZxVFA0Q0ZoVWpVRkpwaEVuZzdVeU1fZWNYb1E?oc=5) — _TradingView_ (Dec 30 16:00 HKT)
-- `[ANALYST]` [AI Investment Focus Shifts to Power; Mizuho Names Bloom Energy (BE.US) as Top Pick for 2027, Warns on Large-Cap Tech Stocks - Moomoo](https://news.google.com/rss/articles/CBMiqAFBVV95cUxNU0RlNk1sRXZNOVhHU3JzVVo2REQwTEszdk5TUG1WOEw4Z19nbmZwR01wV0NVZDVoM0M3Y0hFVjZlZnhOeUp0czVQaTVJWHh5X0QzVEJ1S2tDMDQ3bXh5bklEU3IyUkFsZV9JZmhYTlJVRE54Skh3TDdNSkwtUV9FR1VrQzNKVER0NVpMdXg1MkF5d1VEb2NPQ2JKLVhVX1h2dHBkS1JaMEs?oc=5) — _Moomoo_ (Dec 30 07:32 HKT)
-- `[ANALYST]` [Mizuho Picks Bloom Energy Over Nvidia and Micron as Its Top Stock for 2027 - GuruFocus](https://news.google.com/rss/articles/CBMiswFBVV95cUxNMlhMbndPMlRmc2dCQVVKOF9scnloMngxMEZMcFVoSmdqQjNHS25GNG41QlgwRUVGYnM4X3pWZC1ZZndWeVpfNUNaeUVjdkJhaWhFOFZuMU1GeXV3MzB3N3lkNE9pdUk0TjdReFZ4N3VUMER1TkVQTG5Gc2UzOEw0S3l5UDRKZkZhSEpncXkwdHkwT0xEY1MzR09QU3Etb1U2clpLc0Z3dFBsbElNak1FZHVNdw?oc=5) — _GuruFocus_ (Dec 30 06:52 HKT)
-- `[ANALYST]` [Mizuho's 2027 Tech Playbook: Bloom Energy Is the Top Pick, Nvidia and Apple Face Early-Year Pressure - BigGo Finance](https://news.google.com/rss/articles/CBMidkFVX3lxTE54Z2gtSWZuOHdWV3dLeElvN0UxTjQ2bGU0bURFanJSRnJtbDNtdG90NTNKQ3N5VnpsSmk4alNnanJsbnlaVmRMT0VES2NWNHF5N2FXeGluUmVQS01lbUdyVHFyZk1LY1hHQnQ3b2pGYTRvTG50V3c?oc=5) — _BigGo Finance_ (Dec 30 06:25 HKT)
-- `[ANALYST]` [Mizuho Sends a Wake-Up Call to Nvidia Stock Investors](https://finnhub.io/api/news?id=cf07a47a3bbec31294721219e3d3cfe47dcd9577417a767b4ad10d851c1bb805) — _Yahoo_ (Dec 30 05:37 HKT)
-- `[EARNINGS]` `[CAPACITY / DC]` [FuelCell Energy Is Down 26% in a Month After an Earnings Miss and an ExxonMobil Patent Fight. What Will It Take to Get FCEL Stock Back to $7.50?](https://finnhub.io/api/news?id=49652ed55ec8186ffbe2921430eafc2001c14de823763734d45a35f3904f9f14) — _Yahoo_ (Dec 30 02:51 HKT)
 
 **Other Recent Headlines:**
-- [Form 4 Bloom Energy Corp For: 30 December By Investing.com - Investing.com Canada](https://news.google.com/rss/articles/CBMiowFBVV95cUxQNVZlQXo1U2VvNXdXaTZVdzJ5bHpYTEUxY1BrOEVabnc2NWFKeTRIcHg3ejBDVkFkb3gwRVJmQk8tblpCR2lmNmp6TWc0RzhmMmU1aG1WOWI4cjhxenVjZmJuVGpydGNURUlFU3VhZERuZmkyeW5EUmhnZklQdk4yN1BQWHN4Z0w0Q3pQU3B6SUk0UEg3ZVJ0QmZ3U3R2VTFYczA4?oc=5) — _Investing.com Canada_ (Dec 31 06:05 HKT)
-- [Fervo Energy Is Down 62% From Its May High. What Will It Take to Get Back to $42?](https://finnhub.io/api/news?id=98fa403b31657c5d42679a87a95176390c882c84c83b7631f50c71fb3f6214cc) — _Yahoo_ (Dec 31 00:25 HKT)
-- [Bloom Energy's Cash, Not Its Price, Is The Warning](https://finnhub.io/api/news?id=32b72f367f5cce6d594e4721ad6201c40bc9687c9ea862012272878bbc56968b) — _Yahoo_ (Dec 30 23:00 HKT)
-- [Bloom Energy Climbs 1% Before The Opening Bell - Timothy Sykes](https://news.google.com/rss/articles/CBMijwFBVV95cUxPRkJGUXJDYWU0MWhuRzNnM201UXNxZktMVE9TUVpIVTJhSFBjb1hCOExtdUxYMEFMaFBsZ1Y3aHV2aXNqd2Z4RHRpd3Qybk56YnhkV3lfMmVlUk01NDhIVV9HN1QyWmZqN3Bzbk5aUzh0bHFoTE1KdHo4Q2lRdEhSRDBDWnJpdWFsOXk2TENDcw?oc=5) — _Timothy Sykes_ (Dec 30 13:15 HKT)
-- [Bloom Energy shares rise 9% as AI infrastructure rally continues - scanx.trade](https://news.google.com/rss/articles/CBMivwFBVV95cUxQRm9fOXdkUHdiR2F4emJyNFVzeWpCc3VndnFtTWp3RE9tSDFHUUVYci1UTU1pajQySTU4dU9qenF1VWMyaWRIQ01kTnlIWVd5bjZQZ1ZTRWM1RzR1dGZHOXU2SUxlWGRlNFA0ZEk3YkV2aFNrMldVcmRuOGwxb1Q4eU91N2JtWnZ4YnhPRUJCWUhTNFljUFNhVktiT0hDdVNmTzhQd0JFY0Z5NmtqRnlJYnJ6eV84ZXRvR2xGZEp0OA?oc=5) — _scanx.trade_ (Dec 30 07:43 HKT)
-- [Bloom Energy’s Next Flavors Are Playful Takes on Childhood Treats - Parade Magazine](https://news.google.com/rss/articles/CBMic0FVX3lxTFBLYmI5MGxtd3VvYnVrQ0J5OFcwcm43aVhRakUydjF1bUdERmJHSTl5ajZLSm8tNndvRjBsOEViZFVrMlNHNzRCUTNZWGdPZVFjMk0yVUZVWFpyZjk5NERrSDdWSnROQWItUzBDRUJxLWxmTWM?oc=5) — _Parade Magazine_ (Dec 30 06:50 HKT)
-- [Bloom Energy (NYSE:BE) Stock Price Down 2.6% - Here's What Happened - MarketBeat](https://news.google.com/rss/articles/CBMivAFBVV95cUxQbE5FRGdONGVOaWNFd2g0TTVFUjVXRXgzcGZyMTNGejdnREk1dXpSRHJlXzYtbFNvTUJxSGUyX1N1WDdBeElvM3g4dGhwQzZZOFZHdmgydFBUS2JyRVR0ckFIcFNyYUpoN1poXzh1Z3QyUmVvT0w0aGdrZllGN193U011dzVsVWZCZzVLdmNRV0UzcVM2YmtwdUZVZE04dkJQTXNyVmhBVEJBM08teGdCc3pnVzRDWGhZQk1zdQ?oc=5) — _MarketBeat_ (Dec 30 06:23 HKT)
-- [Baird’s Ross Mayfield sees Bloom Energy and GE ... - Pluang](https://news.google.com/rss/articles/CBMiogFBVV95cUxOS2w2TVVZQS02TjdDNFRfNFdFeU9yUDU1RUExZFhBWFNLSmNVRkNIOS1ueS1wYVJQUkp4UkhNQnZJVDJuVk9nc2RWRkJrZmJwS0ZJeElYcERrMUgtc01WNTJiNTNacGVKY3pOaVlTNWhqcnlMSjQ5R2R4RWduRWlDaVNIaXZxR1ZTQVh6bkhGd3hpbEFBekRzMEF3VzlhLXNWclE?oc=5) — _Pluang_ (Dec 30 03:08 HKT)
+- [Bloom Energy (NYSE:BE) Shares Down 2.3% - Time to Sell? - MarketBeat](https://news.google.com/rss/articles/CBMirAFBVV95cUxPNjNPaXFPeEZVejNVN2M2R3BSRkZGZ0dNQUF3OHNTZGN5aWxRZE1LdEIwZ0pZYlBOa1NUZDhTOFBVelFzU0g5UWx6WFRITXV6WDZxeGlVMUJuMTBiSHFMdV9tWUxXZjhzUHp2eG00RHBsS09xLXpLaXBMTnVxbXpwVkVGSzRweVVWX3VyQmJOam9yQTNSbVR0ZzUzd2hfWDQzUVFBYUUwN1I2V1U1?oc=5) — _MarketBeat_ (Jan 01 06:21 HKT)
+- [Plug Power Is Sliding 5% Today and Has Lost 49% in 2026 as It Hovers Near $1. What Will It Take to Get PLUG Stock Back to $1.50?](https://finnhub.io/api/news?id=a4fe9ef542ec6d6bca39fe86ee8629b2fd36a1d4f00d795cbd07ce5c96924310) — _Yahoo_ (Jan 01 02:58 HKT)
+- [Prediction: The 1 Energy Stock That SpaceX's AI Spending Will Make a Winner By 2030.](https://finnhub.io/api/news?id=d9d8630d4d0e3ecd9b4dab0f2004cb4e089c75f235ce87c327cd6cfd24973f29) — _Yahoo_ (Jan 01 02:55 HKT)
+- [Bloom Energy Slides as Year-End Risk-Off Trading and Higher Rate Expectations Weigh on the Stock - Quiver Quantitative](https://news.google.com/rss/articles/CBMiyAFBVV95cUxOVXZFdkRiOTJUWjZfa1U1VG9DNmdTclBGcDlwdWdoR3ZjSHg4WVJSZHN0M09LTEdnOVdYLUVlQnZweGZSQW5NTkkzVmp3eGpTaHlzOVI5ZDNVV2ZRVlFTSkNzODF3SHppNXVZMzhLSDlkUlVzOGMtaFlVTmRxcHdTZDVEckFObjhxOW9wVHphLXlMV0FqT0pGX1NuNGtMUU16a1NDaVptazBwWmEyT2VLQ21uaW5yNkRENy1PU1VrQjlnR2hrcGZMTA?oc=5) — _Quiver Quantitative_ (Jan 01 01:33 HKT)
+- [Bloom Energy shares slip on year-end macro selloff - StreetInsider](https://news.google.com/rss/articles/CBMipgFBVV95cUxNNVI5SlFLLW5KZlBnT2xNNzE0MFdzN1dnUG5sTVFiSGFzOV9IcWVzOFFfZGNXZkQ3UDh2Y2IxTG5zeVBlMVBnaWVMTG9PeVJaQlVyRnBTTW1Yel9nenM5NjQ5MVhGbzZkWDJEdXdWRXNldzFabWFZYUhDYkxuMW9Ed2dBNGdpM1ppY1VybkxwOFlwQXVXVVpMTHJ2bWZhZURCV1h3M21R?oc=5) — _StreetInsider_ (Jan 01 01:04 HKT)
+- [How Does Bloom Energy Make Money? The Box, Not the Power - FourWeekMBA](https://news.google.com/rss/articles/CBMiYkFVX3lxTE0tOFhVZzE2a01Cb050NDBQRVJ4eTlrMkI1TExCeENObWQ5RHlWTkh0cFVkV3Z3VkVzNmNoYXNiRWxORjBOUGFpZGpxdzdmSkEwRVF3cDVucXB1Ym1mbTRTRDRB?oc=5) — _FourWeekMBA_ (Dec 31 23:09 HKT)
+- [Why is Bloom Energy stock sliding today? - Investing.com](https://news.google.com/rss/articles/CBMiowFBVV95cUxOWXRsQzRGWDJ0S2pXR3dEdXc1Rmo4VS1XQWluSHJxbHN0eHltdnpyUEhWUGlfbDJza2tvQjk1QU1PU1RaNVh0cUdkd25zX1hQcm5SOGVlR0xkNmxIdnBEN0ZhQlVUcDM2VmtvN3ljbVhWQWJadGFYcnJ0NEFIbldoZ0ZNTUpYTDFsbk80WlJSNS12VDlIZmoyR2h2aVptMHNieFBV?oc=5) — _Investing.com_ (Dec 31 23:02 HKT)
+- [S&P 500 Premarket Movers for December 31: Energy Gains, Airlines Decline](https://finnhub.io/api/news?id=c96eff675b6b45ede369fe37193a7d8f174cea1ccbb40dc5046687836e79c5e3) — _ChartMill_ (Dec 31 21:35 HKT)
 
 ### Feed Provenance & Health
 | Feed | Status | As Of | Detail / Reason | Retryable |
 | :--- | :--- | :--- | :--- | :--- |
-| Finnhub (`Quote`) | `OK` | 2026-12-30 | last $210.36 | — |
+| Finnhub (`Quote`) | `OK` | 2026-12-31 | last $205.54 | — |
 | Finviz (`Valuation & Positioning`) | `OK` | session | 42 fields | — |
-| Tauric (`Daily OHLCV 260D`) | `OK` | 2026-12-30 | 260 bars · C2C 21D RV 90.1% | — |
-| Factor Benchmarks (`OLS Beta/R²`) | `OK` | 2026-12-30 | GRID, SPY | — |
-| OptionCharts (`IV & OI Flow`) | `OK` | 2026-12-30 | 11 metrics | — |
-| Tauric (`Options Breakdown & Walls`) | `OK` | 2026-12-30 | CW $250 · PW $200 · MP $205 · 25Δ Skew +2.5pts · OI-GEX $37.4M/1% | — |
+| Tauric (`Daily OHLCV 260D`) | `OK` | 2026-12-31 | 260 bars · C2C 21D RV 69.8% | — |
+| Factor Benchmarks (`OLS Beta/R²`) | `OK` | 2026-12-31 | GRID, SPY | — |
+| OptionCharts (`IV & OI Flow`) | `OK` | 2026-12-31 | 11 metrics | — |
+| Tauric (`Options Breakdown & Walls`) | `OK` | 2026-12-31 | CW $220 · PW $200 · MP $205 · 25Δ Skew +5.0pts · OI-GEX $46.5M/1% | — |
 | SEC EDGAR (`XBRL Financials`) | `OK` | 2026-09-30 | 10-Q 9M · Cash $2.49B | — |
 | SEC EDGAR / Finnhub (`Filings`) | `OK` | 2026-12-17 | 17 filings via Finnhub | — |
-| Finnhub (`Analyst & Insider MSPR`) | `DEGRADED` | 2026-05 | MSPR 2026-05 · mspr_stale (213d >60d) | no |
+| Finnhub (`Analyst & Insider MSPR`) | `DEGRADED` | 2026-05 | MSPR 2026-05 · mspr_stale (214d >60d) | no |
 | Finviz Batch (`Peers & Benchmarks`) | `OK` | session | 4/4 peers | — |
-| Local Repo CSVs (`Macro Read-Across`) | `OK` | 2026-12-31 | 4/4 fresh (gpu, credit, fedwatch, positioning) | — |
-| Fuel Input (`Henry Hub NG / UNG`) | `OK` | 2026-12-30 | NG $2.76/MMBtu (-21.6% 1M) | — |
+| Local Repo CSVs (`Macro Read-Across`) | `OK` | 2027-01-01 | 4/4 fresh (gpu, credit, fedwatch, positioning) | — |
+| Fuel Input (`Henry Hub NG / UNG`) | `OK` | 2026-12-31 | NG $2.70/MMBtu (-23.4% 1M) | — |
 | Tauric (`Analyst Consensus`) | `OK` | live | 25 analysts · mean $274.68 | — |
 | Tauric (`Earnings Calendar`) | `OK` | live | next earnings 2027-02-04 | — |
 | Tauric (`Security Digest`) | `OK` | 2026-12-30 | 8 bullets · 4 watch items | — |
 | Tauric (`Live Thesis`) | `OK` | 2026-12-30 | 6 drivers · 6 risks · 4 catalysts | — |
-| Tauric (`Research Stance`) | `OK` | 2026-12-30 | stance: POSITIVE | — |
-| News (`Finnhub / Google RSS`) | `OK` | 36h window | 57 headlines (2/2 feeds) | — |
+| Tauric (`Research Stance`) | `OK` | 2026-12-31 | stance: POSITIVE | — |
+| News (`Finnhub / Google RSS`) | `OK` | 36h window | 67 headlines (2/2 feeds) | — |
 
 ### Coverage Boundary — What Free Public Data Cannot Observe
 - **Real-Time Short Borrow Utilization & Cost-to-Borrow (`CTB`) (Lagged):** Public Short Interest updates twice monthly with a ~10–14d settlement lag; live shares-on-loan, borrow-fee spikes, and prime-broker recall squeeze risk require IBKR SLB, ORTEX, or S3 Partners.

@@ -1,49 +1,49 @@
-## RKT Daily Briefing — 2026-12-31 06:54 HKT
+## RKT Daily Briefing — 2027-01-01 06:51 HKT
 
 **Setup Trend: `UPTREND (>50D & >200D)`**
-**PM Sizing Directive: `HALF WEIGHT / TACTICAL ONLY (0.5x)`** (Score **-3**, range -12..+7)
-> **Desk Alerts:** **SUSTAINED 90D INSIDER SELLING (4 Form 4 sales, 1 discretionary, ~$608M, 3.41% float)** · **HEAVY SHARE DILUTION (+248.8% YoY XBRL)** · **REFI FREEZE HEADWIND (`10Y UST 5.06%`) — half-weight cap** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF` · PM -5** · LIGHT TAPE (`Rel Vol 0.50x`, ~$306M/d) — weaker breakout confirmation
-> **Trade Expression:** Cash delta only (wide ATM spread 14% — avoid multi-leg options slippage)
-> **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **10.0%** (1σ 1W 6.4%) · Target **5.0%** (0.50x) · Starter ≤**5.0%** · Drift band ±**1.0%**
-> **Hysteresis / Confirmation:** `CONFIRMED (3 sessions)`
-> **Execution Timing Flags:** LIGHT TAPE (`Rel Vol 0.50x`, ~$306M/d) — weaker breakout confirmation
+**PM Sizing Directive: `NO NEW ADDS / MACRO & EVENT VETO`** (Score **-4**, range -12..+7)
+> **Desk Alerts:** **SUSTAINED 90D INSIDER SELLING (4 Form 4 sales, 1 discretionary, ~$608M, 3.41% float)** · **HEAVY SHARE DILUTION (+248.8% YoY XBRL)** · **REFI FREEZE HEADWIND (`10Y UST 5.21%`) — half-weight cap** · **MACRO FLOWS: `MECHANICAL FLUSH` · PM -6** · SUPPORT CLIFF WATCH (50D (+0.5%)) · LIGHT TAPE (`Rel Vol 0.56x`, ~$335M/d) — weaker breakout confirmation
+> **Trade Expression:** Cash delta only (wide ATM spread 22% — avoid multi-leg options slippage)
+> **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **10.0%** (1σ 1W 6.3%) · Target **0.0%** (0.00x; core hold cap **2.5%**) · Starter ≤**5.0%** · Drift band ±**1.0%**
+> **Hysteresis / Confirmation:** `FAST DE-RISK (T+0)`
+> **Execution Timing Flags:** SUPPORT CLIFF WATCH (50D (+0.5%)) · LIGHT TAPE (`Rel Vol 0.56x`, ~$335M/d) — weaker breakout confirmation
 
 ### Price, Valuation, Positioning & Sentiment
 | Metric | Snapshot |
 | :--- | :--- |
-| **Last Price** | **$14.61** (**-4.01%** / $-0.61) · Day $14.60 – $15.26 |
-| **Valuation & EV** | Mkt Cap **$41.46B** · EV **$68.90B** · TTM Sales $10.28B · EV/Sales **6.7x** · Fwd P/E **22.64x** · P/FCF 35.73x · P/S 4.03x · P/B 1.70x |
+| **Last Price** | **$14.38** (**-1.57%** / $-0.23) · Day $14.07 – $14.45 |
+| **Valuation & EV** | Mkt Cap **$40.81B** · EV **$68.25B** · TTM Sales $10.28B · EV/Sales **6.6x** · Fwd P/E **22.29x** · P/FCF 35.17x · P/S 3.97x · P/B 1.68x |
 | **Growth & Margins** | Sales Q/Q **34.19%** · EPS Next Y **$0.65** (YoY 15.94%) · GM **94.21%** / OM **36.36%** / PM **12.69%** · Curr Ratio **0.39** (Quick 0.39) |
-| **Balance Sheet & Dilution** | Cash/sh **$1.04** _(multi-class/Up-C: Out 1.91B implies $27.91B vs Mkt Cap $41.46B — cash/sh not scaled)_ · EV − Mkt Cap **~$27.44B** _(financials/warehouse lines — evaluate via P/B & corporate debt)_ · Debt/Eq **1.25** · Out 1.91B (Float 1.19B) |
+| **Balance Sheet & Dilution** | Cash/sh **$1.04** _(multi-class/Up-C: Out 1.91B implies $27.47B vs Mkt Cap $40.81B — cash/sh not scaled)_ · EV − Mkt Cap **~$27.44B** _(financials/warehouse lines — evaluate via P/B & corporate debt)_ · Debt/Eq **1.25** · Out 1.91B (Float 1.19B) |
 | **Audited XBRL & Cash Quality** | _10-Q 9M 2026-09-30_ · Cash **$2.70B** · Corp LT Debt **$10.72B** · OCF **+$2.55B** (OCF/NI **206%**) · CapEx **$120M** · FCF **+$2.43B** |
 | **XBRL Multi-Q Trajectory** | Shares YoY **+248.8%** ⚠️ |
-| **Technicals & Perf** | 52W High **$24.36** (-40.02%) · 52W Low $10.18 (+43.52%) · 52W Pos **31%** · vs SMA20 -4.90% / SMA50 2.56% / SMA200 4.96% · Perf 1W **-6.82%** · 1M **0.00%** · YTD **-24.54%** |
-| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$15.36** / 50D **$14.25** / 200D **$13.92** · 1σ 1W Move **±$0.94** (±6.4%, IV) · ATR(14) $0.59 (+0.6 ATR vs 50D) · C2C 21D RV **39.8%** (Gap share 0.72x) · VRP **+6.6%** (Fairly priced vs RV) |
-| **Earnings Calendar** | **2027-02-22** _(in 54d)_ · Est. EPS **$0.10** · Est. Rev **$2.27B** _(Tauric)_ |
-| **Short Interest** | **16.70%** of float · 199.29M shares · 4.76 days to cover |
+| **Technicals & Perf** | 52W High **$24.36** (-40.97%) · 52W Low $10.18 (+41.26%) · 52W Pos **30%** · vs SMA20 -6.03% / SMA50 0.50% / SMA200 3.33% · Perf 1W **-6.38%** · 1M **-4.58%** · YTD **-25.72%** |
+| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$15.30** / 50D **$14.31** / 200D **$13.92** · ⚠️ Support Cliff: 50D (+0.5%) · 1σ 1W Move **±$0.90** (±6.3%, IV) · ATR(14) $0.59 (+0.1 ATR vs 50D) · C2C 21D RV **38.8%** (Gap share 0.74x) · VRP **+6.4%** (Fairly priced vs RV) |
+| **Earnings Calendar** | **2027-02-22** _(in 53d)_ · Est. EPS **$0.10** · Est. Rev **$2.27B** _(Tauric)_ |
+| **Short Interest** | **16.70%** of float · 199.29M shares · 4.79 days to cover |
 | **Ownership** | Institutional **38.89%** · Insider **57.94%** |
-| **Options Flow** | **26.25K** contracts (2026-12-30) · Put/Call Vol **0.22** |
-| **Options OI & IV** | OI **1.05M** (30d avg 1.13M, 0.93x) · P/C OI **0.19** · 30d IV **46.4%** (IV Rank **11**) · Call Wall **$16** / Put Wall **$14** / Max Pain **$15.5** (2026-12-31) _(Tauric OI)_ · 25Δ Skew **-0.0 pts** (balanced) · Unsigned OI-GEX **$1.0M/1%** · IV Term **0.84x** (contango) · Front Straddle **±1.6%**, spread 130.6% ⚠️ |
-| **Tape / Momentum** | RSI(14) **45.43** · Rel Vol **0.50x** (Avg 41.90M) _(light session vol, ~$306M/d)_ · 60D β_XLF **1.11** (R² 16%) · β_SPY **0.12** (R² 0%) · Idio 1D **-3.3%** (-1.1σ vs `XLF` / 5D -9.1%) · Finviz β 2.24 |
-| **Analyst Consensus** | **10 Buy** (5 SB / 5 B) / 7 Hold / 0 Sell (13 analysts · `BUY`) · Mean Target **$16.56** (**+13.4%**) (Med $17.00 · Range $13.00–$21.00) · Target vs prev **-$0.06** (-0.4%) · Fwd EPS **$0.65** _(Tauric)_ |
+| **Options Flow** | **40.86K** contracts (2026-12-31) · Put/Call Vol **0.35** |
+| **Options OI & IV** | OI **1.06M** (30d avg 1.13M, 0.94x) · P/C OI **0.19** · 30d IV **45.2%** (IV Rank **8**) · Call Wall **$16** / Put Wall **$14** / Max Pain **$15** (2027-01-08) _(Tauric OI)_ · 25Δ Skew **-4.0 pts** (call-squeeze bid) · Unsigned OI-GEX **$4.6M/1%** · IV Term **0.99x** (flat) · Front Straddle **±5.4%**, spread 41.5% ⚠️ · Pin: near Put Wall $14 (-2.6%) |
+| **Tape / Momentum** | RSI(14) **43.14** · Rel Vol **0.56x** (Avg 41.61M) _(light session vol, ~$335M/d)_ · 60D β_XLF **1.12** (R² 16%) · β_SPY **0.14** (R² 0%) · Idio 1D **-0.9%** (-0.3σ vs `XLF` / 5D -7.1%) · Finviz β 2.24 |
+| **Analyst Consensus** | **10 Buy** (5 SB / 5 B) / 7 Hold / 0 Sell (13 analysts · `BUY`) · Mean Target **$16.56** (**+15.2%**) (Med $17.00 · Range $13.00–$21.00) · Fwd EPS **$0.65** _(Tauric)_ |
 | **Insider Sentiment** | MSPR **-99.9** · Net -42,917,315 shares (2026-12) _(incl. gifts/exchanges/10b5-1)_ · 90D Form 4: 4 sales (1 discr, ~$608M, 3.41% float, max 36% of stake) / 0 buyers |
-| **Headline Sentiment** | **Slightly Bullish** (1 bullish / 2 neutral / 0 bearish) · Tauric Digest: 4+ / 3− |
+| **Headline Sentiment** | **Slightly Bullish** (1 bullish / 6 neutral / 0 bearish) · Tauric Digest: 4+ / 3− |
 
 ### Institutional Relative Value & Macro Read-Across
 | Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | P/B | Sales Q/Q | GM | Debt/Eq | Short Flt |
 | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **RKT** | $14.61 | -6.82% / 0.00% / -24.54% | $41.46B | 6.7x | 22.64x | 1.70x | 34.19% | 94.21% | 1.25 | 16.70% |
-| UWMC | $1.01 | -2.88% / -7.34% / -76.94% | $1.62B | 7.7x | 6.85x | 1.77x | -60.92% | 80.25% | 8.61 | 27.25% |
-| PFSI | $61.17 | -4.24% / 1.87% / -53.60% | $3.18B | 4.1x | 8.64x | 0.73x | -34.08% | 85.04% | 3.52 | 13.13% |
-| Z | $26.29 | -4.12% / -10.24% / -61.46% | $5.92B | 2.0x | 11.69x | 1.40x | 7.10% | 72.53% | 0.11 | 7.65% |
-| **Peer Median** | — | -4.1% / -7.3% / -61.5% | — | 4.1x | 8.6x | 1.4x | -34.1% | 80.2% | 3.52 | 13.1% |
+| **RKT** | $14.38 | -6.38% / -4.58% / -25.72% | $40.81B | 6.6x | 22.29x | 1.68x | 34.19% | 94.21% | 1.25 | 16.70% |
+| UWMC | $0.93 | -4.90% / -24.81% / -78.71% | $1.50B | 7.7x | 6.32x | 1.64x | -60.92% | 80.25% | 8.61 | 27.25% |
+| PFSI | $60.92 | -3.62% / 1.48% / -53.79% | $3.17B | 4.1x | 8.60x | 0.73x | -34.08% | 85.04% | 3.52 | 13.13% |
+| Z | $26.44 | -2.22% / -10.31% / -61.24% | $5.95B | 2.0x | 11.75x | 1.41x | 7.10% | 72.53% | 0.11 | 7.65% |
+| **Peer Median** | — | -3.6% / -10.3% / -61.2% | — | 4.1x | 8.6x | 1.4x | -34.1% | 80.2% | 3.52 | 13.1% |
 
-- **Relative Valuation vs Peers:** EV/Sales **+63.4%** vs peer median · Fwd P/E **+162.0%** vs peer median · P/B **+21.4%** vs peer median
-- **Rates & Discount-Rate Backdrop (2026-12-30):** 10Y UST **5.06%** (+2 bp WoW) (Real **2.90%** +3bp / BE 2.16%) · Est. 30Y Mortgage **~6.81%–7.21%** (refi freeze — needs 10Y < 4.25%)
-- **Systematic Positioning Gate (2026-12-30):** Regime **`FRAGILE / TRIGGER CLIFF`** · VIX **15.55** · SKEW **149.95** · CTA **-22/100** · PM **-5** (`DEFENSIVE / HEDGED — TRIM HIGH-BETA GROSS, TIGHT NET, OWN CHEAP INDEX PUTS`) · MOVE **89.14**
+- **Relative Valuation vs Peers:** EV/Sales **+61.0%** vs peer median · Fwd P/E **+159.2%** vs peer median · P/B **+19.1%** vs peer median
+- **Rates & Discount-Rate Backdrop (2026-12-31):** 10Y UST **5.21%** (+17 bp WoW) (Real **3.01%** +14bp / BE 2.20%) · Est. 30Y Mortgage **~6.96%–7.36%** (refi freeze — needs 10Y < 4.25%)
+- **Systematic Positioning Gate (2026-12-31):** Regime **`MECHANICAL FLUSH`** · VIX **16.82** · SKEW **149.14** · CTA **-38/100** · PM **-6** (`DEFENSIVE / HEDGED — TRIM HIGH-BETA GROSS, TIGHT NET, OWN CHEAP INDEX PUTS`) · MOVE **88.64**
 
 ### Tauric AI Daily Digest & Thesis
-> **Tauric Research Stance:** ⚪ `NEUTRAL` _(prepared 2026-12-30)_
+> **Tauric Research Stance:** ⚪ `NEUTRAL` _(prepared 2026-12-31)_
 
 > **Daily Digest (2026-12-29):** Rocket Companies closes 2026 near $15.64, up 48% from its October low, with a RESPA class action and a Q4 revenue guide below Q3 in focus
 - 🔴 `[legal regulatory]` Borrowers sued Rocket Companies and its affiliates alleging that Rocket Homes rewarded real estate agents with referrals for steering buyers to Rocket Mortgage, sometimes on less favorable terms; Rocket moved to dismiss the RESPA suit in March, arguing a RESPA exception applied and that plaintiffs had not adequately alleged injury or timely claims.
@@ -100,33 +100,37 @@
 - **`4`** (2026-10-08) — [Brown Brian Nicholas (President  & Chief Fin Officer) withheld for tax 16,112 shares @ $11.59 (~$186,738) (holds 1,607,954 shares after)](https://www.sec.gov/Archives/edgar/data/1805284/000180528426000114/0001805284-26-000114-index.html)
 - **`4`** (2026-10-05) — [Bray Jesse K (Pres & CEO, Rocket Mortgage) sold 92,300 shares @ $12.39 (~$1,143,597) (holds 7,728,027 shares after) [10b5-1]](https://www.sec.gov/Archives/edgar/data/1543932/000154393226000007/0001543932-26-000007-index.html)
 
-### News & Catalysts (Last 36h — 3 items)
+### News & Catalysts (Last 36h — 7 items)
 
 **Other Recent Headlines:**
+- [Rocket Companies Inc (RKT) Stock News Today - TradingKey](https://news.google.com/rss/articles/CBMid0FVX3lxTE1MSXRrd0NZelFEWVBMYXRNS2Ywanp0RkxOaFJmdGlzNmNqTklXT3Y2ZjZESlNCOEJ3MmxQYkMzRWJIN1VjcmJyR1J4TTBoQUM0ZXB3NXlvdk1UTmptY21hUUkyRWpLVGI3ZU9RUy0xRzNHZXJqenRj?oc=5) — _TradingKey_ (Dec 31 09:05 HKT)
 - [Rocket Companies (RKT) Falls 4.0%, GF Score 70/100 - GuruFocus](https://news.google.com/rss/articles/CBMiiwFBVV95cUxPeDdQMnVKbnBJNFVNc3ZPeHJGOEZVZE9XRVlfTWROQzg1WGdxS1hyOGVtaF9hNTJOSXlFNTBxaEZPNlkxanF4THQ5MFc1NEVmRWcxXzRPUEczZTlPTFZJWDJyaVVaR3M2NW81OS1aODJNd1JDYWIzR1FURl9hQ0ZBZjByQUFPTWU4Vk1r?oc=5) — _GuruFocus_ (Dec 31 06:18 HKT)
+- [Rocket Companies Falls 4% as Higher Rate Pressure and Prior Share-Sale Overhang Weigh on Mortgage Stocks - Quiver Quantitative](https://news.google.com/rss/articles/CBMi1gFBVV95cUxPTFdOQnBTQ2h5b2MzR1V3MW52RzFPU0t6d2VsNzByV2JtVm5kTnpLYkZVeWNlanlaa1dVREFYdU5UMzBheWpFb3JXRGJFVzR0V2s0Zm5xb19GTWJHSE9reWVqLTZtY3dzZnBUVFVmRF9yMFFFeVJIeFlJczVlWXU3V1hwcXpQZ1Eyekk0V1hvSC10bUtCeEJhTUJyVXZkQ1hhbVZtWkRUYzdQZzFNdEI5T1VxRkFlTTBQQWM1N0hCdm13R2JDT2xkcHBEZ2N6TU8tZncyT1h3?oc=5) — _Quiver Quantitative_ (Dec 31 05:19 HKT)
+- [S&P 500 Top Gainers and Losers in Today's US Session](https://finnhub.io/api/news?id=3f59f99fc5f18d1494848243a41558532bedf6971d04d22b1085f282645e7e49) — _ChartMill_ (Dec 31 04:05 HKT)
+- [S&P 500 Top Movers for December 30, 2026](https://finnhub.io/api/news?id=845711db506e86127032d8372df6eec08fc8a01ac402d043b7d9f09f5f1154a9) — _ChartMill_ (Dec 31 01:35 HKT)
+- [S&P 500 Gap-Down Stocks: Session Movers Including SKYD, ULTA, LRCX](https://finnhub.io/api/news?id=b1f95a4c01828cbfc40fdfec79dd31a40464868bb2f66786cdecbe5494090b28) — _ChartMill_ (Dec 30 23:35 HKT)
 - [Starter Home Market Cools as Sales Decline, Price Growth Stalls](https://finnhub.io/api/news?id=33e5db694c6bbf4553fd83cb849eb423de062c5b37ef6788e0db8d2620795f41) — _Yahoo_ (Dec 30 21:00 HKT)
-- [S&P 500 Top Movers: Today's US Session Gainers and Losers](https://finnhub.io/api/news?id=d00bf93e304b6a73ff3f8b9b42661ccd0905a1cd34f6956ae3bdb64b3521a6e7) — _ChartMill_ (Dec 30 04:05 HKT)
 
 ### Feed Provenance & Health
 | Feed | Status | As Of | Detail / Reason | Retryable |
 | :--- | :--- | :--- | :--- | :--- |
-| Finnhub (`Quote`) | `OK` | 2026-12-30 | last $14.61 | — |
+| Finnhub (`Quote`) | `OK` | 2026-12-31 | last $14.38 | — |
 | Finviz (`Valuation & Positioning`) | `OK` | session | 42 fields | — |
-| Tauric (`Daily OHLCV 260D`) | `OK` | 2026-12-30 | 260 bars · C2C 21D RV 39.8% | — |
-| Factor Benchmarks (`OLS Beta/R²`) | `OK` | 2026-12-30 | SPY, XLF | — |
-| OptionCharts (`IV & OI Flow`) | `OK` | 2026-12-30 | 11 metrics | — |
-| Tauric (`Options Breakdown & Walls`) | `OK` | 2026-12-30 | CW $16 · PW $14 · MP $15.5 · 25Δ Skew -0.0pts · OI-GEX $1.0M/1% | — |
+| Tauric (`Daily OHLCV 260D`) | `OK` | 2026-12-31 | 260 bars · C2C 21D RV 38.8% | — |
+| Factor Benchmarks (`OLS Beta/R²`) | `OK` | 2026-12-31 | SPY, XLF | — |
+| OptionCharts (`IV & OI Flow`) | `OK` | 2026-12-31 | 11 metrics | — |
+| Tauric (`Options Breakdown & Walls`) | `OK` | 2026-12-31 | CW $16 · PW $14 · MP $15 · 25Δ Skew -4.0pts · OI-GEX $4.6M/1% | — |
 | SEC EDGAR (`XBRL Financials`) | `OK` | 2026-09-30 | 10-Q 9M · Cash $2.70B | — |
 | SEC EDGAR / Finnhub (`Filings`) | `OK` | 2026-12-18 | 20 filings via Finnhub | — |
 | Finnhub (`Analyst & Insider MSPR`) | `OK` | 2026-12 | MSPR 2026-12 | — |
 | Finviz Batch (`Peers & Benchmarks`) | `OK` | session | 3/3 peers | — |
-| Local Repo CSVs (`Macro Read-Across`) | `OK` | 2026-12-30 | 2/2 fresh (fedwatch, positioning) | — |
+| Local Repo CSVs (`Macro Read-Across`) | `OK` | 2026-12-31 | 2/2 fresh (fedwatch, positioning) | — |
 | Tauric (`Analyst Consensus`) | `OK` | live | 13 analysts · mean $16.56 | — |
 | Tauric (`Earnings Calendar`) | `OK` | live | next earnings 2027-02-22 | — |
 | Tauric (`Security Digest`) | `OK` | 2026-12-29 | 8 bullets · 4 watch items | — |
 | Tauric (`Live Thesis`) | `OK` | 2026-12-29 | 6 drivers · 6 risks · 2 catalysts | — |
-| Tauric (`Research Stance`) | `OK` | 2026-12-30 | stance: NEUTRAL | — |
-| News (`Finnhub / Google RSS`) | `OK` | 36h window | 5 headlines (2/2 feeds) | — |
+| Tauric (`Research Stance`) | `OK` | 2026-12-31 | stance: NEUTRAL | — |
+| News (`Finnhub / Google RSS`) | `OK` | 36h window | 9 headlines (2/2 feeds) | — |
 
 ### Coverage Boundary — What Free Public Data Cannot Observe
 - **Real-Time Short Borrow Utilization & Cost-to-Borrow (`CTB`) (Lagged):** Public Short Interest updates twice monthly with a ~10–14d settlement lag; live shares-on-loan, borrow-fee spikes, and prime-broker recall squeeze risk require IBKR SLB, ORTEX, or S3 Partners.
