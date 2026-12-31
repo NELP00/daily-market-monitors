@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from scripts.common.core_analysis.ohlcv import OhlcvBar
+from scripts.common.core_analysis.ohlcv import OhlcvBar, OhlcvSnapshot
 from scripts.common.parsing import parse_float
 
 _OHLCV_STRIP_TOKENS = (",", "$", "%")
@@ -28,4 +28,33 @@ def coerce_ohlcv_bars(raw: Sequence[Mapping[str, Any]]) -> list[OhlcvBar]:
         lo = parse_float(b.get("low"), strip_tokens=_OHLCV_STRIP_TOKENS)
         vol = int(parse_float(b.get("volume"), strip_tokens=_OHLCV_STRIP_TOKENS) or 0)
         out.append(OhlcvBar(date=d, close=c, open=o, high=h, low=lo, volume=vol))
+    return out
+
+
+def ohlcv_snapshot_to_quote_fields(snap: OhlcvSnapshot) -> dict[str, str]:
+    """Format a canonical ``OhlcvSnapshot`` into Finviz-compatible quote dict keys."""
+    out: dict[str, str] = {
+        "as_of": snap.as_of,
+        "price": f"{snap.price:.2f}",
+    }
+    pct_fields = (
+        ("change", snap.change_pct),
+        ("perf1w", snap.perf_1w_pct),
+        ("perf4w", snap.perf_1m_pct),
+        ("perfYtd", snap.perf_ytd_pct),
+        ("perf52w", snap.perf_52w_pct),
+        ("high52w", snap.high_52w_pct),
+        ("sma20", snap.sma20_pct),
+        ("sma50", snap.sma50_pct),
+        ("sma200", snap.sma200_pct),
+        ("volatility1w", snap.volatility_1w_pct),
+        ("volatility4w", snap.volatility_4w_pct),
+    )
+    for key, val in pct_fields:
+        if val is not None:
+            out[key] = f"{val:.2f}%"
+    if snap.rsi_14 is not None:
+        out["rsi"] = f"{snap.rsi_14:.2f}"
+    if snap.relative_volume is not None:
+        out["relativeVolume"] = f"{snap.relative_volume:.2f}"
     return out

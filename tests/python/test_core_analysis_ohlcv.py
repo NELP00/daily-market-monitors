@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import math
 import unittest
 
-from scripts.common.core_analysis.ohlcv import OhlcvBar, compute_ohlcv_core
-from scripts.common.ohlcv_adapters import coerce_ohlcv_bars
+from scripts.common.core_analysis.ohlcv import OhlcvBar, compute_ohlcv_core, compute_ohlcv_snapshot
+from scripts.common.ohlcv_adapters import coerce_ohlcv_bars, ohlcv_snapshot_to_quote_fields
+from scripts.common.tauric_feeds import fetch_tauric_ohlcv_tape
 
 
 class TestCoreAnalysisOhlcv(unittest.TestCase):
@@ -63,6 +65,65 @@ class TestCoreAnalysisOhlcv(unittest.TestCase):
     def test_compute_ohlcv_core_fewer_than_two_bars_returns_empty(self) -> None:
         self.assertEqual(compute_ohlcv_core([]), {})
         self.assertEqual(compute_ohlcv_core([OhlcvBar(date="2026-11-01", close=100.0)]), {})
+
+    def test_compute_ohlcv_snapshot_ytd_dma_rsi_and_quote_fields(self) -> None:
+        self.assertIsNone(compute_ohlcv_snapshot([]))
+        # Seed 2025-12-31 anchor + 205 rising 2026 sessions
+        bars = [OhlcvBar(date="2025-12-31", close=100.0, high=101.0, low=99.0, volume=1000)]
+        start = dt.date(2026, 1, 2)
+        for i in range(205):
+            c = 100.0 + (i + 1) * 0.5
+            bars.append(
+                OhlcvBar(
+                    date=(start + dt.timedelta(days=i)).isoformat(),
+                    close=c,
+                    high=c + 1.0,
+                    low=c - 1.0,
+                    volume=2000 if i == 204 else 1000,
+                )
+            )
+        snap = compute_ohlcv_snapshot(bars)
+        assert snap is not None
+        self.assertEqual(snap.price, 202.5)
+        self.assertEqual(snap.perf_ytd_pct, 102.5)
+        self.assertEqual(snap.rsi_14, 100.0)
+        self.assertIsNotNone(snap.sma20_pct)
+        self.assertIsNotNone(snap.sma50_pct)
+        self.assertIsNotNone(snap.sma200_pct)
+        self.assertIsNone(snap.perf_52w_pct)
+        self.assertEqual(snap.high_52w_pct, -0.49)  # 202.5 / 203.5 - 1
+        self.assertEqual(snap.relative_volume, 2.0)
+
+        qf = ohlcv_snapshot_to_quote_fields(snap)
+        self.assertEqual(qf["price"], "202.50")
+        self.assertEqual(qf["perfYtd"], "102.50%")
+        self.assertEqual(qf["rsi"], "100.00")
+        self.assertEqual(qf["relativeVolume"], "2.00")
+
+    def test_fetch_tauric_ohlcv_tape_handles_partial_failure(self) -> None:
+        calls: list[str] = []
+
+        def fake_get(path: str, _key: str) -> bytes:
+            calls.append(path)
+            if "/UUP/" in path:
+                raise RuntimeError("not_found")
+            rows = [
+                {"date": "2025-12-31", "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 100},
+                {"date": "2026-12-30", "open": 110.0, "high": 112.0, "low": 109.0, "close": 110.0, "volume": 150},
+            ]
+            return json.dumps({"data": rows}).encode("utf-8")
+
+        tape, errs = fetch_tauric_ohlcv_tape(
+            ["CIBR", "UUP"],
+            "test-key",
+            tauric_get=fake_get,
+            classify_error=lambda exc: (str(exc), False),
+        )
+        self.assertEqual(list(tape.keys()), ["CIBR"])
+        self.assertEqual(tape["CIBR"]["price"], "110.00")
+        self.assertEqual(tape["CIBR"]["perfYtd"], "10.00%")
+        self.assertEqual(errs, {"UUP": ("not_found", False)})
+        self.assertTrue(all("limit=260" in c for c in calls))
 
 
 if __name__ == "__main__":

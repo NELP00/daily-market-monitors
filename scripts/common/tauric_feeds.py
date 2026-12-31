@@ -17,8 +17,10 @@ from typing import Any
 from scripts.common.concurrency import run_parallel
 from scripts.common.core_analysis.credit_oas import CreditLadder
 from scripts.common.core_analysis.move import MoveObservation, summarize_move
+from scripts.common.core_analysis.ohlcv import compute_ohlcv_snapshot
 from scripts.common.core_analysis.stats import calendar_delta, history_has_recent_values
 from scripts.common.feed_state import make_feed_state
+from scripts.common.ohlcv_adapters import coerce_ohlcv_bars, ohlcv_snapshot_to_quote_fields
 from scripts.common.parsing import clean_text, parse_float
 from scripts.common.tauric import parse_tauric_http_error, tauric_http_get
 
@@ -239,6 +241,50 @@ def fetch_tauric_ohlcv_series(
     if not isinstance(payload, dict):
         raise ValueError(f"Tauric OHLCV payload not a dict for {sym}")
     return payload
+
+
+def fetch_tauric_ohlcv_tape(
+    symbols: Sequence[str],
+    api_key: str,
+    *,
+    limit: int = TAURIC_DEFAULT_OHLCV_LIMIT,
+    tauric_get: Callable[[str, str], bytes] = tauric_http_get,
+    classify_error: Callable[[Exception], tuple[str, bool]] = parse_tauric_http_error,
+    max_workers: int = 4,
+) -> tuple[dict[str, dict[str, str]], dict[str, tuple[str, bool]]]:
+    """Fetch 260D daily OHLCV via Tauric and adapt each symbol into quote-style fields.
+
+    Returns ``(tape_by_symbol, errors_by_symbol)`` preserving input order. Uses
+    ``limit=260`` by default so calls share the cross-monitor Tauric file cache.
+    """
+    unique_syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s and s.strip()))
+    if not unique_syms or not (api_key or "").strip():
+        return {}, {}
+
+    def _one(sym: str) -> tuple[dict[str, str] | None, tuple[str, bool] | None]:
+        try:
+            payload = fetch_tauric_ohlcv_series(sym, api_key, limit=limit, tauric_get=tauric_get)
+            raw_rows = payload.get("data")
+            if not isinstance(raw_rows, list) or not raw_rows:
+                return None, ("empty_ohlcv", False)
+            bars = coerce_ohlcv_bars(raw_rows)
+            snap = compute_ohlcv_snapshot(bars)
+            if snap is None:
+                return None, ("invalid_ohlcv", False)
+            return ohlcv_snapshot_to_quote_fields(snap), None
+        except Exception as exc:
+            return None, classify_error(exc)
+
+    results = run_parallel({sym: (lambda s=sym: _one(s)) for sym in unique_syms}, max_workers=max_workers)
+    tape: dict[str, dict[str, str]] = {}
+    errors: dict[str, tuple[str, bool]] = {}
+    for sym in unique_syms:
+        row, err = results.get(sym, (None, ("missing", False)))
+        if row is not None:
+            tape[sym] = row
+        elif err is not None:
+            errors[sym] = err
+    return tape, errors
 
 
 def fetch_tauric_options_bundle(

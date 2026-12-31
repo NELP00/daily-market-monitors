@@ -25,6 +25,7 @@ import argparse
 import csv
 import datetime as dt
 import math
+import os
 import re
 import statistics
 import sys
@@ -50,6 +51,9 @@ from scripts.common.parsing import fmt_num, safe_median
 from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.protocols import HysteresisPolicy
 from scripts.common.rss import build_google_news_rss_url, parse_rss_feed
+from scripts.common.tauric import TAURIC_MAX_BYTES, parse_tauric_http_error
+from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
+from scripts.common.tauric_feeds import fetch_tauric_ohlcv_tape
 from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
 from scripts.monitors.cybersecurity.render import (
     CyberRenderDeps,
@@ -176,6 +180,14 @@ def http_get(url: str, *, headers: dict[str, str] | None = None, timeout: int = 
     )
 
 
+TAURIC_API_KEY = os.getenv("TAURIC_API_KEY", "").strip()
+
+
+def tauric_http_get(path: str, api_key: str, timeout: int = 18) -> bytes:
+    """Fetch JSON bytes from api.tauric.ai using Bearer auth with a strict byte bound."""
+    return _common_tauric_http_get(path, api_key, timeout=timeout, max_bytes=TAURIC_MAX_BYTES)
+
+
 def _parse_float(val: Any) -> float | None:
     return _common_parse_float(val, strip_tokens=(",", "$", "%"))
 
@@ -236,9 +248,27 @@ def _fetch_finviz_group(tickers: list[str], legacy_views: tuple[str, ...], label
     return out
 
 
-def fetch_cyber_market_data() -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
-    """Fetch ETF benchmarks and the cyber universe (1 custom call each; legacy multi-view fallback)."""
-    etfs = _fetch_finviz_group([t for t, _, _ in THEME_ETFS], FINVIZ_LEGACY_ETF_VIEWS, "ETF")
+def fetch_cyber_market_data(
+    *,
+    tauric_api_key: str = "",
+) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
+    """Fetch ETF benchmarks and cyber universe (Finviz custom/legacy; Tauric OHLCV fallback for missing ETFs)."""
+    etf_tickers = [t for t, _, _ in THEME_ETFS]
+    etfs = _fetch_finviz_group(etf_tickers, FINVIZ_LEGACY_ETF_VIEWS, "ETF")
+    missing_etfs = [t for t in etf_tickers if t not in etfs]
+    if missing_etfs and (tauric_api_key or "").strip():
+        t_tape, t_errs = fetch_tauric_ohlcv_tape(
+            missing_etfs,
+            tauric_api_key,
+            tauric_get=tauric_http_get,
+            classify_error=parse_tauric_http_error,
+        )
+        for tk, row in t_tape.items():
+            etfs[tk] = row
+        if t_tape:
+            print(f"[info] Filled missing cyber ETFs from Tauric OHLCV: {', '.join(t_tape)}", file=sys.stderr)
+        if t_errs:
+            print(f"[warn] Tauric OHLCV cyber ETF fallback gaps: {t_errs}", file=sys.stderr)
     stocks = _fetch_finviz_group([t for t, _, _ in CYBER_UNIVERSE], FINVIZ_LEGACY_STOCK_VIEWS, "stocks")
     return etfs, stocks
 
@@ -967,6 +997,7 @@ class CybersecurityConfig:
     chart_url: str = ""
     fedwatch_csv_path: str = "data/fedwatch-history.csv"
     positioning_csv_path: str = "data/positioning-history.csv"
+    tauric_api_key: str = ""
 
 
 def config_from_env(
@@ -979,8 +1010,14 @@ def config_from_env(
     chart_url: str = "",
     fedwatch_csv_path: str = "data/fedwatch-history.csv",
     positioning_csv_path: str = "data/positioning-history.csv",
+    tauric_api_key: str | None = None,
 ) -> CybersecurityConfig:
-    """Build CybersecurityConfig from CLI flags."""
+    """Build CybersecurityConfig from CLI flags and environment."""
+    t_key = (
+        tauric_api_key.strip()
+        if tauric_api_key is not None
+        else os.getenv("TAURIC_API_KEY", TAURIC_API_KEY).strip()
+    )
     return CybersecurityConfig(
         output_path=output_path,
         history_path=history_path,
@@ -990,6 +1027,7 @@ def config_from_env(
         chart_url=chart_url,
         fedwatch_csv_path=fedwatch_csv_path,
         positioning_csv_path=positioning_csv_path,
+        tauric_api_key=t_key,
     )
 
 
@@ -1021,7 +1059,7 @@ def main() -> int:
 
     fetched = run_parallel(
         {
-            "market": fetch_cyber_market_data,
+            "market": lambda: fetch_cyber_market_data(tauric_api_key=cfg.tauric_api_key),
             "kev": lambda: fetch_cisa_kev(hkt_today),
             "ransomware": lambda: fetch_ransomware(
                 hkt_today, Path(cfg.ransomware_cache_path) if cfg.ransomware_cache_path else None

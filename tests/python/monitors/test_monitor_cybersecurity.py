@@ -261,6 +261,40 @@ class TestMonitorCybersecurity(unittest.TestCase):
         )
         self.assertIn("> **Hysteresis / Confirmation:** `FAST DE-RISK (T+0)`", md_fast)
 
+    def test_fetch_cyber_market_data_tauric_ohlcv_etf_fallback(self) -> None:
+        import json
+        from unittest import mock
+
+        import httpx
+
+        req = httpx.Request("GET", "https://finviz.com/screener.ashx")
+        resp = httpx.Response(403, request=req)
+        err_403 = httpx.HTTPStatusError("403 Forbidden", request=req, response=resp)
+
+        def fake_tauric(path: str, _key: str, timeout: int = 18) -> bytes:
+            base = dt.date(2025, 12, 31)
+            rows = []
+            for i in range(60):
+                px = 100.0 + i * 0.5
+                rows.append({"date": (base + dt.timedelta(days=i)).isoformat(), "open": px - 0.2, "high": px + 0.8, "low": px - 0.8, "close": px, "volume": 1000})
+            return json.dumps({"data": rows}).encode("utf-8")
+
+        with mock.patch.object(mc, "http_get", side_effect=err_403), mock.patch.object(mc, "tauric_http_get", side_effect=fake_tauric):
+            etfs, stocks = mc.fetch_cyber_market_data(tauric_api_key="test-key")
+        self.assertEqual(set(etfs.keys()), {t for t, _, _ in mc.THEME_ETFS})
+        self.assertEqual(stocks, {})
+        self.assertIn("perf4w", etfs["CIBR"])
+        self.assertIn("perfYtd", etfs["CIBR"])
+        self.assertIn("sma50", etfs["CIBR"])
+        self.assertIn("rsi", etfs["CIBR"])
+        md, _ = mc.build_markdown(
+            etfs, stocks, None, [], {}, [],
+            dt.datetime(2026, 12, 31, 0, 0, tzinfo=dt.timezone.utc),
+        )
+        self.assertRegex(md, r"`CIBR`\s+\*\*([+-]?[\d.]+%)\*\*\s+1M")
+        self.assertRegex(md, r"vs\s+`IGV`\s+\*\*([+-]?[\d.]+%)\*\*\s+1M")
+        self.assertIn("Coverage **0/14** names", md)
+
 
 if __name__ == "__main__":
     unittest.main()
