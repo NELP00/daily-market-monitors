@@ -18,12 +18,12 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from scripts.common.models import WatchlistItem
-from scripts.common.protocols import ReportPublisher
 from scripts.ops.github_issues import (
     append_step_summary,
     load_open_issues_map,
     make_cached_issue_resolver,
 )
+from scripts.ops.protocols import ReportPublisher
 from scripts.ops.publish_report import publish_report
 
 StockMonitorRunner = Callable[..., str]

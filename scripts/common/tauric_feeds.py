@@ -7,15 +7,17 @@ monitor unit tests can continue patching ``mock.patch.object(mod, "tauric_http_g
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import math
 import sys
 import urllib.parse
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 from scripts.common.concurrency import run_parallel
+from scripts.common.core_analysis.credit_oas import CreditLadder
+from scripts.common.core_analysis.move import MoveObservation, summarize_move
+from scripts.common.core_analysis.stats import calendar_delta, history_has_recent_values
 from scripts.common.feed_state import make_feed_state
 from scripts.common.parsing import clean_text, parse_float
 from scripts.common.tauric import parse_tauric_http_error, tauric_http_get
@@ -102,25 +104,100 @@ def series_calendar_delta(
     target_days: int,
 ) -> float | None:
     """Compute value change relative to the observation closest to ``target_days`` within ``[min_days, max_days]``."""
-    if not series_bp or not ref_iso or ref_iso[:10] not in series_bp:
-        return None
-    cur_v = series_bp[ref_iso[:10]]
-    try:
-        ref_d = dt.date.fromisoformat(ref_iso[:10])
-    except ValueError:
-        return None
-    cands: list[tuple[int, float]] = []
-    for d_s, v in series_bp.items():
-        try:
-            delta = (ref_d - dt.date.fromisoformat(d_s[:10])).days
-        except ValueError:
+    return calendar_delta(series_bp, ref_iso, min_days, max_days, target_days, decimals=1)
+
+
+def tauric_move_observations(payload: Any) -> list[MoveObservation]:
+    """Validate and adapt Tauric /v1/series/us.volatility_index.move/history bars into canonical MoveObservations."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        raise ValueError("Tauric MOVE payload missing data list")
+    obs: list[MoveObservation] = []
+    for bar in payload["data"]:
+        if not isinstance(bar, dict):
             continue
-        if min_days <= delta <= max_days:
-            cands.append((abs(delta - target_days), v))
-    if not cands:
-        return None
-    cands.sort(key=lambda x: x[0])
-    return round(cur_v - cands[0][1], 1)
+        d = str(bar.get("date") or "").strip()
+        c = parse_float(bar.get("close"), strip_tokens=(",", "$", "%"))
+        if d and c is not None and c > 0:
+            obs.append(MoveObservation(date=d, level=c))
+    if not obs:
+        raise ValueError("Tauric MOVE payload contained 0 valid bars")
+    return obs
+
+
+def parse_tauric_move_bars(payload: Any) -> dict[str, Any]:
+    """Validate and summarize Tauric /v1/series/us.volatility_index.move/history bars."""
+    summary = summarize_move(tauric_move_observations(payload))
+    return {
+        "date": summary.date,
+        "spot": summary.spot,
+        "chg_1w": summary.chg_1w_bars,
+        "chg_1m": summary.chg_1m_bars,
+        "pct_60d": summary.pct_60d,
+        "bars": summary.bars,
+        "pts": list(summary.pts),
+    }
+
+
+def tauric_credit_ladder(
+    payload: Any,
+    *,
+    allowed_ratings: Collection[str] | None = None,
+    decimals: int = 1,
+) -> tuple[CreditLadder, dict[str, str]]:
+    """Parse Tauric /v1/markets/credit/spreads into a canonical bps CreditLadder and vendor series keys."""
+    if not isinstance(payload, dict):
+        raise ValueError("Tauric credit spreads payload not a dict")
+    rows = payload.get("data")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Tauric credit spreads payload missing data list")
+    allowed = {r.upper() for r in allowed_ratings} if allowed_ratings is not None else None
+    tiers_bp: dict[str, float] = {}
+    series_keys: dict[str, str] = {}
+    latest_date = ""
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        label = clean_text(item.get("label")).upper()
+        if not label or (allowed is not None and label not in allowed):
+            continue
+        ser = item.get("series")
+        if isinstance(ser, dict):
+            sk = clean_text(ser.get("key"))
+            if sk.startswith("series:"):
+                sk = sk[len("series:") :]
+            if sk:
+                series_keys[label] = sk
+        latest = item.get("latest")
+        if not isinstance(latest, dict):
+            continue
+        val = latest.get("value")
+        if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val):
+            continue
+        # Tauric ICE BofA OAS values are reported in percentage points -> convert to bps
+        tiers_bp[label] = round(float(val) * 100.0, decimals)
+        period = latest.get("period")
+        if isinstance(period, dict):
+            end_s = clean_text(period.get("end") or period.get("label"))
+            if end_s and end_s > latest_date:
+                latest_date = end_s
+    if not tiers_bp:
+        raise ValueError("Tauric credit spreads payload contained 0 valid spreads")
+    return CreditLadder(tiers_bp=tiers_bp, as_of=latest_date), series_keys
+
+
+def parse_tauric_credit_ladder(
+    payload: Any,
+    *,
+    allowed_ratings: Collection[str] | None = None,
+    decimals: int = 1,
+) -> tuple[dict[str, float], dict[str, str], str]:
+    """Parse Tauric /v1/markets/credit/spreads OAS rating ladder (% pts -> bps)."""
+    ladder, series_keys = tauric_credit_ladder(
+        payload,
+        allowed_ratings=allowed_ratings,
+        decimals=decimals,
+    )
+    return dict(ladder.tiers_bp), series_keys, ladder.as_of
 
 
 def history_has_recent_oas(
@@ -131,30 +208,14 @@ def history_has_recent_oas(
     cols: Sequence[tuple[str, str]] = TAURIC_OAS_HISTORY_COLS,
 ) -> bool:
     """Return True if local CSV history covers all tracked OAS tiers with a 5-10d 1W anchor and no >``max_gap_days`` gap."""
-    if not existing_history or not oas_date:
-        return False
-    try:
-        lat_d = dt.date.fromisoformat(oas_date[:10])
-    except ValueError:
-        return False
-    for _, col in cols:
-        valid_dates: list[dt.date] = []
-        for d_s, row in existing_history.items():
-            if not isinstance(row, Mapping) or parse_float(row.get(col)) is None:
-                continue
-            try:
-                d_obj = dt.date.fromisoformat(d_s[:10])
-            except ValueError:
-                continue
-            if d_obj <= lat_d:
-                valid_dates.append(d_obj)
-        if not valid_dates:
-            return False
-        has_wow_anchor = any(5 <= (lat_d - d_obj).days <= 10 for d_obj in valid_dates)
-        latest_gap = (lat_d - max(valid_dates)).days
-        if not has_wow_anchor or latest_gap > max_gap_days:
-            return False
-    return True
+    return history_has_recent_values(
+        existing_history,
+        oas_date,
+        cols=cols,
+        max_gap_days=max_gap_days,
+        wow_min_days=5,
+        wow_max_days=10,
+    )
 
 
 def fetch_tauric_ohlcv_series(

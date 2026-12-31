@@ -28,8 +28,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.analytics import parse_tauric_move_bars
 from scripts.common.concurrency import collect_feeds_parallel
+from scripts.common.core_analysis.move import MoveRegime, classify_move_regime
 from scripts.common.csv_history import load_csv_by_date, write_csv_rows
 from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
@@ -42,6 +42,7 @@ from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.rss import build_google_news_rss_url, parse_rss_feed
 from scripts.common.tauric import TAURIC_MAX_BYTES, fetch_tauric_move_series, parse_tauric_http_error
 from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
+from scripts.common.tauric_feeds import parse_tauric_move_bars
 from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
 from scripts.monitors.fedwatch.fomc import (
     FedWatchFomcDeps,
@@ -445,18 +446,19 @@ def tauric_http_get(path: str, api_key: str, timeout: int = 18) -> bytes:
     return _common_tauric_http_get(path, api_key, timeout=timeout, max_bytes=TAURIC_MAX_BYTES)
 
 
+MOVE_REGIME_TEXT: dict[MoveRegime, str] = {
+    MoveRegime.ACUTE: "**ACUTE RATES VOL (`MOVE ≥ 120`)** — widens MBS spreads (`MBB`/`RKT`) & pressures risk-parity duration",
+    MoveRegime.ELEVATED: "**ELEVATED RATES VOL (`MOVE 100–120`)** — MBS spread & mortgage-rate headwind",
+    MoveRegime.MODERATE: "Moderate rates volatility (`MOVE 85–100`) — manageable MBS spread backdrop",
+    MoveRegime.CONTAINED: "Contained rates volatility (`MOVE < 85`) — constructive for MBS spreads once 10Y eases",
+}
+
+
 def parse_tauric_move_history(payload: Any) -> dict[str, Any]:
     """Parse Tauric /v1/series/us.volatility_index.move/history into MOVE rates-vol metrics."""
     parsed = parse_tauric_move_bars(payload)
     spot = parsed["spot"]
-    if spot >= 120.0:
-        read = "**ACUTE RATES VOL (`MOVE ≥ 120`)** — widens MBS spreads (`MBB`/`RKT`) & pressures risk-parity duration"
-    elif spot >= 100.0:
-        read = "**ELEVATED RATES VOL (`MOVE 100–120`)** — MBS spread & mortgage-rate headwind"
-    elif spot >= 85.0:
-        read = "Moderate rates volatility (`MOVE 85–100`) — manageable MBS spread backdrop"
-    else:
-        read = "Contained rates volatility (`MOVE < 85`) — constructive for MBS spreads once 10Y eases"
+    read = MOVE_REGIME_TEXT[classify_move_regime(spot)]
     return {
         "date": parsed["date"],
         "spot": spot,

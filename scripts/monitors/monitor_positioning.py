@@ -55,14 +55,16 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.analytics import (
-    compute_ohlcv_core,
-    parse_tauric_credit_ladder,
-    parse_tauric_move_bars,
-    replay_hysteresis_note,
-)
 from scripts.common.analytics import compute_percentile as _common_compute_percentile
+from scripts.common.analytics import replay_hysteresis_note
 from scripts.common.concurrency import collect_feeds_parallel, run_parallel
+from scripts.common.core_analysis.credit_oas import (
+    CreditRegime,
+    classify_credit_regime,
+    compute_ladder_spreads,
+)
+from scripts.common.core_analysis.move import MoveRegime, classify_move_regime
+from scripts.common.core_analysis.ohlcv import compute_ohlcv_core
 from scripts.common.csv_history import load_csv_by_date, upsert_csv_rows
 from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
@@ -71,6 +73,7 @@ from scripts.common.html_parsers import extract_finviz_snapshot_cells as _common
 from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
 from scripts.common.monitor_io import emit_report_output
+from scripts.common.ohlcv_adapters import coerce_ohlcv_bars
 from scripts.common.parsing import fmt_num
 from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.protocols import HysteresisPolicy
@@ -82,6 +85,8 @@ from scripts.common.tauric_feeds import (
     fetch_tauric_credit_ladder,
     fetch_tauric_ohlcv_series,
     fetch_tauric_options_bundle,
+    parse_tauric_move_bars,
+    tauric_credit_ladder,
 )
 from scripts.common.time_utils import HKT, iso_date_age_days
 from scripts.common.time_utils import us_market_date as _common_us_market_date
@@ -973,7 +978,7 @@ def compute_ohlcv_analytics(bars: list[dict[str, Any]]) -> dict[str, Any]:
     Expects chronological or unordered OHLCV bar dicts containing `date` and positive `close` (optional `open`, `high`, `low`, `volume`).
     Normative specs: docs/specs/positioning/vol-control.md and docs/specs/positioning/cta-shock.md.
     """
-    core = compute_ohlcv_core(bars, rv_decimals=2)
+    core = compute_ohlcv_core(coerce_ohlcv_bars(bars), rv_decimals=2)
     if not core:
         return {}
 
@@ -1706,18 +1711,19 @@ def tauric_http_get(path: str, api_key: str, timeout: int = 18) -> bytes:
     return _common_tauric_http_get(path, api_key, timeout=timeout, max_bytes=TAURIC_MAX_BYTES)
 
 
+MOVE_REGIME_TEXT: dict[MoveRegime, str] = {
+    MoveRegime.ACUTE: "**ACUTE BOND-VOL STRESS (`MOVE ≥ 120`)** — risk-parity de-leveraging & MBS widening active",
+    MoveRegime.ELEVATED: "**ELEVATED BOND VOL (`MOVE 100–120`)** — risk-parity / duration headwind",
+    MoveRegime.MODERATE: "Moderate rates volatility (`MOVE 85–100`)",
+    MoveRegime.CONTAINED: "Contained rates volatility (`MOVE < 85`) — supportive for risk-parity carry",
+}
+
+
 def parse_tauric_move_history(payload: Any) -> dict[str, Any]:
     """Parse Tauric /v1/series/us.volatility_index.move/history daily bars into MOVE risk metrics."""
     parsed = parse_tauric_move_bars(payload)
     spot = parsed["spot"]
-    if spot >= 120.0:
-        regime_read = "**ACUTE BOND-VOL STRESS (`MOVE ≥ 120`)** — risk-parity de-leveraging & MBS widening active"
-    elif spot >= 100.0:
-        regime_read = "**ELEVATED BOND VOL (`MOVE 100–120`)** — risk-parity / duration headwind"
-    elif spot >= 85.0:
-        regime_read = "Moderate rates volatility (`MOVE 85–100`)"
-    else:
-        regime_read = "Contained rates volatility (`MOVE < 85`) — supportive for risk-parity carry"
+    regime_read = MOVE_REGIME_TEXT[classify_move_regime(spot)]
     return {
         "date": parsed["date"],
         "spot": spot,
@@ -1744,33 +1750,30 @@ def fetch_tauric_move(
     )
 
 
+CREDIT_REGIME_TEXT: dict[CreditRegime, str] = {
+    CreditRegime.TAIL_DECOMPRESSION: "**HY TAIL DECOMPRESSION (`CCC ≥ 1,000 bp`)** — distressed lower-tier credit diverging beneath calm equity vol",
+    CreditRegime.BROAD_HY_WIDENING: "**BROAD HY WIDENING (`BB ≥ 350 bp`)** — systemic credit tightening",
+    CreditRegime.ORDERLY: "Broad IG/BB credit spreads orderly",
+}
+
+
 def parse_tauric_credit_spreads(payload: Any) -> dict[str, Any]:
     """Parse Tauric /v1/markets/credit/spreads OAS rating ladder (percentage points -> bps)."""
-    ladder_bp, _series_keys, latest_date = parse_tauric_credit_ladder(payload, decimals=0)
-    bbb = ladder_bp.get("BBB")
-    bb = ladder_bp.get("BB")
-    b_oas = ladder_bp.get("B")
-    ccc = ladder_bp.get("CCC")
-    ccc_bb = round(ccc - bb, 0) if (ccc is not None and bb is not None) else None
-    hy_ig = round(bb - bbb, 0) if (bb is not None and bbb is not None) else None
-    distress = bool((ccc is not None and ccc >= 1000.0) or (ccc_bb is not None and ccc_bb >= 700.0))
-    if distress:
-        read = "**HY TAIL DECOMPRESSION (`CCC ≥ 1,000 bp`)** — distressed lower-tier credit diverging beneath calm equity vol"
-    elif bb is not None and bb >= 350.0:
-        read = "**BROAD HY WIDENING (`BB ≥ 350 bp`)** — systemic credit tightening"
-    else:
-        read = "Broad IG/BB credit spreads orderly"
+    ladder, _series_keys = tauric_credit_ladder(payload, decimals=0)
+    ladder_bp = dict(ladder.tiers_bp)
+    spreads = compute_ladder_spreads(ladder, decimals=0)
+    regime = classify_credit_regime(ladder, ccc_bb_bp=spreads.ccc_bb_bp)
     return {
-        "date": latest_date,
+        "date": ladder.as_of,
         "ladder_bp": ladder_bp,
-        "bbb_bp": bbb,
-        "bb_bp": bb,
-        "b_bp": b_oas,
-        "ccc_bp": ccc,
-        "ccc_bb_bp": ccc_bb,
-        "hy_ig_bp": hy_ig,
-        "distress": distress,
-        "read": read,
+        "bbb_bp": ladder_bp.get("BBB"),
+        "bb_bp": ladder_bp.get("BB"),
+        "b_bp": ladder_bp.get("B"),
+        "ccc_bp": ladder_bp.get("CCC"),
+        "ccc_bb_bp": spreads.ccc_bb_bp,
+        "hy_ig_bp": spreads.hy_ig_bp,
+        "distress": regime == CreditRegime.TAIL_DECOMPRESSION,
+        "read": CREDIT_REGIME_TEXT[regime],
     }
 
 

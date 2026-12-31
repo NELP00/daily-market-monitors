@@ -1,9 +1,9 @@
 # Workflow Loops, Shared Architecture & Dependency Governance Specification
 
-**Document Version:** `1.5`  
+**Document Version:** `1.6`  
 **Effective Date:** `2026-12-30`  
 **Status:** Normative operational and architectural specification for the automated daily monitor loop, runtime HTTP/retry/provenance pipeline, and developer/CI quality-gate loop  
-**Companion Architecture Spec:** [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) *(4-layer Clean Architecture, SOLID compliance, AST Layer 0+1 purity, ADRs, and Clean Code standards)*  
+**Companion Architecture Spec:** [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) *(concise 4-layer architecture, provider-neutral `core_analysis/`, core design rules, AST Layer 0+1 purity, and `INV-CA-1..10`)*  
 **Primary Entry Points:**
 - Composite Actions: [`.github/actions/setup-monitor-env/action.yml`](../../.github/actions/setup-monitor-env/action.yml), [`.github/actions/publish-monitor-issue/action.yml`](../../.github/actions/publish-monitor-issue/action.yml), [`.github/actions/commit-monitor-data/action.yml`](../../.github/actions/commit-monitor-data/action.yml)
 - Workflows: [`.github/workflows/daily-monitors-dag.yml`](../../.github/workflows/daily-monitors-dag.yml) *(unified scheduled 5-wave DAG)*; manual `workflow_dispatch`-only: [`.github/workflows/gpu-rent-daily-monitor.yml`](../../.github/workflows/gpu-rent-daily-monitor.yml), [`.github/workflows/fedwatch-daily-monitor.yml`](../../.github/workflows/fedwatch-daily-monitor.yml), [`.github/workflows/ai-credit-daily-monitor.yml`](../../.github/workflows/ai-credit-daily-monitor.yml), [`.github/workflows/positioning-daily-monitor.yml`](../../.github/workflows/positioning-daily-monitor.yml), [`.github/workflows/cybersecurity-daily-monitor.yml`](../../.github/workflows/cybersecurity-daily-monitor.yml), [`.github/workflows/stocks-daily-monitor.yml`](../../.github/workflows/stocks-daily-monitor.yml); CI: [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)
@@ -125,18 +125,27 @@ All scheduled runs execute inside a single workflow, [`.github/workflows/daily-m
 
 | Module | Layer | Normative Responsibility | External Runtime Dep(s) |
 | :--- | :-: | :--- | :--- |
-| [`scripts/common/models.py`](../../scripts/common/models.py) | L0 | Pydantic v2 schemas: `FeedState`, `TauricErrorDetail`, `TauricErrorEnvelope`, `WatchlistItem`, `ReportIndexEntry`, `GloomCdsSnapshot` | `pydantic` |
-| [`scripts/common/protocols.py`](../../scripts/common/protocols.py) | L0 | `@runtime_checkable` segregated protocols (`TauricRateLimiter`, `TauricResponseCache`, `IssueTracker`, `ReportPublisher`, `MonitorStage`) & frozen `HysteresisPolicy` | *(stdlib only)* |
+| [`scripts/common/models.py`](../../scripts/common/models.py) | L0 | Provider-neutral Pydantic v2 schemas: `FeedState`, `WatchlistItem`, `ReportIndexEntry` | `pydantic` |
+| [`scripts/common/protocols.py`](../../scripts/common/protocols.py) | L0 | Provider-neutral frozen `HysteresisPolicy` (ops protocols live in [`scripts/ops/protocols.py`](../../scripts/ops/protocols.py)) | *(stdlib only)* |
 | [`scripts/common/time_utils.py`](../../scripts/common/time_utils.py) | L0 | `HKT` (`UTC+8`), DST-aware `us_market_date` (`America/New_York` w/ `UTC-5` fallback), `format_hkt_timestamp`, `iso_date_age_days` | *(stdlib only)* |
 | [`scripts/common/parsing.py`](../../scripts/common/parsing.py) | L0 | `clean_text`, finite-guarded `parse_float`, `safe_median`, `fmt_num` | *(stdlib only)* |
-| [`scripts/common/analytics.py`](../../scripts/common/analytics.py) | L0 | `compute_percentile`, `rms_annualized_vol`, `compute_ohlcv_core(rv_decimals=...)`, `parse_tauric_move_bars`, `parse_tauric_credit_ladder`, `evaluate_hysteresis`, `replay_hysteresis_note` | *(stdlib only)* |
+| [`scripts/common/core_analysis/stats.py`](../../scripts/common/core_analysis/stats.py) | L0 | Provider-neutral `compute_percentile`, `rms_annualized_vol`, `calendar_delta`, `history_has_recent_values` | *(stdlib only)* |
+| [`scripts/common/core_analysis/move.py`](../../scripts/common/core_analysis/move.py) | L0 | `MOVE_SERIES_ID`, `MoveObservation`, `MoveRegime` (`85`/`100`/`120`), `classify_move_regime`, `MoveSummary` (`chg_1w_bars` + `chg_1w_calendar`), `summarize_move` | *(stdlib only)* |
+| [`scripts/common/core_analysis/credit_oas.py`](../../scripts/common/core_analysis/credit_oas.py) | L0 | `CREDIT_OAS_SERIES_PREFIX`, `CreditLadder` (bps), `compute_ladder_spreads`, `CreditRegime`, `classify_credit_regime` | *(stdlib only)* |
+| [`scripts/common/core_analysis/ohlcv.py`](../../scripts/common/core_analysis/ohlcv.py) | L0 | Frozen `OhlcvBar` and typed `compute_ohlcv_core(bars, *, rv_decimals=...)` | *(stdlib only)* |
+| [`scripts/common/core_analysis/cds.py`](../../scripts/common/core_analysis/cds.py) | L0 | Provider-neutral frozen `CdsObservation` | *(stdlib only)* |
+| [`scripts/common/analytics.py`](../../scripts/common/analytics.py) | L0 | `evaluate_hysteresis`, `replay_hysteresis_note`; re-exports `compute_percentile`, `rms_annualized_vol` | *(stdlib only)* |
 | [`scripts/common/errors.py`](../../scripts/common/errors.py) | L1 | `ErrorStyle` / `_STYLE_HANDLERS`, `classify_fetch_error(exc, style=...)`, and `is_http_auth_or_blocked(exc)` (HTTP `401`/`403` fail-fast signal) for both `httpx.*` and `urllib.error.*` | `httpx` |
 | [`scripts/common/http.py`](../../scripts/common/http.py) | L1 | Thread-safe lazy pooled `httpx.Client` (`max_connections=24`, `max_keepalive_connections=12`), `tenacity` retry loop, streaming `max_bytes` reader (`read_bounded`), `http_request`, `http_get_bytes`, `http_get_text`, `send_webhook`; re-exports `run_parallel` | `httpx`, `tenacity` |
 | [`scripts/common/concurrency.py`](../../scripts/common/concurrency.py) | L1 | Deterministic `run_parallel` executor and `collect_feeds_parallel` (per-worker isolated `feed_states` merged in input key order) | *(stdlib only)* |
+| [`scripts/common/tauric_schemas.py`](../../scripts/common/tauric_schemas.py) | L1 | Pydantic v2 Tauric error envelope schemas (`TauricErrorDetail`, `TauricErrorEnvelope`) | `pydantic` |
+| [`scripts/common/tauric_ports.py`](../../scripts/common/tauric_ports.py) | L1 | `@runtime_checkable` Tauric transport ports (`TauricRateLimiter`, `TauricResponseCache`) | *(stdlib only)* |
 | [`scripts/common/tauric_rate_limit.py`](../../scripts/common/tauric_rate_limit.py) | L1 | Thread + POSIX `flock` sliding-window limiter (`FileBackedTauricRateLimiter`, `55 / 62s`) and Tauric run-stats telemetry | *(stdlib only)* |
-| [`scripts/common/tauric_cache.py`](../../scripts/common/tauric_cache.py) | L1 | Canonical cache keys, `extract_tauric_error_envelope`, atomic `FileTauricCache` (`1800s` positive & terminal-404 `retry == "never"` negative cache) | `pydantic` (via `models`) |
+| [`scripts/common/tauric_cache.py`](../../scripts/common/tauric_cache.py) | L1 | Canonical cache keys, `extract_tauric_error_envelope`, atomic `FileTauricCache` (`1800s` positive & terminal-404 `retry == "never"` negative cache) | `pydantic` (via `tauric_schemas`) |
 | [`scripts/common/tauric.py`](../../scripts/common/tauric.py) | L1 | `TAURIC_BASE_URL`, `TAURIC_MAX_BYTES = 1_500_000`, `TauricRequestConfig`, DIP-compliant `TauricClient`, `tauric_http_get`, `tauric_http_post`, `parse_tauric_http_error`, lazy forwarding `fetch_tauric_move_series` | `httpx`, `pydantic` |
-| [`scripts/common/tauric_feeds.py`](../../scripts/common/tauric_feeds.py) | L1 | Shared Tauric dataset adapters: `fetch_tauric_move_series`, `fetch_tauric_ohlcv_series`, `fetch_tauric_options_bundle`, `fetch_tauric_credit_ladder`, `fetch_tauric_security_enrichment` | `httpx`, `pydantic` |
+| [`scripts/common/tauric_feeds.py`](../../scripts/common/tauric_feeds.py) | L1 | Shared Tauric dataset adapters: `tauric_move_observations`, `parse_tauric_move_bars`, `fetch_tauric_move_series`, `tauric_credit_ladder`, `parse_tauric_credit_ladder`, `fetch_tauric_ohlcv_series`, `fetch_tauric_options_bundle`, `fetch_tauric_security_enrichment` | `httpx`, `pydantic` |
+| [`scripts/common/gloom.py`](../../scripts/common/gloom.py) | L1 | Gloom Data 5Y CDS schema & adapter (`GloomCdsSnapshot` -> `CdsObservation`) | `pydantic` |
+| [`scripts/common/ohlcv_adapters.py`](../../scripts/common/ohlcv_adapters.py) | L1 | Vendor-neutral `coerce_ohlcv_bars(raw)` (`$`, `%`, `,` cleanup, sort, first-seen dedup -> `list[OhlcvBar]`) | *(stdlib only)* |
 | [`scripts/common/feed_state.py`](../../scripts/common/feed_state.py) | L1 | `make_feed_state`, `format_feed_status_badge`, `format_feed_provenance_rows`, `render_feed_provenance_markdown`; re-exports `clean_text`, `classify_fetch_error` | `pydantic`, `jinja2` |
 | [`scripts/common/html_parsers.py`](../../scripts/common/html_parsers.py) | L1 | `extract_html_tables`, `extract_visible_text`, `parse_finviz_screener_html`, `extract_finviz_snapshot_cells`, `extract_jsonld_scripts` | `beautifulsoup4` |
 | [`scripts/common/finviz.py`](../../scripts/common/finviz.py) | L1 | `build_finviz_screener_url` and `fetch_finviz_screener_views` (injectable `fetch_html`, `sleep_fn`, `on_error`, 401/403 short-circuit) | `beautifulsoup4`, `httpx` |
@@ -157,7 +166,7 @@ Each `scripts/monitors/monitor_*.py` entrypoint preserves its standalone `sys.pa
 | `scripts/monitors/positioning/` | `render.py` | SVG vol/dispersion chart & Markdown briefing (incl. provenance table) |
 | `scripts/monitors/stock/` | `news.py`, `render.py`, `sec.py`, `tauric.py` | News dedup/tagging, SEC EDGAR/XBRL/Form 4/8-K parsers, Tauric options/enrichment adapters & Markdown sections (incl. provenance table) |
 
-See [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) for the AST-enforced Layer 0 + Layer 1 purity rule, SOLID compliance matrix, and ADRs.
+See [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-standards.md) for the 4-layer dependency rule, provider-neutral `core_analysis/` standard, core design rules (`ADR-03`), and `INV-CA-1..10`.
 
 ### 3.2 `httpx` + `tenacity` Retry, Concurrency & Caching Mechanics
 
@@ -234,9 +243,9 @@ See [`clean-architecture-and-code-standards.md`](./clean-architecture-and-code-s
 - **Jobs:**
   - `python-and-web` (`ubuntu-latest`, `astral-sh/setup-uv@v5` cached Python `3.12`, Node `22`):
     1. `uv sync --frozen` (installs runtime + dev groups strictly matching `uv.lock`)
-    2. `uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/ops/*.py`
+    2. `uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/common/core_analysis/*.py scripts/ops/*.py`
     3. `uv run ruff check scripts tests` (`select = ["E4", "E7", "E9", "F", "I", "B"]`, `target-version = "py312"`, `line-length = 120`, `E402` allowed only on standalone `sys.path`-guarded entrypoints)
-    4. `uv run mypy scripts/common scripts/ops` *(shared/ops typing scope across all **27** files with `check_untyped_defs = true` and `warn_unused_ignores = true` — not full `--strict`; legacy multi-thousand-line monitor scripts are excluded from blocking `mypy` until incrementally annotated)*
+    4. `uv run mypy scripts/common scripts/ops` *(shared/ops typing scope across all **38** files with `check_untyped_defs = true` and `warn_unused_ignores = true` — not full `--strict`; legacy multi-thousand-line monitor scripts are excluded from blocking `mypy` until incrementally annotated)*
     5. `uv run pytest -v` (`testpaths = ["tests/python"]`, `pythonpath = ["."]`)
     6. `python3 scripts/ops/verify_gates.py` *(invoked on **stock** system `python3`, proving the gate runner stays 100% stdlib-only)*
     7. `node --check web/server.js && node --check web/app.js && node tests/web/check_summary_contract.js && node tests/web/test_portfolio_reconciliation.js`
@@ -256,7 +265,7 @@ All 10 gates are registered as uniform `GateSpec(name, check)` entries invoked w
 | `skills-catalog` | Every `.agents/skills/*/SKILL.md` has valid frontmatter and is listed in `AGENTS.md` + `README.md`; no dangling skill refs. | `parse_frontmatter` |
 | `brief-hubs` | Every id in `web/server.js` `hubDefs` corresponds to a published `data/reports/<id>.md`. | `hubDefs` regex vs `data/reports/*.md` |
 | `agents-md` | Every repo path cited in backticks in `AGENTS.md` exists, and every verification command in Section 4 runs in `.github/workflows/ci.yml`. | Path existence + substring match vs `ci.yml` |
-| `architecture-and-docs` | Layer 0 domain purity (`protocols.py` included — no forbidden external or outward L1–L3 imports via `ast.parse`), Layer 1 inward rule (no outward `scripts.monitors` / `scripts.ops` imports), relative link integrity across `docs/**/*.md` (fenced code blocks ignored), every `monitor_*.py` has `docs/specs/<slug>/*.md`, every `docs/architecture/*.md` & `docs/specs/**/*.md` linked from `docs/README.md`, zero stale stdlib-only claims in `docs/specs/`. | `ast.parse` (`_layer0_import_violations`, `_layer1_import_violations`) + `FENCED_CODE_RE` + `MD_LINK_RE` + `STALE_STDLIB_CLAIM_RE` |
+| `architecture-and-docs` | Layer 0 domain purity (`core_analysis/*.py` + `LAYER0_MODULES` — zero forbidden external/system adapters `httpx`/`tenacity`/`bs4`/`jinja2`/`urllib`/`requests`/`subprocess`/`socket`/`http.client` or L1–L3 imports, zero provider tokens in filenames/identifiers/docstrings via `INV-CA-9`), Layer 1 inward rule (no outward `scripts.monitors` / `scripts.ops` imports), exhaustive `scripts/common/` module classification (`INV-CA-10`), relative link integrity across `docs/**/*.md` (fenced code blocks ignored), every `monitor_*.py` has `docs/specs/<slug>/*.md`, every `docs/architecture/*.md` & `docs/specs/**/*.md` linked from `docs/README.md`, zero stale stdlib-only claims in `docs/specs/`. | `ast.parse` (`_layer0_import_violations`, `_layer0_provider_token_violations`, `_layer1_import_violations`) + `FENCED_CODE_RE` + `MD_LINK_RE` + `STALE_STDLIB_CLAIM_RE` |
 
 ### 4.3 Dependency Allowlist Governance Procedure
 
@@ -312,7 +321,7 @@ To add or remove a Python dependency:
 | `INV-CI-1` | `uv sync --frozen` in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) + `test_dependency_policy_gate` (`uv.lock` missing) |
 | `INV-CI-2`, `INV-CI-3`, `INV-CI-4` | `gate_dependency_policy` + `test_dependency_policy_gate` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) |
 | `INV-CI-5` | `gate_agents_md` + `test_agents_md_gate_flags_missing_path_and_command_not_in_ci` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) |
-| `INV-CA-1..8` | `gate_architecture_and_docs` + `test_architecture_and_docs_gate` + `test_gates_uniform_spec_and_run_clean` + `test_repo_workflows_pass_against_real_tree` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) + `test_time_utils_dst_and_age`, `test_parsing_helpers`, `test_analytics_helpers`, `test_publish_report_fresh_update_and_corrupt_recovery`, `test_run_stocks_watchlist_helpers`, `test_protocols_and_hysteresis_replay`, `test_concurrency_collect_feeds_parallel`, `test_tauric_client_dip_injection`, `test_rss_finviz_csv_snapshot_and_monitor_io`, `test_dag_custom_stage_ocp_and_github_issue_tracker` in [`tests/python/test_common.py`](../../tests/python/test_common.py) |
+| `INV-CA-1..10` | `gate_architecture_and_docs` + `test_architecture_and_docs_gate` + `test_layer0_provider_tokens_extra_imports_and_unclassified_module` + `test_gates_uniform_spec_and_run_clean` + `test_repo_workflows_pass_against_real_tree` in [`tests/python/test_verify_gates.py`](../../tests/python/test_verify_gates.py) + [`tests/python/test_layer0_parity.py`](../../tests/python/test_layer0_parity.py) + `test_time_utils_dst_and_age`, `test_parsing_helpers`, `test_analytics_helpers`, `test_publish_report_fresh_update_and_corrupt_recovery`, `test_run_stocks_watchlist_helpers`, `test_protocols_and_hysteresis_replay`, `test_concurrency_collect_feeds_parallel`, `test_tauric_client_dip_injection`, `test_rss_finviz_csv_snapshot_and_monitor_io`, `test_dag_custom_stage_ocp_and_github_issue_tracker` in [`tests/python/test_common.py`](../../tests/python/test_common.py) |
 
 ### 6.2 Peer-Review Sign-Off Checklist
 

@@ -12,8 +12,8 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from scripts.common.models import TauricErrorEnvelope
 from scripts.common.parsing import clean_text
+from scripts.common.tauric_schemas import TauricErrorEnvelope
 
 # 30m outlasts the 20m daily DAG workflow timeout so early wave cache entries never expire mid-run.
 TAURIC_DEFAULT_CACHE_TTL_SEC = 1800.0

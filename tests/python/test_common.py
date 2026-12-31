@@ -18,14 +18,12 @@ import respx
 from pydantic import ValidationError
 
 from scripts.common.analytics import (
-    compute_ohlcv_core,
     compute_percentile,
     evaluate_hysteresis,
-    parse_tauric_credit_ladder,
-    parse_tauric_move_bars,
     replay_hysteresis_note,
 )
 from scripts.common.concurrency import collect_feeds_parallel
+from scripts.common.core_analysis.ohlcv import compute_ohlcv_core
 from scripts.common.csv_history import (
     find_prior_csv_value,
     load_csv_by_date,
@@ -45,6 +43,7 @@ from scripts.common.feed_state import (
     render_feed_provenance_markdown,
 )
 from scripts.common.finviz import fetch_finviz_screener_views
+from scripts.common.gloom import GloomCdsSnapshot
 from scripts.common.html_parsers import (
     extract_finviz_snapshot_cells,
     extract_html_tables,
@@ -53,16 +52,11 @@ from scripts.common.html_parsers import (
     parse_finviz_screener_html,
 )
 from scripts.common.http import close_http_client, get_http_client, http_get_bytes, run_parallel, send_webhook
-from scripts.common.models import FeedState, GloomCdsSnapshot, ReportIndexEntry, WatchlistItem
+from scripts.common.models import FeedState, ReportIndexEntry, WatchlistItem
 from scripts.common.monitor_io import dispatch_webhook_safe, emit_report_output
+from scripts.common.ohlcv_adapters import coerce_ohlcv_bars
 from scripts.common.parsing import fmt_num, safe_median
-from scripts.common.protocols import (
-    HysteresisPolicy,
-    IssueTracker,
-    MonitorStage,
-    TauricRateLimiter,
-    TauricResponseCache,
-)
+from scripts.common.protocols import HysteresisPolicy
 from scripts.common.rss import build_google_news_rss_url, parse_rss_feed
 from scripts.common.svg import render_svg_document, svg_escape
 from scripts.common.tauric import (
@@ -88,13 +82,17 @@ from scripts.common.tauric_feeds import (
     fetch_tauric_options_bundle,
     fetch_tauric_security_enrichment,
     history_has_recent_oas,
+    parse_tauric_credit_ladder,
+    parse_tauric_move_bars,
     parse_tauric_oas_observations,
     series_calendar_delta,
 )
+from scripts.common.tauric_ports import TauricRateLimiter, TauricResponseCache
 from scripts.common.tauric_rate_limit import FileBackedTauricRateLimiter
 from scripts.common.time_utils import HKT, format_hkt_timestamp, iso_date_age_days, us_market_date
 from scripts.monitors import monitor_gpu_rent as mgr
 from scripts.ops.github_issues import GitHubIssueTracker, append_step_summary
+from scripts.ops.protocols import IssueTracker, MonitorStage
 from scripts.ops.publish_report import publish_report
 from scripts.ops.run_daily_dag import (
     MACRO_SPECS,
@@ -290,14 +288,14 @@ class TestCommonHelpers(unittest.TestCase):
             bars.append({"date": (base + dt.timedelta(days=i)).isoformat(), "open": px * 0.995, "high": px * 1.01, "low": px * 0.99, "close": px, "volume": 1000})
         bars.append({"date": bars[-1]["date"], "open": 999.0, "close": 999.0, "volume": 1})  # duplicate ignored
         bars.reverse()
-        core2 = compute_ohlcv_core(bars, rv_decimals=2)
-        core1 = compute_ohlcv_core(bars, rv_decimals=1)
+        core2 = compute_ohlcv_core(coerce_ohlcv_bars(bars), rv_decimals=2)
+        core1 = compute_ohlcv_core(coerce_ohlcv_bars(bars), rv_decimals=1)
         self.assertEqual(len(core2["cleaned"]), 70)
         self.assertIsNotNone(core2["rv_5d"])
         self.assertIsNotNone(core2["rv_63d"])
         self.assertIsNotNone(core2["gap_vol_ratio"])
         self.assertEqual(round(core2["rv_21d"], 1), core1["rv_21d"])
-        self.assertEqual(compute_ohlcv_core([bars[0]]), {})
+        self.assertEqual(compute_ohlcv_core(coerce_ohlcv_bars([bars[0]])), {})
 
         move = parse_tauric_move_bars({"data": [{"date": f"2026-12-{d:02d}", "close": 90.0 + d} for d in range(1, 26)]})
         self.assertEqual(move["date"], "2026-12-25")

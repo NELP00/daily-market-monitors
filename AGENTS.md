@@ -16,7 +16,7 @@ Cross-cutting rules (Coverage Boundary, cron window/HKT mirror, CSV allowlist, a
 - **CSV allowlist:** root `.gitignore` ignores `*.csv`; every history CSV a workflow commits needs an explicit `!data/<file>.csv` entry.
 - **Bot-owned data:** `data/` is written by the scheduled workflows. Never hand-edit `data/reports/*` or history CSVs to "fix" output — fix the script and let the next run regenerate it.
 - **Workflow commits:** automated commits carry `[skip ci]` and use the `pull --rebase` + `push` retry loop via `.github/actions/commit-monitor-data/action.yml` (prevents push races between scheduled DAG runs and manual dispatches). `main` moves under you: `git pull --rebase --autostash origin main` before pushing.
-- **Clean Architecture & SOLID boundaries:** follow `docs/architecture/clean-architecture-and-code-standards.md` — segregated Layer 0 protocols live in `scripts/common/protocols.py` (stdlib-only), AST checks in `scripts/ops/verify_gates.py` enforce Layer 0 purity and forbid Layer 1 outward imports into `scripts/monitors/` or `scripts/ops/`, and rolling GitHub Issue tracking lives in `scripts/ops/github_issues.py`.
+- **Clean Architecture boundaries:** follow `docs/architecture/clean-architecture-and-code-standards.md` — provider-neutral Layer 0 analysis lives in `scripts/common/core_analysis/` (with `HysteresisPolicy` in `scripts/common/protocols.py`), Tauric transport ports live in `scripts/common/tauric_ports.py`, ops protocols live in `scripts/ops/protocols.py`, AST checks in `scripts/ops/verify_gates.py` enforce Layer 0 purity/provider-neutrality (`INV-CA-9`), Layer 1 inward imports, and exhaustive `scripts/common/` classification (`INV-CA-10`), and rolling GitHub Issue tracking lives in `scripts/ops/github_issues.py`.
 
 ## 2. Deployment & Security Guardrails
 
@@ -39,7 +39,7 @@ When writing or reviewing any Gemini API code in this repository:
 uv sync --frozen
 
 # Python syntax, lint, type checks & tests
-uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/ops/*.py
+uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/common/core_analysis/*.py scripts/ops/*.py
 uv run ruff check scripts tests
 uv run mypy scripts/common scripts/ops
 uv run pytest -v

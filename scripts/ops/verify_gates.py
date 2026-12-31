@@ -380,12 +380,25 @@ def gate_agents_md(root: Path) -> list[Finding]:
 
 
 LAYER0_MODULES = ("models.py", "time_utils.py", "parsing.py", "analytics.py", "protocols.py")
-FORBIDDEN_LAYER0_IMPORTS = frozenset({"httpx", "tenacity", "bs4", "jinja2", "urllib", "requests"})
+FORBIDDEN_LAYER0_IMPORTS = frozenset(
+    {"httpx", "tenacity", "bs4", "jinja2", "urllib", "requests", "subprocess", "socket"}
+)
+FORBIDDEN_LAYER0_DOTTED_IMPORTS = frozenset({"http.client"})
+FORBIDDEN_LAYER0_PROVIDER_TOKENS = frozenset(
+    {"tauric", "gloom", "finviz", "cboe", "finra", "kalshi", "polymarket", "ornn", "edgar", "fred", "yahoo"}
+)
+_IDENT_SEGMENT_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|\d+")
+_DOCSTRING_PROVIDER_RE = re.compile(
+    r"\b(" + "|".join(sorted(FORBIDDEN_LAYER0_PROVIDER_TOKENS)) + r")\b",
+    re.IGNORECASE,
+)
 LAYER1_ADAPTER_MODULES = frozenset(
     {
         "http",
         "concurrency",
         "tauric",
+        "tauric_ports",
+        "tauric_schemas",
         "tauric_rate_limit",
         "tauric_cache",
         "tauric_feeds",
@@ -393,11 +406,13 @@ LAYER1_ADAPTER_MODULES = frozenset(
         "svg",
         "feed_state",
         "errors",
+        "gloom",
         "html_parsers",
         "templates",
         "rss",
         "finviz",
         "monitor_io",
+        "ohlcv_adapters",
     }
 )
 FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
@@ -406,6 +421,58 @@ STALE_STDLIB_CLAIM_RE = re.compile(
     r"Python 3\.12\s+\*\*standard library only\*\*|Zero external `pip` dependencies",
     re.IGNORECASE,
 )
+
+
+def _identifier_provider_tokens(ident: str) -> list[str]:
+    """Split a snake_case or CamelCase identifier into lowercase segments matching provider tokens."""
+    hits: list[str] = []
+    for part in ident.split("_"):
+        for seg in _IDENT_SEGMENT_RE.findall(part):
+            low = seg.lower()
+            if low in FORBIDDEN_LAYER0_PROVIDER_TOKENS:
+                hits.append(low)
+    return hits
+
+
+def _layer0_provider_token_violations(mod_path: Path) -> list[str]:
+    """Inspect AST identifiers, docstrings, and module stem of a Layer 0 module for provider tokens (INV-CA-9)."""
+    violations: list[str] = []
+    seen: set[tuple[str, str]] = set()
+
+    def _record(kind: str, token: str, detail: str) -> None:
+        key = (kind, token)
+        if key not in seen:
+            seen.add(key)
+            violations.append(f"Layer 0 domain module contains provider token `{token}` in {detail} (INV-CA-9)")
+
+    for tok in _identifier_provider_tokens(mod_path.stem):
+        _record("filename", tok, f"module name `{mod_path.name}`")
+
+    source = _read(mod_path)
+    try:
+        tree = ast.parse(source, filename=str(mod_path))
+    except SyntaxError:
+        return violations
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            doc = ast.get_docstring(node, clean=False)
+            if doc:
+                for m in _DOCSTRING_PROVIDER_RE.finditer(doc):
+                    _record("docstring", m.group(1).lower(), "docstring")
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            for tok in _identifier_provider_tokens(node.name):
+                _record("identifier", tok, f"identifier `{node.name}`")
+        elif isinstance(node, ast.arg):
+            for tok in _identifier_provider_tokens(node.arg):
+                _record("identifier", tok, f"argument `{node.arg}`")
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            for tok in _identifier_provider_tokens(node.id):
+                _record("identifier", tok, f"identifier `{node.id}`")
+        elif isinstance(node, ast.Attribute):
+            for tok in _identifier_provider_tokens(node.attr):
+                _record("identifier", tok, f"attribute `{node.attr}`")
+    return violations
 
 
 def _layer0_import_violations(mod_path: Path) -> list[str]:
@@ -421,7 +488,9 @@ def _layer0_import_violations(mod_path: Path) -> list[str]:
             for alias in node.names:
                 name = alias.name
                 top = name.split(".", 1)[0]
-                if top in FORBIDDEN_LAYER0_IMPORTS:
+                if top in FORBIDDEN_LAYER0_IMPORTS or any(
+                    name == d or name.startswith(f"{d}.") for d in FORBIDDEN_LAYER0_DOTTED_IMPORTS
+                ):
                     violations.append(f"Layer 0 domain module imports forbidden adapter `{name}`")
                 elif name.startswith(("scripts.monitors", "scripts.ops")):
                     violations.append(f"Layer 0 domain module imports outward layer `{name}`")
@@ -432,19 +501,27 @@ def _layer0_import_violations(mod_path: Path) -> list[str]:
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
             if node.level > 0:
-                if node.level >= 2 and mod.startswith(("monitors", "ops")):
-                    violations.append(f"Layer 0 domain module imports outward layer `{'.' * node.level}{mod}`")
-                elif node.level == 1:
-                    if not mod:
-                        for alias in node.names:
-                            if alias.name in LAYER1_ADAPTER_MODULES:
-                                violations.append(f"Layer 0 domain module imports Layer 1 adapter `.{alias.name}`")
-                    elif mod.split(".", 1)[0] in LAYER1_ADAPTER_MODULES:
-                        violations.append(f"Layer 0 domain module imports Layer 1 adapter `.{mod}`")
+                dots = "." * node.level
+                if node.level >= 2 and (
+                    mod.startswith(("monitors", "ops"))
+                    or (not mod and any(a.name in ("monitors", "ops") for a in node.names))
+                ):
+                    target = f"{dots}{mod}" if mod else f"{dots}..."
+                    violations.append(f"Layer 0 domain module imports outward layer `{target}`")
+                elif not mod:
+                    for alias in node.names:
+                        if alias.name in LAYER1_ADAPTER_MODULES:
+                            violations.append(f"Layer 0 domain module imports Layer 1 adapter `{dots}{alias.name}`")
+                elif mod.split(".", 1)[0] in LAYER1_ADAPTER_MODULES:
+                    violations.append(f"Layer 0 domain module imports Layer 1 adapter `{dots}{mod}`")
                 continue
             top = mod.split(".", 1)[0] if mod else ""
-            if top in FORBIDDEN_LAYER0_IMPORTS:
+            if top in FORBIDDEN_LAYER0_IMPORTS or any(
+                mod == d or mod.startswith(f"{d}.") for d in FORBIDDEN_LAYER0_DOTTED_IMPORTS
+            ):
                 violations.append(f"Layer 0 domain module imports forbidden adapter `{mod}`")
+            elif mod == "http" and any(alias.name == "client" for alias in node.names):
+                violations.append("Layer 0 domain module imports forbidden adapter `http.client`")
             elif mod.startswith(("scripts.monitors", "scripts.ops")):
                 violations.append(f"Layer 0 domain module imports outward layer `{mod}`")
             elif mod == "scripts.common":
@@ -494,22 +571,35 @@ def _layer1_import_violations(mod_path: Path) -> list[str]:
 
 
 def gate_architecture_and_docs(root: Path) -> list[Finding]:
-    """Enforce Layer 0/1 purity, docs link integrity, monitor->spec coverage, and stale claim hygiene."""
+    """Enforce Layer 0/1 purity, exhaustive module classification, docs link integrity, and stale claim hygiene."""
     findings: list[Finding] = []
 
     common_dir = root / "scripts" / "common"
-    for mod_name in LAYER0_MODULES:
-        mod_path = common_dir / mod_name
-        if not mod_path.exists():
-            continue
-        for msg in _layer0_import_violations(mod_path):
-            findings.append((FAIL, f"scripts/common/{mod_name}: {msg}"))
-    for mod_stem in sorted(LAYER1_ADAPTER_MODULES):
-        mod_path = common_dir / f"{mod_stem}.py"
-        if not mod_path.exists():
-            continue
-        for msg in _layer1_import_violations(mod_path):
-            findings.append((FAIL, f"scripts/common/{mod_stem}.py: {msg}"))
+    if common_dir.exists():
+        for mod_path in sorted(common_dir.rglob("*.py")):
+            rel = mod_path.relative_to(common_dir)
+            if "__pycache__" in rel.parts or rel.parts == ("__init__.py",):
+                continue
+            rel_str = f"scripts/common/{rel.as_posix()}"
+            is_core_analysis = len(rel.parts) == 2 and rel.parts[0] == "core_analysis"
+            is_layer0 = is_core_analysis or (len(rel.parts) == 1 and rel.name in LAYER0_MODULES)
+            is_layer1 = len(rel.parts) == 1 and mod_path.stem in LAYER1_ADAPTER_MODULES
+            if is_layer0:
+                for msg in _layer0_import_violations(mod_path):
+                    findings.append((FAIL, f"{rel_str}: {msg}"))
+                for msg in _layer0_provider_token_violations(mod_path):
+                    findings.append((FAIL, f"{rel_str}: {msg}"))
+            elif is_layer1:
+                for msg in _layer1_import_violations(mod_path):
+                    findings.append((FAIL, f"{rel_str}: {msg}"))
+            else:
+                findings.append(
+                    (
+                        FAIL,
+                        f"{rel_str}: unclassified scripts/common module "
+                        "(INV-CA-10: classify in LAYER0_MODULES, core_analysis/, or LAYER1_ADAPTER_MODULES)",
+                    )
+                )
 
     docs_dir = root / "docs"
     if not docs_dir.exists():

@@ -181,6 +181,57 @@ class TestVerifyGates(unittest.TestCase):
         )
         self.assertEqual(vg.gate_architecture_and_docs(root), [])
 
+    def test_layer0_provider_tokens_extra_imports_and_unclassified_module(self):
+        root = self._root({})
+        common_dir = root / "scripts" / "common"
+        core_dir = common_dir / "core_analysis"
+        core_dir.mkdir(parents=True)
+        (common_dir / "__init__.py").write_text('"""pkg"""\n')
+
+        # Clean Layer 0 module including English words containing "fred" ("buffered", "offered") -> must PASS
+        (core_dir / "clean_series.py").write_text(
+            '"""Offered buffered series math."""\n\n'
+            "def compute_buffered_mean(offered_values: list[float]) -> float:\n"
+            "    return sum(offered_values) / len(offered_values)\n"
+        )
+        self.assertEqual(vg.gate_architecture_and_docs(root), [])
+
+        # Violate INV-CA-9 via provider tokens (identifier, class, arg, docstring, filename)
+        (core_dir / "yahoo_bars.py").write_text(
+            '"""Parses CBOE and FRED quotes."""\n\n'
+            "class GloomRow:\n"
+            "    pass\n\n"
+            "def parse_tauric_move(kalshi_prob: float) -> float:\n"
+            "    return kalshi_prob\n"
+        )
+        # Violate INV-CA-9 via subprocess, socket, http.client, and relative L1 import from core_analysis
+        (core_dir / "bad_io.py").write_text(
+            "import subprocess\n"
+            "import socket\n"
+            "import http.client\n"
+            "from http import client\n"
+            "from ..tauric_feeds import parse_tauric_move_bars\n"
+        )
+        # Violate INV-CA-10 via unclassified top-level module and unexpected subpackage
+        (common_dir / "mystery_helper.py").write_text("X = 1\n")
+        extra_pkg = common_dir / "other_pkg"
+        extra_pkg.mkdir()
+        (extra_pkg / "mod.py").write_text("Y = 2\n")
+
+        msgs = " | ".join(m for _, m in vg.gate_architecture_and_docs(root))
+        self.assertIn("provider token `yahoo` in module name `yahoo_bars.py`", msgs)
+        self.assertIn("provider token `cboe` in docstring", msgs)
+        self.assertIn("provider token `fred` in docstring", msgs)
+        self.assertIn("provider token `gloom` in identifier `GloomRow`", msgs)
+        self.assertIn("provider token `tauric` in identifier `parse_tauric_move`", msgs)
+        self.assertIn("provider token `kalshi` in argument `kalshi_prob`", msgs)
+        self.assertIn("imports forbidden adapter `subprocess`", msgs)
+        self.assertIn("imports forbidden adapter `socket`", msgs)
+        self.assertIn("imports forbidden adapter `http.client`", msgs)
+        self.assertIn("imports Layer 1 adapter `..tauric_feeds`", msgs)
+        self.assertIn("scripts/common/mystery_helper.py: unclassified scripts/common module", msgs)
+        self.assertIn("scripts/common/other_pkg/mod.py: unclassified scripts/common module", msgs)
+
     def test_gates_uniform_spec_and_run_clean(self):
         self.assertGreaterEqual(len(vg.GATES), 10)
         for spec in vg.GATES:

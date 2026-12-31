@@ -39,8 +39,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.analytics import parse_tauric_credit_ladder, parse_tauric_move_bars, replay_hysteresis_note
+from scripts.common.analytics import replay_hysteresis_note
 from scripts.common.concurrency import collect_feeds_parallel
+from scripts.common.core_analysis.credit_oas import compute_ladder_spreads
+from scripts.common.core_analysis.move import summarize_move
 from scripts.common.csv_history import (
     find_prior_csv_value,
     load_csv_by_date,
@@ -51,13 +53,13 @@ from scripts.common.errors import is_http_auth_or_blocked
 from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
 from scripts.common.feed_state import make_feed_state
 from scripts.common.finviz import fetch_finviz_screener_views
+from scripts.common.gloom import GloomCdsSnapshot
 from scripts.common.html_parsers import (
     extract_html_tables,
     extract_jsonld_scripts,
 )
 from scripts.common.http import http_get_bytes as _common_http_get_bytes
 from scripts.common.http import http_get_text as _common_http_get_text
-from scripts.common.models import GloomCdsSnapshot
 from scripts.common.monitor_io import emit_report_output
 from scripts.common.parsing import clean_text as _clean_text
 from scripts.common.parsing import parse_float as _common_parse_float
@@ -76,7 +78,11 @@ from scripts.common.tauric_feeds import (
     parse_tauric_oas_observations as parse_tauric_oas_observations,
 )
 from scripts.common.tauric_feeds import (
-    series_calendar_delta as _series_calendar_delta,
+    series_calendar_delta as _series_calendar_delta,  # noqa: F401  # retained for test seam
+)
+from scripts.common.tauric_feeds import (
+    tauric_credit_ladder,
+    tauric_move_observations,
 )
 from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
 from scripts.monitors.ai_credit.render import (
@@ -2785,27 +2791,18 @@ def tauric_http_get(
 
 def parse_tauric_credit_spreads(payload: Any) -> Dict[str, Any]:
     """Validate and normalize Tauric /v1/markets/credit/spreads (AAA-CCC OAS in bps)."""
-    tiers_bp, series_keys, latest_date = parse_tauric_credit_ladder(
+    ladder, series_keys = tauric_credit_ladder(
         payload,
         allowed_ratings=CREDIT_OAS_RATINGS,
         decimals=1,
     )
-    ccc_bb_bp = (
-        round(tiers_bp["CCC"] - tiers_bp["BB"], 1)
-        if ("CCC" in tiers_bp and "BB" in tiers_bp)
-        else None
-    )
-    hy_ig_bp = (
-        round(tiers_bp["BB"] - tiers_bp["BBB"], 1)
-        if ("BB" in tiers_bp and "BBB" in tiers_bp)
-        else None
-    )
+    spreads = compute_ladder_spreads(ladder, decimals=1)
     return {
-        "tiers_bp": tiers_bp,
+        "tiers_bp": dict(ladder.tiers_bp),
         "series_keys": series_keys,
-        "date": latest_date,
-        "ccc_bb_bp": ccc_bb_bp,
-        "hy_ig_bp": hy_ig_bp,
+        "date": ladder.as_of,
+        "ccc_bb_bp": spreads.ccc_bb_bp,
+        "hy_ig_bp": spreads.hy_ig_bp,
     }
 
 
@@ -2911,15 +2908,13 @@ def fetch_tauric_move(
         return None
     try:
         raw = tauric_http_get("/v1/series/us.volatility_index.move/history?interval=1d&limit=60", api_key, timeout=10)
-        parsed = parse_tauric_move_bars(json.loads(raw.decode("utf-8")))
-        pts = [(d[:10], v) for d, v in parsed["pts"]]
-        lat_d, lat_v = pts[-1]
+        summary = summarize_move(tauric_move_observations(json.loads(raw.decode("utf-8"))))
+        lat_d = summary.date[:10]
         age = _csv_row_age_days(lat_d, ref_date)
-        chg_1w = _series_calendar_delta(dict(pts), lat_d, 5, 10, 7)
         return {
             "date": lat_d,
-            "move": round(lat_v, 2),
-            "chg_1w": chg_1w,
+            "move": summary.spot,
+            "chg_1w": summary.chg_1w_calendar,
             "stale": bool(age is not None and age > TAURIC_OAS_MAX_AGE_DAYS),
         }
     except Exception as exc:
