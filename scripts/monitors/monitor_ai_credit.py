@@ -75,14 +75,15 @@ from scripts.common.tauric_feeds import (
     fetch_tauric_credit_ladder as _common_fetch_tauric_credit_ladder,
 )
 from scripts.common.tauric_feeds import (
+    fetch_tauric_ohlcv_tape,
+    tauric_credit_ladder,
+    tauric_move_observations,
+)
+from scripts.common.tauric_feeds import (
     parse_tauric_oas_observations as parse_tauric_oas_observations,
 )
 from scripts.common.tauric_feeds import (
     series_calendar_delta as _series_calendar_delta,  # noqa: F401  # retained for test seam
-)
-from scripts.common.tauric_feeds import (
-    tauric_credit_ladder,
-    tauric_move_observations,
 )
 from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
 from scripts.monitors.ai_credit.render import (
@@ -1330,9 +1331,10 @@ def _fetch_finviz_screener_perf(
 
 def fetch_credit_equity_proxies(
     *,
+    tauric_api_key: str = "",
     feed_states: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Dict[str, str]]:
-    """Fetch equity/private-credit/DC-REIT/broad-credit ETF tape via 2 separated Finviz batch calls."""
+    """Fetch equity/private-credit/DC-REIT/broad-credit ETF tape via separated Finviz batches with Tauric OHLCV ETF fallback."""
     merged: Dict[str, Dict[str, str]] = {}
     stock_tks = [t for t, _, _ in CREDIT_EQUITY_STOCKS]
     etf_tks = [t for t, _, _ in CREDIT_MARKET_ETFS]
@@ -1346,8 +1348,23 @@ def fetch_credit_equity_proxies(
             print(f"[warn] Finviz {group_name} credit proxy fetch failed: {exc}", file=sys.stderr)
             if is_http_auth_or_blocked(exc):
                 break
+    missing_etfs = [t for t in etf_tks if t not in merged]
+    tauric_filled: List[str] = []
+    if missing_etfs and (tauric_api_key or "").strip():
+        t_tape, t_errs = fetch_tauric_ohlcv_tape(
+            missing_etfs,
+            tauric_api_key,
+            tauric_get=tauric_http_get,
+            classify_error=_parse_tauric_http_error,
+        )
+        for tk, row in t_tape.items():
+            merged[tk] = row
+            tauric_filled.append(tk)
+        if t_errs:
+            print(f"[warn] Tauric OHLCV credit ETF fallback gaps: {t_errs}", file=sys.stderr)
     if feed_states is not None:
         total = len(stock_tks) + len(etf_tks)
+        fallback_note = f" (Tauric OHLCV ETF fallback: {','.join(tauric_filled)})" if tauric_filled else ""
         if not merged:
             feed_states["finviz_proxies"] = make_feed_state(
                 "Finviz (`Credit-Equity Tape`)",
@@ -1359,17 +1376,17 @@ def fetch_credit_equity_proxies(
             feed_states["finviz_proxies"] = make_feed_state(
                 "Finviz (`Credit-Equity Tape`)",
                 "degraded",
-                as_of="live",
+                as_of="live" if not tauric_filled else "mixed",
                 reason="; ".join(f"{g}: {r}" for g, r, _ in errors),
                 retryable=any(rt for _, _, rt in errors),
-                detail=f"{len(merged)}/{total} tickers",
+                detail=f"{len(merged)}/{total} tickers{fallback_note}",
             )
         else:
             feed_states["finviz_proxies"] = make_feed_state(
                 "Finviz (`Credit-Equity Tape`)",
                 "ok",
                 as_of="live",
-                detail=f"{len(merged)}/{total} tickers",
+                detail=f"{len(merged)}/{total} tickers{fallback_note}",
             )
     return merged
 
@@ -3555,7 +3572,7 @@ def _collect_ai_credit_feeds(
             return None
 
     def _fetch_finviz_group(fs: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, str]]:
-        return fetch_credit_equity_proxies(feed_states=fs)
+        return fetch_credit_equity_proxies(tauric_api_key=cfg.tauric_api_key, feed_states=fs)
 
     def _fetch_sec_group(fs: Dict[str, Dict[str, Any]]) -> Tuple[Any, Any]:
         sec_filings = fetch_sec_debt_filings(mkt_date, user_agent=cfg.sec_user_agent, feed_states=fs)

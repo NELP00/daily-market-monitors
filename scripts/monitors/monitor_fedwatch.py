@@ -42,7 +42,7 @@ from scripts.common.parsing import parse_float as _common_parse_float
 from scripts.common.rss import build_google_news_rss_url, parse_rss_feed
 from scripts.common.tauric import TAURIC_MAX_BYTES, fetch_tauric_move_series, parse_tauric_http_error
 from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
-from scripts.common.tauric_feeds import parse_tauric_move_bars
+from scripts.common.tauric_feeds import fetch_tauric_ohlcv_tape, parse_tauric_move_bars
 from scripts.common.time_utils import HKT, iso_date_age_days, us_market_date
 from scripts.monitors.fedwatch.fomc import (
     FedWatchFomcDeps,
@@ -205,14 +205,16 @@ def _fetch_finviz_batch(tickers: list[str]) -> dict[str, dict[str, str]]:
 
 def fetch_rates_transmission_tape(
     *,
+    tauric_api_key: str = "",
     feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, dict[str, str]]:
-    """Fetch rates-sensitive ETFs & watchlist stocks via 2 separated Finviz batch calls."""
+    """Fetch rates-sensitive ETFs & watchlist stocks via separated Finviz batches with Tauric OHLCV ETF fallback."""
     merged: dict[str, dict[str, str]] = {}
     errors: list[tuple[str, str, bool]] = []
     expected_total = len(RATES_ETFS) + len(RATES_STOCKS)
+    etf_tickers = [t for t, _, _ in RATES_ETFS]
     for grp, tks in (
-        ("etfs", [t for t, _, _ in RATES_ETFS]),
+        ("etfs", etf_tickers),
         ("stocks", [t for t, _, _ in RATES_STOCKS]),
     ):
         try:
@@ -223,23 +225,38 @@ def fetch_rates_transmission_tape(
             errors.append((grp, r, ret))
             if is_http_auth_or_blocked(exc):
                 break
+    missing_etfs = [t for t in etf_tickers if t not in merged]
+    tauric_filled: list[str] = []
+    if missing_etfs and (tauric_api_key or "").strip():
+        t_tape, t_errs = fetch_tauric_ohlcv_tape(
+            missing_etfs,
+            tauric_api_key,
+            tauric_get=tauric_http_get,
+            classify_error=parse_tauric_http_error,
+        )
+        for tk, row in t_tape.items():
+            merged[tk] = row
+            tauric_filled.append(tk)
+        if t_errs:
+            print(f"[warn] Tauric OHLCV ETF fallback gaps: {t_errs}", file=sys.stderr)
     if feed_states is not None:
+        fallback_note = f" (Tauric OHLCV ETF fallback: {','.join(tauric_filled)})" if tauric_filled else ""
         if len(merged) == expected_total and not errors:
             feed_states["finviz_tape"] = make_feed_state(
                 "Finviz (`Rates ETF + Stock Batch`)",
                 "ok",
                 as_of="live",
-                detail=f"{len(merged)}/{expected_total} tickers",
+                detail=f"{len(merged)}/{expected_total} tickers{fallback_note}",
             )
         elif merged:
             err_s = "; ".join(f"{g}: {r}" for g, r, _ in errors) if errors else f"{expected_total - len(merged)} missing"
             feed_states["finviz_tape"] = make_feed_state(
                 "Finviz (`Rates ETF + Stock Batch`)",
                 "degraded",
-                as_of="live",
+                as_of="live" if not tauric_filled else "mixed",
                 reason=err_s,
                 retryable=any(ret for _, _, ret in errors),
-                detail=f"{len(merged)}/{expected_total} tickers",
+                detail=f"{len(merged)}/{expected_total} tickers{fallback_note}",
             )
         else:
             err_s = "; ".join(f"{g}: {r}" for g, r, _ in errors) if errors else "empty_response"
@@ -734,7 +751,7 @@ def _collect_fedwatch_feeds(
             "treasury": lambda fs: fetch_treasury_curves(now_utc, feed_states=fs),
             "plumbing": lambda fs: fetch_nyfed_plumbing(feed_states=fs),
             "move_data": lambda fs: fetch_tauric_move(cfg.tauric_api_key, feed_states=fs),
-            "tape": lambda fs: fetch_rates_transmission_tape(feed_states=fs),
+            "tape": lambda fs: fetch_rates_transmission_tape(tauric_api_key=cfg.tauric_api_key, feed_states=fs),
             "news": lambda fs: fetch_fed_news(limit=6, feed_states=fs),
         },
         max_workers=7,

@@ -22,12 +22,30 @@ class OhlcvBar:
     volume: int = 0
 
 
-def compute_ohlcv_core(
+@dataclass(frozen=True, slots=True)
+class OhlcvSnapshot:
+    """Canonical point-in-time return, moving-average, RSI, and range-volatility snapshot."""
+
+    as_of: str
+    price: float
+    change_pct: float | None = None
+    perf_1w_pct: float | None = None
+    perf_1m_pct: float | None = None
+    perf_ytd_pct: float | None = None
+    perf_52w_pct: float | None = None
+    high_52w_pct: float | None = None
+    sma20_pct: float | None = None
+    sma50_pct: float | None = None
+    sma200_pct: float | None = None
+    rsi_14: float | None = None
+    volatility_1w_pct: float | None = None
+    volatility_4w_pct: float | None = None
+    relative_volume: float | None = None
+
+
+def _clean_ohlcv_bars(
     bars: Sequence[OhlcvBar],
-    *,
-    rv_decimals: int = 2,
-) -> dict[str, Any]:
-    """Compute log returns, RMS realized vols, and overnight gap share from typed OHLCV bars."""
+) -> list[tuple[str, float, float | None, float | None, float | None, int]]:
     ordered = sorted((b for b in bars if b.date.strip()), key=lambda b: b.date[:10])
     cleaned: list[tuple[str, float, float | None, float | None, float | None, int]] = []
     seen: set[str] = set()
@@ -41,6 +59,101 @@ def compute_ohlcv_core(
         h = b.high if (b.high is not None and math.isfinite(b.high)) else None
         lo = b.low if (b.low is not None and math.isfinite(b.low)) else None
         cleaned.append((d, c, o, h, lo, int(b.volume)))
+    return cleaned
+
+
+def _pct_return(latest: float, base: float) -> float | None:
+    if base <= 0:
+        return None
+    return round(((latest / base) - 1.0) * 100.0, 2)
+
+
+def _sma_distance_pct(closes: Sequence[float], window: int) -> float | None:
+    if len(closes) < window:
+        return None
+    avg = sum(closes[-window:]) / window
+    return _pct_return(closes[-1], avg)
+
+
+def _mean_range_pct(
+    rows: Sequence[tuple[str, float, float | None, float | None, float | None, int]],
+    window: int,
+) -> float | None:
+    vals: list[float] = []
+    for _, _, _, h, lo, _ in rows[-window:]:
+        if h is not None and lo is not None and lo > 0 and h >= lo:
+            vals.append(((h - lo) / lo) * 100.0)
+    if not vals:
+        return None
+    return round(sum(vals) / len(vals), 2)
+
+
+def _wilder_rsi(closes: Sequence[float], period: int = 14) -> float | None:
+    """Compute Wilder's RSI(period) from chronological closes."""
+    if len(closes) < period + 1:
+        return None
+    gains: list[float] = []
+    losses: list[float] = []
+    for i in range(1, len(closes)):
+        delta = closes[i] - closes[i - 1]
+        gains.append(max(delta, 0.0))
+        losses.append(max(-delta, 0.0))
+    avg_gain = sum(gains[:period]) / period
+    avg_loss = sum(losses[:period]) / period
+    for i in range(period, len(gains)):
+        avg_gain = ((avg_gain * (period - 1)) + gains[i]) / period
+        avg_loss = ((avg_loss * (period - 1)) + losses[i]) / period
+    if avg_loss == 0.0:
+        return 100.0 if avg_gain > 0.0 else 50.0
+    rs = avg_gain / avg_loss
+    return round(100.0 - (100.0 / (1.0 + rs)), 2)
+
+
+def compute_ohlcv_snapshot(bars: Sequence[OhlcvBar]) -> OhlcvSnapshot | None:
+    """Compute a provider-neutral return/DMA/RSI/range-vol snapshot from OHLCV bars."""
+    cleaned = _clean_ohlcv_bars(bars)
+    if not cleaned:
+        return None
+    closes = [x[1] for x in cleaned]
+    last_date, last_close, _, _, _, last_vol = cleaned[-1]
+    last_year = last_date[:4]
+    prior_year_closes = [x[1] for x in cleaned if len(x[0]) >= 4 and x[0][:4] < last_year]
+    ytd_pct = _pct_return(last_close, prior_year_closes[-1]) if prior_year_closes else None
+
+    trail_252 = cleaned[-252:]
+    highs_252 = [h if (h is not None and h > 0) else c for _, c, _, h, _, _ in trail_252]
+    max_high = max(highs_252) if highs_252 else None
+    high_52w_pct = _pct_return(last_close, max_high) if (max_high is not None and max_high > 0) else None
+
+    prior_vols = [x[5] for x in cleaned[-21:-1] if x[5] > 0]
+    rel_vol = round(last_vol / (sum(prior_vols) / len(prior_vols)), 2) if (last_vol > 0 and prior_vols) else None
+
+    return OhlcvSnapshot(
+        as_of=last_date,
+        price=round(last_close, 2),
+        change_pct=_pct_return(last_close, closes[-2]) if len(closes) >= 2 else None,
+        perf_1w_pct=_pct_return(last_close, closes[-6]) if len(closes) >= 6 else None,
+        perf_1m_pct=_pct_return(last_close, closes[-22]) if len(closes) >= 22 else None,
+        perf_ytd_pct=ytd_pct,
+        perf_52w_pct=_pct_return(last_close, closes[-253]) if len(closes) >= 253 else None,
+        high_52w_pct=high_52w_pct,
+        sma20_pct=_sma_distance_pct(closes, 20),
+        sma50_pct=_sma_distance_pct(closes, 50),
+        sma200_pct=_sma_distance_pct(closes, 200),
+        rsi_14=_wilder_rsi(closes, 14),
+        volatility_1w_pct=_mean_range_pct(cleaned, 5),
+        volatility_4w_pct=_mean_range_pct(cleaned, 21),
+        relative_volume=rel_vol,
+    )
+
+
+def compute_ohlcv_core(
+    bars: Sequence[OhlcvBar],
+    *,
+    rv_decimals: int = 2,
+) -> dict[str, Any]:
+    """Compute log returns, RMS realized vols, and overnight gap share from typed OHLCV bars."""
+    cleaned = _clean_ohlcv_bars(bars)
 
     if len(cleaned) < 2:
         return {}
