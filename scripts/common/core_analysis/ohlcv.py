@@ -147,12 +147,31 @@ def compute_ohlcv_snapshot(bars: Sequence[OhlcvBar]) -> OhlcvSnapshot | None:
     )
 
 
+def ewma_annualized_vol(
+    log_rets: Sequence[float],
+    *,
+    lam: float = 0.94,
+    decimals: int = 2,
+) -> float | None:
+    """Compute RiskMetrics EWMA annualized volatility (%) from chronological log returns."""
+    if len(log_rets) < 5 or not (0.0 < lam < 1.0):
+        return None
+    seed_n = min(20, len(log_rets))
+    var = sum(r * r for r in log_rets[:seed_n]) / seed_n
+    one_minus_lam = 1.0 - lam
+    for r in log_rets:
+        var = lam * var + one_minus_lam * (r * r)
+    if var < 0.0:
+        return None
+    return round(math.sqrt(var * 252.0) * 100.0, decimals)
+
+
 def compute_ohlcv_core(
     bars: Sequence[OhlcvBar],
     *,
     rv_decimals: int = 2,
 ) -> dict[str, Any]:
-    """Compute log returns, RMS realized vols, and overnight gap share from typed OHLCV bars."""
+    """Compute log returns, RMS realized vols, EWMA vol, and overnight gap share from typed OHLCV bars."""
     cleaned = _clean_ohlcv_bars(bars)
 
     if len(cleaned) < 2:
@@ -178,6 +197,7 @@ def compute_ohlcv_core(
     rv_10d = _rms_ann(all_lrs[-10:]) if len(all_lrs) >= 10 else None
     rv_21d = _rms_ann(all_lrs[-21:]) if len(all_lrs) >= 21 else None
     rv_63d = _rms_ann(all_lrs[-63:]) if len(all_lrs) >= 63 else None
+    rv_ewma = ewma_annualized_vol(all_lrs[-120:], lam=0.94, decimals=rv_decimals) if len(all_lrs) >= 21 else None
 
     gap_vol_ratio: float | None = None
     if len(gap_lrs) >= 21 and rv_21d and rv_21d > 0:
@@ -195,6 +215,7 @@ def compute_ohlcv_core(
         "rv_10d": rv_10d,
         "rv_21d": rv_21d,
         "rv_63d": rv_63d,
+        "rv_ewma": rv_ewma,
         "gap_vol_ratio": gap_vol_ratio,
         "rms_ann": _rms_ann,
     }

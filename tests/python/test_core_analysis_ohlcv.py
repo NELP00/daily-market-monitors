@@ -125,6 +125,22 @@ class TestCoreAnalysisOhlcv(unittest.TestCase):
         self.assertEqual(errs, {"UUP": ("not_found", False)})
         self.assertTrue(all("limit=260" in c for c in calls))
 
+    def test_ewma_annualized_vol_hand_computed_and_edge_cases(self) -> None:
+        from scripts.common.core_analysis.ohlcv import ewma_annualized_vol
+
+        self.assertIsNone(ewma_annualized_vol([0.01, -0.01, 0.01]))
+        self.assertIsNone(ewma_annualized_vol([0.01] * 10, lam=1.0))
+        self.assertIsNone(ewma_annualized_vol([0.01] * 10, lam=0.0))
+
+        # Constant +/-1% daily log returns -> exact annualized vol = 0.01 * sqrt(252) * 100
+        const_lrs = [0.01 if i % 2 == 0 else -0.01 for i in range(30)]
+        expected = round(0.01 * math.sqrt(252.0) * 100.0, 2)
+        self.assertEqual(ewma_annualized_vol(const_lrs, lam=0.94, decimals=2), expected)
+
+        # Recent shock lifts EWMA above constant baseline
+        shocked = [0.005] * 25 + [0.03]
+        self.assertGreater(ewma_annualized_vol(shocked) or 0.0, ewma_annualized_vol([0.005] * 26) or 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
