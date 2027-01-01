@@ -104,3 +104,10 @@ Returns all active flags in order (or `[("Clean Flow Window", ...)]` if none fir
 | **INV-CC-4** | **Exact `VIXpiration` & Flow Calendar Windows:** `_vix_expiration(2026, 5) == 2026-05-20`, `_vix_expiration(2026, 12) == 2026-12-16`; `VIXpiration Window`, OpEx/Quad Witching, Month/Quarter-End, Buyback Blackout, Thin Liquidity, and `Clean Flow Window` match exact boundaries. | `test_regime_classification_calendar_and_pm_scorecard`, `test_cot_calendar_and_cross_csv_staleness_spec`, `test_v4_tauric_options_walls_vixpiration_cot_staleness_and_provenance` |
 | **INV-CC-5** | **Cross-CSV Staleness Rejection & Executive Snapshot Veto Parity:** Rows `> 7d` omit numeric fields and surface `DEGRADED`; `orcl_cds >= 250.0` triggers the Executive Snapshot veto banner. | `test_cot_calendar_and_cross_csv_staleness_spec`, `test_v4_scorecard_and_regime_audit_fixes`, `test_v4_tauric_options_walls_vixpiration_cot_staleness_and_provenance` |
 | **INV-CC-6** | **Tauric `MOVE` / `OAS` / `VTS` Parsing & Zero-Key Degradation:** Valid payloads parse cleanly; unset `TAURIC_API_KEY` records `unavailable` with `retryable=False`. | `test_tauric_move_credit_vts_parsers_and_provenance`, `test_v4_tauric_options_walls_vixpiration_cot_staleness_and_provenance` |
+
+---
+
+## Logic v2 Amendment (2027-01)
+- `_us_market_holidays` / `_prev_trading_day` adjust monthly OpEx (e.g., Good Friday -> Thursday), VIXpiration, Quad Witching roll checks, and month-end dates to the prior NYSE trading day.
+- Buyback blackout windows cover `(3,15)–(5,5)`, `(6,15)–(8,5)`, `(9,15)–(11,5)`, and `(12,15)–(2,5)`.
+- `compute_mechanical_calendar` accepts optional `spy_qtd_pct` and `tlt_qtd_pct` to classify pension rebalance direction (`SPY − TLT >= +2%` → equity selling / bond buying; `<= -2%` → equity buying / bond selling).

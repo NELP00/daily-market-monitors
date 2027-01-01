@@ -129,3 +129,9 @@ Strict top-to-bottom precedence (in `build_markdown`, receives `eff_vix_ratio`, 
 | **INV-VC-5** | **Explicit `vol_source` Provenance:** Missing `rv_1m` reports `"vix_fallback"` (`alloc_5d = delta_5d_pp = breakeven = None`); C2C mode reports `"c2c_blended_rv_vix"`. | `test_vol_control_spec_variance_projection_fallbacks_and_monotonicity`, `test_v4_ohlcv_c2c_rolloff_trapped_shocks_and_risk_parity` |
 | **INV-VC-6** | **Risk-Parity Correlation Physics & Singularity Safety:** Positive `corr_63d` raises `rp_port_vol`, cuts `rp_implied_lev`, and sets `stress=True` with elevated bond vol; `[-0.99, +0.99]` clamp prevents zero-variance division errors. | `test_v4_ohlcv_c2c_rolloff_trapped_shocks_and_risk_parity` |
 | **INV-VC-7** | **Monotonicity:** Higher `rv_1m` never increases `blended_alloc`; higher `rv_1w` never increases `delta_5d_pp`. | `test_vol_control_spec_variance_projection_fallbacks_and_monotonicity` |
+
+---
+
+## Logic v2 Amendment (2027-01)
+- `compute_ohlcv_analytics` now emits `rv_ewma` (RiskMetrics λ=0.94 from `scripts/common/core_analysis/ohlcv.py`), `rem_11d_ss`, 10D projections (`proj_rv_10d_at_*`), full-21D steady-state projections (`proj_rv_full21_at_*`), `tsmom_5d_chg`, and `qtd_ret_pct`.
+- `compute_vol_control_details` now emits `alloc_10d`/`delta_10d_pp`, `alloc_21d`/`delta_21d_pp` (plus calm/active paths), illustrative `$B` flow ranges (`$300–$500B` AUM assumption via `VOL_CONTROL_AUM_LOW_B`/`HIGH_B`), and `pipeline_flow` (`RE-LEVERAGING PIPELINE` at `>= +10pp`, `DE-LEVERAGING PIPELINE` at `<= -10pp` under high vol).

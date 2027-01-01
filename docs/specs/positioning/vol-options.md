@@ -152,3 +152,9 @@ In `build_markdown`, `recommend_hedge_structure` is called with `vix=vix`, `vix_
 | **INV-VO-5** | All 8 `recommend_hedge_structure` priority branches (`0..7`) resolve deterministically (`all None` → fail-closed hold; `VVIX >= 115` precedes `SKEW >= 145`; `VRP <= -2` skips `VIX` calls when `VVIX >= 110`). | `test_v4_vol_term_structure_alignment_live_guard_and_hedge_recommender`, `test_p2_hedge_structure_fail_closed_and_vvix_guard` |
 | **INV-VO-6** | Zero Call/Put OI yields `None` without `ZeroDivisionError`; all 4 CBOE options read states sort chronologically. | `test_dispersion_correlation_and_cboe_options_parsing`, `test_vol_options_spec_date_alignment_pinch_and_cboe_reads` |
 | **INV-VO-7** | `parse_tauric_options_positioning` filters out-of-band strikes (`[0.98S, 1.15S]` / `[0.85S, 1.02S]`) and computes exact signed-convention `near_gex_m`. | `test_v4_tauric_options_walls_vixpiration_cot_staleness_and_provenance` |
+
+---
+
+## Logic v2 Amendment (2027-01)
+- `analyze_dispersion_correlation` gates `pinch` and `corr_spike` on 1Y empirical percentiles when `cor1m_n >= 120` (`<= 10th pct & <= 20% & disp_spread >= 15` for pinch; `>= 90th pct or >= 45%` for spike). Below 120 observations, legacy fixed thresholds apply.
+- `recommend_hedge_structure` accepts `vrp_fwd` (`VIX − EWMA RV`) and `vrp_5d` (`VIX − 5D RV`). "Negative VRP / underpriced gamma" requires `vrp <= -2.0`, `vrp_fwd <= -2.0`, and `vrp_5d <= 0.0`. Decaying realized vol emits a `Transitioning VRP` defined-risk spread directive; `vrp_fwd >= +4.0` emits a `Rich forward VRP` financed-spread/collar directive. `SKEW` wing threshold raised to `150.0`.

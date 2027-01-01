@@ -2845,7 +2845,7 @@ def evaluate_stock_scorecard(
                 risk_flags.append(f"**MACRO FLOWS: `{pm_reg}` / `MAX DEFENSIVE`{pm_suffix} — no new adds**")
             else:
                 risk_flags.append(f"**MACRO FLOWS: `{pm_reg}`{pm_suffix}**")
-        elif pm_reg == "ASYMMETRIC LONG":
+        elif pm_reg in ("ASYMMETRIC LONG", "SYSTEMATIC RE-RISKING"):
             score += 1
         if is_max_def:
             cap_veto = True
