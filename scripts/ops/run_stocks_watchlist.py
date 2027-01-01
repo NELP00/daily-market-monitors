@@ -17,7 +17,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.models import WatchlistItem
+from scripts.common.core_analysis.models import WatchlistItem
 from scripts.ops.github_issues import (
     append_step_summary,
     load_open_issues_map,

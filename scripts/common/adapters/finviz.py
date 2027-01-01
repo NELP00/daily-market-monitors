@@ -5,8 +5,8 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Collection, Sequence
 
-from scripts.common.errors import is_http_auth_or_blocked
-from scripts.common.html_parsers import parse_finviz_screener_html
+from scripts.common.adapters.html_parsers import parse_finviz_screener_html
+from scripts.common.transport.errors import is_http_auth_or_blocked
 
 
 def build_finviz_screener_url(

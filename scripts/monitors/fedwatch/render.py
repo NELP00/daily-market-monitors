@@ -14,9 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from scripts.common.parsing import parse_float as _common_parse_float
-from scripts.common.svg import render_svg_document
-from scripts.common.time_utils import HKT
+from scripts.common.core_analysis.parsing import parse_float as _common_parse_float
+from scripts.common.core_analysis.time_utils import HKT
+from scripts.common.io.svg import render_svg_document
 
 
 def _parse_float(val: Any) -> float | None:
@@ -132,6 +132,118 @@ class FedWatchReportContext:
     move_data: dict[str, Any] | None
     chart_url: str
     venue_cmp: dict[str, dict[str, Any]] | None = None
+    macro_odds: dict[str, Any] | None = None
+
+
+def _format_nfp_k(val: float) -> str:
+    return f"{val / 1000.0:+.0f}k"
+
+
+def _render_macro_odds_executive_row(macro_odds: dict[str, Any] | None) -> str | None:
+    if not macro_odds:
+        return None
+    rec = macro_odds.get("recession")
+    cpi_yoy = macro_odds.get("cpi_yoy")
+    cpi_mom = macro_odds.get("cpi_mom")
+    payrolls = macro_odds.get("payrolls")
+    u3 = macro_odds.get("u3")
+    if not any((rec, cpi_yoy, cpi_mom, payrolls, u3)):
+        return None
+
+    sig_parts: list[str] = []
+    read_parts: list[str] = []
+    if rec is not None:
+        yr_tag = rec.label.split(" ", 1)[0]
+        sig_parts.append(f"{yr_tag} Recession **{rec.prob_pct:.1f}%**")
+        if not rec.is_liquid:
+            read_parts.append(f"Recession book thin ({rec.liquidity_tag} — excluded from regime gate)")
+        elif rec.prob_pct >= 45.0:
+            read_parts.append("**Elevated recession pricing (`>=45%`)** — flags cuts as recessionary")
+        elif rec.prob_pct >= 35.0:
+            read_parts.append("**Recession watch (`35–45%`)** — blocks Goldilocks regime")
+        else:
+            read_parts.append("Recession tail contained (`<35%`)")
+    if cpi_yoy is not None and cpi_yoy.summary.implied_median is not None:
+        sig_parts.append(f"CPI YoY **{cpi_yoy.summary.implied_median:.2f}%** ({cpi_yoy.period_label})")
+        if 3.0 in cpi_yoy.summary.tail_above and cpi_yoy.summary.tail_above[3.0] >= 60.0:
+            read_parts.append(f"Sticky inflation (`P(>3%)={cpi_yoy.summary.tail_above[3.0]:.0f}%`)")
+    if payrolls is not None and payrolls.summary.implied_median is not None:
+        sig_parts.append(f"NFP **{_format_nfp_k(payrolls.summary.implied_median)}** ({payrolls.period_label})")
+        if 0.0 in payrolls.summary.tail_below and payrolls.summary.tail_below[0.0] >= 25.0:
+            read_parts.append(f"Negative-payrolls risk (`P(<=0)={payrolls.summary.tail_below[0.0]:.0f}%`)")
+    if u3 is not None and u3.summary.implied_median is not None:
+        sig_parts.append(f"U-3 **{u3.summary.implied_median:.2f}%**")
+
+    if not sig_parts:
+        return None
+    return f"| **Macro Event Odds (`Kalshi`)** | {' · '.join(sig_parts)} | {' · '.join(read_parts) or 'Next-release implied medians'} |"
+
+
+def _render_macro_odds_subsection(macro_odds: dict[str, Any] | None) -> list[str]:
+    if not macro_odds:
+        return []
+    rec = macro_odds.get("recession")
+    cpi_yoy = macro_odds.get("cpi_yoy")
+    cpi_mom = macro_odds.get("cpi_mom")
+    payrolls = macro_odds.get("payrolls")
+    u3 = macro_odds.get("u3")
+    if not any((rec, cpi_yoy, cpi_mom, payrolls, u3)):
+        return []
+
+    rows: list[str] = []
+    if rec is not None:
+        horizon = f"{rec.event_id} _(exp {rec.close_date})_" if rec.close_date else rec.event_id
+        gate_note = (
+            "Liquid — active in rates regime (`>=45%` recessionary cuts, `>=35%` blocks Goldilocks)"
+            if rec.is_liquid
+            else "Informational only (below liquidity gate)"
+        )
+        rows.append(f"| **{rec.label}** | {horizon} | **{rec.prob_pct:.1f}%** | {gate_note} | {rec.liquidity_tag} |")
+
+    def _dist_row(
+        title: str,
+        snap: Any,
+        *,
+        fmt_val: Any,
+        above_key: float | None = None,
+        above_lbl: str = "",
+        below_key: float | None = None,
+        below_lbl: str = "",
+    ) -> str | None:
+        if snap is None or snap.summary.implied_median is None:
+            return None
+        s = snap.summary
+        rel = f" _({snap.release_date})_" if snap.release_date else ""
+        bits: list[str] = []
+        if s.iqr_low is not None and s.iqr_high is not None:
+            bits.append(f"IQR {fmt_val(s.iqr_low)} to {fmt_val(s.iqr_high)}")
+        if above_key is not None and above_key in s.tail_above:
+            bits.append(f"P({above_lbl}): **{s.tail_above[above_key]:.1f}%**")
+        if below_key is not None and below_key in s.tail_below:
+            bits.append(f"P({below_lbl}): **{s.tail_below[below_key]:.1f}%**")
+        return (
+            f"| **{title}** | {snap.period_label}{rel} | **{fmt_val(s.implied_median)}** median | "
+            f"{' · '.join(bits) or '—'} | {s.liquidity_tag} |"
+        )
+
+    for maybe_row in (
+        _dist_row("CPI YoY (`KXCPIYOY`)", cpi_yoy, fmt_val=lambda v: f"{v:.2f}%", above_key=3.0, above_lbl=">3.0%"),
+        _dist_row("CPI MoM (`KXCPI`)", cpi_mom, fmt_val=lambda v: f"{v:+.2f}%", above_key=0.3, above_lbl=">0.3%"),
+        _dist_row("Nonfarm Payrolls (`KXPAYROLLS`)", payrolls, fmt_val=_format_nfp_k, below_key=0.0, below_lbl="<=0"),
+        _dist_row("Unemployment U-3 (`KXU3`)", u3, fmt_val=lambda v: f"{v:.2f}%", above_key=4.5, above_lbl=">4.5%"),
+    ):
+        if maybe_row:
+            rows.append(maybe_row)
+
+    if not rows:
+        return []
+    return [
+        "#### Macro Event & Recession Expectations _(Kalshi CFTC-Regulated Exchange)_",
+        "| Indicator | Horizon / Release | Implied Signal | IQR / Key Tail | Book Liquidity |",
+        "| :--- | :--- | :--- | :--- | :--- |",
+        *rows,
+        "",
+    ]
 
 
 def _render_executive_snapshot(ctx: FedWatchReportContext) -> list[str]:
@@ -236,6 +348,9 @@ def _render_executive_snapshot(ctx: FedWatchReportContext) -> list[str]:
         lines.append(
             f"| **Rates Volatility (`ICE BofA MOVE`)** | MOVE **{move_data['spot']:.2f}**{m_suffix} _(as of {move_data['date']})_ | {move_data['read']} |"
         )
+    macro_row = _render_macro_odds_executive_row(ctx.macro_odds)
+    if macro_row:
+        lines.append(macro_row)
     lines.append("")
     if chart_url:
         lines.append(f"![US Treasury Nominal, Real Yield & Breakeven Trend]({chart_url})")
@@ -420,7 +535,8 @@ def render_fedwatch_markdown(
     """Render the FedWatch executive snapshot, FOMC, Treasury curve, transmission & news sections."""
     lines: list[str] = []
     lines.extend(_render_executive_snapshot(ctx))
-    lines.extend(_render_fomc_section(meetings, polymarket, ctx.venue_cmp, ctx.effr))
+    lines.extend(_render_fomc_section(meetings, polymarket, ctx.venue_cmp or {}, ctx.effr))
+    lines.extend(_render_macro_odds_subsection(ctx.macro_odds))
     lines.extend(_render_treasury_curve_section(ctx.treasury, ctx.fwd5y5y))
     lines.extend(_render_transmission_and_news_sections(tape, news, ctx.y10, ctx.real10, deps=deps))
     return lines

@@ -15,9 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from scripts.common.feed_state import render_feed_provenance_markdown
-from scripts.common.parsing import parse_float
-from scripts.common.svg import render_svg_document, svg_escape
+from scripts.common.core_analysis.parsing import parse_float
+from scripts.common.io.svg import render_svg_document, svg_escape
+from scripts.common.transport.feed_state import render_feed_provenance_markdown
 
 
 def fmt_bp(val: Optional[float]) -> str:
@@ -1303,6 +1303,10 @@ def _render_aic_upstream_and_tail(ctx: AiCreditReportContext, deps: AiCreditRend
                 r_bits.append(f"MOVE **{rates_vol['move']:.2f}**{mv_d}")
             if fw_snap.get("regime"):
                 r_bits.append(f"Regime `{fw_snap['regime']}`")
+            if fw_snap.get("recession_prob_pct") is not None:
+                r_bits.append(f"Recession Odds **{fw_snap['recession_prob_pct']:.1f}%**")
+            if fw_snap.get("nfp_implied_k") is not None:
+                r_bits.append(f"NFP **{fw_snap['nfp_implied_k']:+.0f}k**")
             if fw_snap.get("real_rate_squeeze"):
                 r_bits.append("⚠️ **REAL-RATE REFI SQUEEZE**")
             lines.append(f"- **All-In Funding Rate Decomposition ({fw_snap.get('date', 'latest')}):** " + " · ".join(r_bits))

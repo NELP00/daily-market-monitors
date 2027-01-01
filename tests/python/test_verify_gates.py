@@ -40,24 +40,21 @@ class TestVerifyGates(unittest.TestCase):
         self.assertEqual(fm, {"name": "a-b", "description": "Does things"})
         self.assertEqual(vg.parse_frontmatter("# no frontmatter"), {})
 
-    def test_workflow_gate_accepts_good_schedule(self):
-        root = self._root({"gpu-rent-daily-monitor.yml": _workflow("20 22 * * *")})
-        self.assertEqual(vg.gate_workflows(root), [])
+    def test_workflow_gate_flags_missing_dag_slot_retry_and_skipci(self):
+        root_missing = self._root({})
+        msgs_missing = " | ".join(m for _, m in vg.gate_workflows(root_missing))
+        self.assertIn("missing unified daily DAG workflow", msgs_missing)
 
-    def test_workflow_gate_flags_collision_slot_retry_skipci_and_hkt_drift(self):
         root = self._root(
             {
-                "gpu-rent-daily-monitor.yml": _workflow("25 22 * * *", retry=False),  # HKT drift + no retry
-                "b-daily-monitor.yml": _workflow("25 22 * * *", skip=False),  # collision + no skip ci
-                "c-daily-monitor.yml": _workflow("50 21 * * *"),  # outside 22:00-22:45
+                "daily-monitors-dag.yml": _workflow("50 21 * * *", retry=False, skip=False),
             }
         )
         msgs = " | ".join(m for _, m in vg.gate_workflows(root))
-        self.assertIn("no retry loop", msgs)
-        self.assertIn("collides with", msgs)
+        self.assertIn("outside 22:00-22:45", msgs)
         self.assertIn("scheduleHkt", msgs)
         self.assertIn("[skip ci]", msgs)
-        self.assertIn("outside 22:00-22:45", msgs)
+        self.assertIn("no retry loop", msgs)
 
     def test_agents_md_gate_flags_missing_path_and_command_not_in_ci(self):
         root = self._root({})
@@ -75,7 +72,7 @@ class TestVerifyGates(unittest.TestCase):
 
     def test_workflow_gate_validates_composite_action(self):
         wf = "on:\n  schedule:\n    - cron: '20 22 * * *'\nsteps:\n  - uses: ./.github/actions/commit-monitor-data\n"
-        root = self._root({"gpu-rent-daily-monitor.yml": wf})
+        root = self._root({"daily-monitors-dag.yml": wf})
         msgs_missing = " | ".join(m for _, m in vg.gate_workflows(root))
         self.assertIn("missing commit-monitor-data", msgs_missing)
 
@@ -120,16 +117,19 @@ class TestVerifyGates(unittest.TestCase):
     def test_architecture_and_docs_gate(self):
         root = self._root({})
         common_dir = root / "scripts" / "common"
+        core_dir = common_dir / "core_analysis"
+        adapters_dir = common_dir / "adapters"
         mon_dir = root / "scripts" / "monitors"
         arch_dir = root / "docs" / "architecture"
         spec_alpha = root / "docs" / "specs" / "alpha"
-        common_dir.mkdir(parents=True)
+        core_dir.mkdir(parents=True)
+        adapters_dir.mkdir(parents=True)
         mon_dir.mkdir(parents=True)
         arch_dir.mkdir(parents=True)
         spec_alpha.mkdir(parents=True)
         (mon_dir / "monitor_alpha.py").write_text("# alpha\n")
         (mon_dir / "monitor_beta.py").write_text("# beta\n")
-        (common_dir / "parsing.py").write_text("import re\n")
+        (core_dir / "parsing.py").write_text("import re\n")
         (arch_dir / "clean.md").write_text("# Clean\n```md\n[ignored](not-a-real-file.md)\n```\n")
         (spec_alpha / "spec.md").write_text(
             "# Alpha\nSee [clean](../../architecture/clean.md)\n"
@@ -141,22 +141,25 @@ class TestVerifyGates(unittest.TestCase):
             "[broken](./specs/alpha/missing.md)\n"
         )
 
-        # Violate Layer 0 (protocols.py included) with external import and outward Layer 1 import
-        (common_dir / "analytics.py").write_text(
-            "import httpx\nfrom scripts.common import http\nfrom .errors import classify_fetch_error\n"
+        # Violate Layer 0 (hysteresis.py included) with external import and outward Layer 1 import
+        (core_dir / "hysteresis.py").write_text(
+            "import httpx\nfrom scripts.common import transport\nfrom ..transport.errors import classify_fetch_error\n"
         )
-        (common_dir / "protocols.py").write_text("from scripts.ops import run_daily_dag\n")
+        (core_dir / "models.py").write_text("from scripts.ops import run_daily_dag\n")
         # Violate Layer 1 outward dependency via absolute and relative imports
-        (common_dir / "rss.py").write_text("import scripts.monitors.monitor_stock\nfrom ..ops import github_issues\n")
-        (common_dir / "finviz.py").write_text("from scripts import monitors\n")
+        (adapters_dir / "rss.py").write_text("import scripts.monitors.monitor_stock\nfrom ...ops import github_issues\n")
+        (adapters_dir / "finviz.py").write_text("from scripts import monitors\n")
         msgs = " | ".join(m for _, m in vg.gate_architecture_and_docs(root))
         self.assertIn("imports forbidden adapter `httpx`", msgs)
-        self.assertIn("imports Layer 1 adapter `scripts.common.http`", msgs)
-        self.assertIn("imports Layer 1 adapter `.errors`", msgs)
-        self.assertIn("scripts/common/protocols.py: Layer 0 domain module imports outward layer `scripts.ops`", msgs)
-        self.assertIn("scripts/common/rss.py: Layer 1 adapter imports outward layer `scripts.monitors.monitor_stock`", msgs)
-        self.assertIn("scripts/common/rss.py: Layer 1 adapter imports outward layer `..ops`", msgs)
-        self.assertIn("scripts/common/finviz.py: Layer 1 adapter imports outward layer `scripts.monitors`", msgs)
+        self.assertIn("imports Layer 1 adapter `scripts.common.transport`", msgs)
+        self.assertIn("imports Layer 1 adapter `..transport.errors`", msgs)
+        self.assertIn(
+            "scripts/common/core_analysis/models.py: Layer 0 domain module imports outward layer `scripts.ops`",
+            msgs,
+        )
+        self.assertIn("scripts/common/adapters/rss.py: Layer 1 adapter imports outward layer `scripts.monitors.monitor_stock`", msgs)
+        self.assertIn("scripts/common/adapters/rss.py: Layer 1 adapter imports outward layer `...ops`", msgs)
+        self.assertIn("scripts/common/adapters/finviz.py: Layer 1 adapter imports outward layer `scripts.monitors`", msgs)
         self.assertIn("broken relative link `./specs/alpha/missing.md`", msgs)
         self.assertNotIn("not-a-real-file.md", msgs)
         self.assertIn("monitor_beta.py: missing spec docs under docs/specs/beta/", msgs)
@@ -165,10 +168,10 @@ class TestVerifyGates(unittest.TestCase):
         self.assertIn("stale stdlib-only claim", msgs)
 
         # Fix all violations -> clean pass
-        (common_dir / "analytics.py").write_text("from scripts.common.parsing import clean_text\n")
-        (common_dir / "protocols.py").write_text("from typing import Protocol\n")
-        (common_dir / "rss.py").write_text("import xml.etree.ElementTree as ET\n")
-        (common_dir / "finviz.py").write_text("from scripts.common.errors import is_http_auth_or_blocked\n")
+        (core_dir / "hysteresis.py").write_text("from scripts.common.core_analysis.parsing import clean_text\n")
+        (core_dir / "models.py").write_text("from typing import Any\n")
+        (adapters_dir / "rss.py").write_text("import xml.etree.ElementTree as ET\n")
+        (adapters_dir / "finviz.py").write_text("from scripts.common.transport.errors import is_http_auth_or_blocked\n")
         (spec_alpha / "spec.md").write_text("# Alpha\nSee [clean](../../architecture/clean.md)\n")
         (root / "docs" / "specs" / "orphan.md").unlink()
         spec_beta = root / "docs" / "specs" / "beta"
@@ -210,7 +213,7 @@ class TestVerifyGates(unittest.TestCase):
             "import socket\n"
             "import http.client\n"
             "from http import client\n"
-            "from ..tauric_feeds import parse_tauric_move_bars\n"
+            "from ..tauric.feeds import parse_tauric_move_bars\n"
         )
         # Violate INV-CA-10 via unclassified top-level module and unexpected subpackage
         (common_dir / "mystery_helper.py").write_text("X = 1\n")
@@ -228,7 +231,7 @@ class TestVerifyGates(unittest.TestCase):
         self.assertIn("imports forbidden adapter `subprocess`", msgs)
         self.assertIn("imports forbidden adapter `socket`", msgs)
         self.assertIn("imports forbidden adapter `http.client`", msgs)
-        self.assertIn("imports Layer 1 adapter `..tauric_feeds`", msgs)
+        self.assertIn("imports Layer 1 adapter `..tauric.feeds`", msgs)
         self.assertIn("scripts/common/mystery_helper.py: unclassified scripts/common module", msgs)
         self.assertIn("scripts/common/other_pkg/mod.py: unclassified scripts/common module", msgs)
 

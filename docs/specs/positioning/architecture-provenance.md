@@ -142,7 +142,7 @@ Every feed produces `{source, status, as_of, reason, retryable, detail}` where `
 | 10 | `tauric_credit_oas` | `>= 1` rating OAS tier parsed | *(N/A)* | Key unset (`retryable=False`) or fetch/parse error |
 | 11 | `tauric_vts` | `vix_live` or `vix_1y` parsed | *(N/A)* | Key unset (`retryable=False`) or fetch/parse error |
 
-### 4.2 HTTP / Network Error Classification (`_classify_fetch_error` → `scripts/common/errors.py`) & Payload Guard
+### 4.2 HTTP / Network Error Classification (`_classify_fetch_error` → `scripts/common/transport/errors.py`) & Payload Guard
 
 - `tauric_http_get` delegates to `scripts.common.tauric.tauric_http_get` with streaming `httpx` byte-bound enforcement (`TAURIC_MAX_BYTES = 1_500_000`, 1.5 MB via `read_bounded`) — exceeding raises `ValueError` (`malformed_payload`, `retryable=True`).
 - `classify_fetch_error(exc, style="standard")` classifies both live `httpx.*` and legacy `urllib.error.*` exceptions:

@@ -38,7 +38,7 @@ It is intentionally separate from:
 
 ### 2.2 Deterministic `now_utc`, US Market Date & Honest HKT Heading
 - `build_markdown(...)` accepts optional `now_utc: Optional[dt.datetime] = None` (defaulting to `dt.datetime.now(dt.timezone.utc)` when omitted) so all staleness checks, report headers, and unit tests are deterministic.
-- `us_market_date(now_utc)` (from [`scripts/common/time_utils.py`](../../../scripts/common/time_utils.py)): converts `now_utc` to DST-aware US Eastern (`ZoneInfo("America/New_York")`, falling back to fixed `UTC-5` only if system `tzdata` is unavailable) so `22:30 UTC` (`06:30 HKT`) evaluates against the just-closed US trading date rather than the next calendar day in HKT.
+- `us_market_date(now_utc)` (from [`scripts/common/core_analysis/time_utils.py`](../../../scripts/common/core_analysis/time_utils.py)): converts `now_utc` to DST-aware US Eastern (`ZoneInfo("America/New_York")`, falling back to fixed `UTC-5` only if system `tzdata` is unavailable) so `22:30 UTC` (`06:30 HKT`) evaluates against the just-closed US trading date rather than the next calendar day in HKT.
 - Report heading **MUST** render the actual run HKT timestamp (`## AI Credit Stress Daily Monitor — YYYY-MM-DD HH:MM HKT`) via shared `HKT`, never a hardcoded `(06:30 HKT)` string that misrepresents manual/delayed runs.
 
 ---

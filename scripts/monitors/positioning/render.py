@@ -15,9 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from scripts.common.feed_state import render_feed_provenance_markdown
-from scripts.common.parsing import fmt_num
-from scripts.common.svg import render_svg_document
+from scripts.common.core_analysis.parsing import fmt_num
+from scripts.common.io.svg import render_svg_document
+from scripts.common.transport.feed_state import render_feed_provenance_markdown
 
 
 def _f(val: float | None, spec: str = ".1f", suffix: str = "", dash: str = "—") -> str:
@@ -419,6 +419,13 @@ def _render_pos_exec_and_scorecard(
         cx_parts: list[str] = []
         if cross_context.get("real_10y") is not None:
             cx_parts.append(f"10Y Real **{cross_context['real_10y']:.2f}%** (UST {_f(cross_context.get('us10y'), '.2f', '%')})")
+        if cross_context.get("recession_prob_pct") is not None:
+            macro_bits = [f"Recession **{cross_context['recession_prob_pct']:.1f}%**"]
+            if cross_context.get("cpi_yoy_implied") is not None:
+                macro_bits.append(f"CPI YoY {cross_context['cpi_yoy_implied']:.2f}%")
+            if cross_context.get("nfp_implied_k") is not None:
+                macro_bits.append(f"NFP {cross_context['nfp_implied_k']:+.0f}k")
+            cx_parts.append(" / ".join(macro_bits))
         if cross_context.get("orcl_cds") is not None or cross_context.get("crwv_cds") is not None:
             cx_parts.append(f"5Y CDS: `ORCL` **{_f(cross_context.get('orcl_cds'), '.1f')} bp** · `CRWV` **{_f(cross_context.get('crwv_cds'), '.1f')} bp** (vs Ford {_f(cross_context.get('ford_cds'), '.1f')} bp)")
         veto = (

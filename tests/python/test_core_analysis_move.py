@@ -1,4 +1,4 @@
-"""Unit tests for Layer 0 provider-neutral core_analysis.move and core_analysis.stats."""
+"""Unit tests for Layer 0 provider-neutral core_analysis.move and core_analysis.timeseries."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from scripts.common.core_analysis.move import (
     classify_move_regime,
     summarize_move,
 )
-from scripts.common.core_analysis.stats import calendar_delta, compute_percentile, rms_annualized_vol
-from scripts.common.tauric_feeds import tauric_move_observations
+from scripts.common.core_analysis.timeseries import calendar_delta, compute_percentile, rms_annualized_vol
+from scripts.common.tauric.feeds import tauric_move_observations
 
 
 class TestCoreAnalysisMove(unittest.TestCase):

@@ -12,7 +12,7 @@ from typing import TypeVar
 import httpx
 from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter, wait_none
 
-from scripts.common.concurrency import run_parallel
+from scripts.common.transport.concurrency import run_parallel
 
 __all__ = [
     "DEFAULT_USER_AGENT",

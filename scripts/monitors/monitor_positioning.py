@@ -55,31 +55,27 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.analytics import compute_percentile as _common_compute_percentile
-from scripts.common.analytics import replay_hysteresis_note
-from scripts.common.concurrency import collect_feeds_parallel, run_parallel
+from scripts.common.adapters.html_parsers import extract_finviz_snapshot_cells as _common_extract_finviz_snapshot_cells
+from scripts.common.adapters.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
+from scripts.common.adapters.ohlcv import coerce_ohlcv_bars
 from scripts.common.core_analysis.credit_oas import (
     CreditRegime,
     classify_credit_regime,
     compute_ladder_spreads,
 )
+from scripts.common.core_analysis.hysteresis import HysteresisPolicy, replay_hysteresis_note
 from scripts.common.core_analysis.move import MoveRegime, classify_move_regime
 from scripts.common.core_analysis.ohlcv import compute_ohlcv_core
-from scripts.common.csv_history import load_csv_by_date, upsert_csv_rows
-from scripts.common.errors import is_http_auth_or_blocked
-from scripts.common.feed_state import classify_fetch_error as _common_classify_fetch_error
-from scripts.common.feed_state import make_feed_state
-from scripts.common.html_parsers import extract_finviz_snapshot_cells as _common_extract_finviz_snapshot_cells
-from scripts.common.html_parsers import parse_finviz_screener_html as _common_parse_finviz_screener_html
-from scripts.common.http import http_get_bytes as _common_http_get_bytes
-from scripts.common.monitor_io import emit_report_output
-from scripts.common.ohlcv_adapters import coerce_ohlcv_bars
-from scripts.common.parsing import fmt_num
-from scripts.common.parsing import parse_float as _common_parse_float
-from scripts.common.protocols import HysteresisPolicy
-from scripts.common.tauric import TAURIC_MAX_BYTES, fetch_tauric_move_series, parse_tauric_http_error
-from scripts.common.tauric import tauric_http_get as _common_tauric_http_get
-from scripts.common.tauric_feeds import (
+from scripts.common.core_analysis.parsing import fmt_num
+from scripts.common.core_analysis.parsing import parse_float as _common_parse_float
+from scripts.common.core_analysis.time_utils import HKT, iso_date_age_days
+from scripts.common.core_analysis.time_utils import us_market_date as _common_us_market_date
+from scripts.common.core_analysis.timeseries import compute_percentile as _common_compute_percentile
+from scripts.common.io.csv_history import load_csv_by_date, upsert_csv_rows
+from scripts.common.io.monitor_io import emit_report_output
+from scripts.common.tauric.client import TAURIC_MAX_BYTES, fetch_tauric_move_series, parse_tauric_http_error
+from scripts.common.tauric.client import tauric_http_get as _common_tauric_http_get
+from scripts.common.tauric.feeds import (
     TAURIC_DEFAULT_OHLCV_LIMIT,
     extract_options_breakdown_totals,
     fetch_tauric_credit_ladder,
@@ -88,8 +84,11 @@ from scripts.common.tauric_feeds import (
     parse_tauric_move_bars,
     tauric_credit_ladder,
 )
-from scripts.common.time_utils import HKT, iso_date_age_days
-from scripts.common.time_utils import us_market_date as _common_us_market_date
+from scripts.common.transport.concurrency import collect_feeds_parallel, run_parallel
+from scripts.common.transport.errors import is_http_auth_or_blocked
+from scripts.common.transport.feed_state import classify_fetch_error as _common_classify_fetch_error
+from scripts.common.transport.feed_state import make_feed_state
+from scripts.common.transport.http import http_get_bytes as _common_http_get_bytes
 from scripts.monitors.positioning.render import (
     PositioningRenderDeps,
     PositioningReportContext,
@@ -1675,6 +1674,9 @@ def read_cross_monitor_context(
                     out["us10y"] = _parse_float(last.get("us10y"))
                     out["real_10y"] = _parse_float(last.get("real_10y"))
                     out["rates_regime"] = (last.get("regime") or "").strip()
+                    out["recession_prob_pct"] = _parse_float(last.get("recession_prob_pct"))
+                    out["cpi_yoy_implied"] = _parse_float(last.get("cpi_yoy_implied"))
+                    out["nfp_implied_k"] = _parse_float(last.get("nfp_implied_k"))
         except Exception:
             pass
 

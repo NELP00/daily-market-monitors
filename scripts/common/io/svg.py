@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from scripts.common.templates import render_template
+from scripts.common.io.templates import render_template
 
 
 def svg_escape(text: str) -> str:

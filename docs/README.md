@@ -48,8 +48,8 @@ Normative architecture docs and domain-level institutional specifications for **
 - [`scorecard.md`](./specs/stock/scorecard.md) — 8-signal `PM Sizing Directive` & hard vetoes
 - [`data-audit-and-paid-roadmap.md`](./specs/stock/data-audit-and-paid-roadmap.md) — 18-feed audit, mode-/sector-aware Coverage Boundary & paid-data ROI roadmap
 
-### FedWatch & US Rates (`v2.0`) — [`scripts/monitors/monitor_fedwatch.py`](../scripts/monitors/monitor_fedwatch.py)
-- [`architecture-and-methodology.md`](./specs/fedwatch/architecture-and-methodology.md) — Kalshi + Polymarket reconciliation, Treasury nominal+real curve, NY Fed plumbing, 6 rates regimes, 17-col CSV, SVG & 6 web regexes
+### FedWatch & US Rates (`v2.1`) — [`scripts/monitors/monitor_fedwatch.py`](../scripts/monitors/monitor_fedwatch.py)
+- [`architecture-and-methodology.md`](./specs/fedwatch/architecture-and-methodology.md) — Kalshi FOMC + macro odds (`KXRECSSNBER`, `KXCPIYOY`, `KXCPI`, `KXPAYROLLS`, `KXU3`) + Polymarket reconciliation, Treasury nominal+real curve, NY Fed plumbing, 6 rates regimes, 21-col CSV, SVG & 6 web regexes
 
 ### Cybersecurity Theme (`v2.0`) — [`scripts/monitors/monitor_cybersecurity.py`](../scripts/monitors/monitor_cybersecurity.py)
 - [`architecture-and-methodology.md`](./specs/cybersecurity/architecture-and-methodology.md) — 14-stock universe, CISA KEV batch-adj velocity, ransomware/SEC `8-K`, 5 regimes, 9-signal scorecard (`max=14`), 3 CSVs, SVG & 7 web regexes
@@ -62,7 +62,7 @@ Normative architecture docs and domain-level institutional specifications for **
 | Monitor | Spec Version | DAG Schedule (UTC / HKT) | CSV Schema(s) | SVG | Web Contract | Primary Tests |
 | :--- | :---: | :--- | :--- | :---: | :---: | :--- |
 | **`gpu-rent`** | `v2.3` | `22:20` / `06:20` (Wave 1) | 19-col + 6-col index | `920×640` / `880×390` | 3 regexes | [`test_monitor_gpu_rent.py`](../tests/python/monitors/test_monitor_gpu_rent.py) |
-| **`fedwatch`** | `v2.0` | `22:20` / `06:20` (Wave 1) | 17-col | `840×440` | 6 regexes | [`test_monitor_fedwatch.py`](../tests/python/monitors/test_monitor_fedwatch.py) |
+| **`fedwatch`** | `v2.1` | `22:20` / `06:20` (Wave 1) | 21-col | `840×440` | 6 regexes | [`test_monitor_fedwatch.py`](../tests/python/monitors/test_monitor_fedwatch.py) |
 | **`ai-credit`** | `v4.1` | `22:20` / `06:20` (Wave 2) | 46-col | dual/compact | summary contract | [`test_monitor_ai_credit.py`](../tests/python/monitors/test_monitor_ai_credit.py) |
 | **`positioning`** | `v4.1` | `22:20` / `06:20` (Wave 3) | 50-col | `820×460` / `300` | 7 regexes | [`test_monitor_positioning.py`](../tests/python/monitors/test_monitor_positioning.py) |
 | **`cybersecurity`** | `v2.0` | `22:20` / `06:20` (Wave 4) | 33-col + 10-col + 4-col | `840×440` | 7 regexes | [`test_monitor_cybersecurity.py`](../tests/python/monitors/test_monitor_cybersecurity.py) |

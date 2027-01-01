@@ -66,7 +66,7 @@ def history_has_recent_values(
     wow_max_days: int = 10,
 ) -> bool:
     """Return True if local history covers all ``cols`` with a WoW anchor and no gap exceeding ``max_gap_days``."""
-    from scripts.common.parsing import parse_float
+    from scripts.common.core_analysis.parsing import parse_float
 
     if not existing_history or not ref_date:
         return False

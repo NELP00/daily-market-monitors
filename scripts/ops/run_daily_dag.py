@@ -18,8 +18,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.common.concurrency import run_parallel
-from scripts.common.tauric import format_tauric_run_stats, reset_tauric_run_stats
+from scripts.common.tauric.client import format_tauric_run_stats, reset_tauric_run_stats
+from scripts.common.transport.concurrency import run_parallel
 from scripts.ops.github_issues import (
     GitHubIssueTracker,
     append_step_summary,

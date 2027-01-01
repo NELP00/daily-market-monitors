@@ -16,8 +16,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from scripts.common.feed_state import make_feed_state
-from scripts.common.parsing import parse_float as _common_parse_float
+from scripts.common.adapters.kalshi import kalshi_mid_prob, kalshi_spread_cents
+from scripts.common.core_analysis.event_odds import format_book_liquidity_tag
+from scripts.common.core_analysis.parsing import parse_float as _common_parse_float
+from scripts.common.transport.feed_state import make_feed_state
 
 
 def _parse_float(val: Any) -> float | None:
@@ -85,27 +87,12 @@ POLYMARKET_MAX_BYTES = 2_000_000
 
 def _prob_pct(market: dict[str, Any]) -> float:
     """Compute implied probability (%) from Kalshi yes_bid/yes_ask midpoint."""
-    bid = market.get("yes_bid_dollars")
-    ask = market.get("yes_ask_dollars")
-    last = market.get("last_price_dollars")
-    try:
-        if bid is not None and ask is not None:
-            b, a = float(bid), float(ask)
-            if a > 0 or b > 0:
-                return ((b + a) / 2.0) * 100.0
-        if last is not None:
-            return float(last) * 100.0
-    except Exception:
-        pass
-    return 0.0
+    mid = kalshi_mid_prob(market)
+    return (mid * 100.0) if mid is not None else 0.0
 
 
 def _bid_ask_spread_cents(market: dict[str, Any]) -> float | None:
-    b = _parse_float(market.get("yes_bid_dollars"))
-    a = _parse_float(market.get("yes_ask_dollars"))
-    if b is not None and a is not None and a >= b:
-        return round((a - b) * 100.0, 1)
-    return None
+    return kalshi_spread_cents(market)
 
 
 def _parse_event_sort_key(event_ticker: str) -> tuple[int, int, str]:
@@ -167,14 +154,7 @@ def fetch_fomc_probabilities(
                 else None
             )
             oi_total = rec["oi"]
-            if oi_total >= 100_000 and (avg_spread_c is None or avg_spread_c <= 2.5):
-                liq_tag = f"Liquid ({oi_total / 1000:.0f}k OI)"
-            elif oi_total >= 25_000:
-                liq_tag = f"Mod ({oi_total / 1000:.0f}k OI)"
-            else:
-                liq_tag = f"Thin ({oi_total / 1000:.0f}k OI)"
-            if avg_spread_c is not None and avg_spread_c >= 4.0:
-                liq_tag += f" · {avg_spread_c:.0f}¢ spd"
+            liq_tag = format_book_liquidity_tag(oi_total, avg_spread_c)
 
             meetings.append(
                 {

@@ -14,9 +14,7 @@ from typing import Any
 
 import httpx
 
-from scripts.common.errors import classify_fetch_error
-from scripts.common.http import get_http_client, read_bounded
-from scripts.common.tauric_cache import (
+from scripts.common.tauric.cache import (
     TAURIC_DEFAULT_CACHE_TTL_SEC,
     TAURIC_NEG_CACHE_MAX_BYTES,
     FileTauricCache,
@@ -25,8 +23,8 @@ from scripts.common.tauric_cache import (
     default_cache_ttl,
     extract_tauric_error_envelope,
 )
-from scripts.common.tauric_ports import TauricRateLimiter, TauricResponseCache
-from scripts.common.tauric_rate_limit import (
+from scripts.common.tauric.ports import TauricRateLimiter, TauricResponseCache
+from scripts.common.tauric.rate_limit import (
     TAURIC_RATE_LIMIT_MAX_CALLS,
     TAURIC_RATE_LIMIT_WINDOW_SEC,
     FileBackedTauricRateLimiter,
@@ -36,6 +34,8 @@ from scripts.common.tauric_rate_limit import (
     reset_tauric_rate_state,
     reset_tauric_run_stats,
 )
+from scripts.common.transport.errors import classify_fetch_error
+from scripts.common.transport.http import get_http_client, read_bounded
 
 TAURIC_BASE_URL = "https://api.tauric.ai"
 TAURIC_MAX_BYTES = 1_500_000
@@ -511,8 +511,8 @@ def fetch_tauric_move_series(
     source_label: str = "Tauric (`ICE BofA MOVE`)",
     limit: int = 60,
 ) -> dict[str, Any] | None:
-    """Backward-compatible forwarder to scripts.common.tauric_feeds.fetch_tauric_move_series."""
-    from scripts.common.tauric_feeds import fetch_tauric_move_series as _impl
+    """Backward-compatible forwarder to scripts.common.tauric.feeds.fetch_tauric_move_series."""
+    from scripts.common.tauric.feeds import fetch_tauric_move_series as _impl
 
     return _impl(
         api_key,

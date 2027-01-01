@@ -17,14 +17,28 @@ import httpx
 import respx
 from pydantic import ValidationError
 
-from scripts.common.analytics import (
-    compute_percentile,
+from scripts.common.adapters.finviz import fetch_finviz_screener_views
+from scripts.common.adapters.gloom import GloomCdsSnapshot
+from scripts.common.adapters.html_parsers import (
+    extract_finviz_snapshot_cells,
+    extract_html_tables,
+    extract_jsonld_scripts,
+    extract_visible_text,
+    parse_finviz_screener_html,
+)
+from scripts.common.adapters.ohlcv import coerce_ohlcv_bars
+from scripts.common.adapters.rss import build_google_news_rss_url, parse_rss_feed
+from scripts.common.core_analysis.hysteresis import (
+    HysteresisPolicy,
     evaluate_hysteresis,
     replay_hysteresis_note,
 )
-from scripts.common.concurrency import collect_feeds_parallel
+from scripts.common.core_analysis.models import FeedState, ReportIndexEntry, WatchlistItem
 from scripts.common.core_analysis.ohlcv import compute_ohlcv_core
-from scripts.common.csv_history import (
+from scripts.common.core_analysis.parsing import fmt_num, safe_median
+from scripts.common.core_analysis.time_utils import HKT, format_hkt_timestamp, iso_date_age_days, us_market_date
+from scripts.common.core_analysis.timeseries import compute_percentile
+from scripts.common.io.csv_history import (
     find_prior_csv_value,
     load_csv_by_date,
     load_dated_csv_rows,
@@ -33,33 +47,10 @@ from scripts.common.csv_history import (
     upsert_csv_rows,
     write_csv_rows,
 )
-from scripts.common.errors import classify_fetch_error as direct_classify_fetch_error
-from scripts.common.errors import is_http_auth_or_blocked
-from scripts.common.feed_state import (
-    classify_fetch_error,
-    clean_text,
-    format_feed_provenance_rows,
-    make_feed_state,
-    render_feed_provenance_markdown,
-)
-from scripts.common.finviz import fetch_finviz_screener_views
-from scripts.common.gloom import GloomCdsSnapshot
-from scripts.common.html_parsers import (
-    extract_finviz_snapshot_cells,
-    extract_html_tables,
-    extract_jsonld_scripts,
-    extract_visible_text,
-    parse_finviz_screener_html,
-)
-from scripts.common.http import close_http_client, get_http_client, http_get_bytes, run_parallel, send_webhook
-from scripts.common.models import FeedState, ReportIndexEntry, WatchlistItem
-from scripts.common.monitor_io import dispatch_webhook_safe, emit_report_output
-from scripts.common.ohlcv_adapters import coerce_ohlcv_bars
-from scripts.common.parsing import fmt_num, safe_median
-from scripts.common.protocols import HysteresisPolicy
-from scripts.common.rss import build_google_news_rss_url, parse_rss_feed
-from scripts.common.svg import render_svg_document, svg_escape
-from scripts.common.tauric import (
+from scripts.common.io.monitor_io import dispatch_webhook_safe, emit_report_output
+from scripts.common.io.svg import render_svg_document, svg_escape
+from scripts.common.tauric.cache import FileTauricCache
+from scripts.common.tauric.client import (
     TAURIC_DEFAULT_CACHE_TTL_SEC,
     TauricClient,
     TauricRequestConfig,
@@ -73,8 +64,7 @@ from scripts.common.tauric import (
     tauric_http_get,
     tauric_http_post,
 )
-from scripts.common.tauric_cache import FileTauricCache
-from scripts.common.tauric_feeds import (
+from scripts.common.tauric.feeds import (
     TAURIC_DEFAULT_OHLCV_LIMIT,
     extract_options_breakdown_totals,
     fetch_tauric_credit_ladder,
@@ -87,9 +77,19 @@ from scripts.common.tauric_feeds import (
     parse_tauric_oas_observations,
     series_calendar_delta,
 )
-from scripts.common.tauric_ports import TauricRateLimiter, TauricResponseCache
-from scripts.common.tauric_rate_limit import FileBackedTauricRateLimiter
-from scripts.common.time_utils import HKT, format_hkt_timestamp, iso_date_age_days, us_market_date
+from scripts.common.tauric.ports import TauricRateLimiter, TauricResponseCache
+from scripts.common.tauric.rate_limit import FileBackedTauricRateLimiter
+from scripts.common.transport.concurrency import collect_feeds_parallel
+from scripts.common.transport.errors import classify_fetch_error as direct_classify_fetch_error
+from scripts.common.transport.errors import is_http_auth_or_blocked
+from scripts.common.transport.feed_state import (
+    classify_fetch_error,
+    clean_text,
+    format_feed_provenance_rows,
+    make_feed_state,
+    render_feed_provenance_markdown,
+)
+from scripts.common.transport.http import close_http_client, get_http_client, http_get_bytes, run_parallel, send_webhook
 from scripts.monitors import monitor_gpu_rent as mgr
 from scripts.ops.github_issues import GitHubIssueTracker, append_step_summary
 from scripts.ops.protocols import IssueTracker, MonitorStage

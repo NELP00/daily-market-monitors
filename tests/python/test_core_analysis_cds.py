@@ -6,8 +6,8 @@ import unittest
 
 from pydantic import ValidationError
 
+from scripts.common.adapters.gloom import GloomCdsSnapshot
 from scripts.common.core_analysis.cds import CdsObservation
-from scripts.common.gloom import GloomCdsSnapshot
 
 
 class TestCoreAnalysisCds(unittest.TestCase):

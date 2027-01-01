@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from scripts.common.core_analysis.stats import rms_annualized_vol
+from scripts.common.core_analysis.timeseries import rms_annualized_vol
 
 
 @dataclass(frozen=True, slots=True)

@@ -102,7 +102,7 @@ When `forced_unwind` is `True`, the directive **MUST** immediately override any 
 | `+2 <= total <= +4` (and not `forced_unwind`) | `CONSTRUCTIVE — HOLD CORE GROSS, ADD ON 20D PULLBACKS` |
 | `total >= +5` (and not `forced_unwind`) | `EXPAND GROSS & NET (+15-25% BETA) — PRESS BREAKOUTS` |
 
-*(Reports also render `> **Hysteresis / Confirmation:** ...` computed via `scripts.common.analytics.evaluate_hysteresis` across prior `positioning-history.csv` rows with `date < session_date`, where `session_date` takes the max valid ISO date across `vix_date`, newer `vix_live_date`, and `spy_ohlcv["as_of"]`, clamped `<= us_market_date(now_utc)`.)*
+*(Reports also render `> **Hysteresis / Confirmation:** ...` computed via `scripts.common.core_analysis.hysteresis.evaluate_hysteresis` across prior `positioning-history.csv` rows with `date < session_date`, where `session_date` takes the max valid ISO date across `vix_date`, newer `vix_live_date`, and `spy_ohlcv["as_of"]`, clamped `<= us_market_date(now_utc)`.)*
 
 ---
 

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from scripts.common.http import send_webhook
+from scripts.common.transport.http import send_webhook
 
 
 def emit_report_output(markdown: str, output_path: Path | str | None) -> None:

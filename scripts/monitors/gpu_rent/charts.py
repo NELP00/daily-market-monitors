@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from scripts.common.svg import render_svg_document
+from scripts.common.io.svg import render_svg_document
 
 MARKET_CHART_SERIES = [
     ("b300_idx", "B300", "B300", "#a78bfa"),

@@ -2,13 +2,29 @@
 
 from __future__ import annotations
 
-from scripts.common.analytics import (
-    compute_percentile,
-    evaluate_hysteresis,
-    replay_hysteresis_note,
-    rms_annualized_vol,
+from scripts.common.adapters.finviz import build_finviz_screener_url, fetch_finviz_screener_views
+from scripts.common.adapters.gloom import GloomCdsSnapshot
+from scripts.common.adapters.html_parsers import (
+    extract_finviz_snapshot_cells,
+    extract_html_tables,
+    extract_jsonld_scripts,
+    extract_visible_text,
+    parse_finviz_screener_html,
 )
-from scripts.common.concurrency import collect_feeds_parallel, run_parallel
+from scripts.common.adapters.kalshi import (
+    KALSHI_API_BASE,
+    KALSHI_MACRO_SERIES_SPECS,
+    KALSHI_MAX_BYTES,
+    MacroDistributionSnapshot,
+    fetch_kalshi_macro_expectations,
+    fetch_kalshi_open_markets,
+    kalshi_mid_prob,
+    kalshi_spread_cents,
+    parse_macro_distribution,
+    parse_recession_odds,
+)
+from scripts.common.adapters.ohlcv import coerce_ohlcv_bars
+from scripts.common.adapters.rss import RssEntry, build_google_news_rss_url, parse_rss_feed
 from scripts.common.core_analysis.cds import CdsObservation
 from scripts.common.core_analysis.credit_oas import (
     CREDIT_BB_WIDE_BP,
@@ -21,6 +37,28 @@ from scripts.common.core_analysis.credit_oas import (
     classify_credit_regime,
     compute_ladder_spreads,
 )
+from scripts.common.core_analysis.event_odds import (
+    DEFAULT_LIQUID_MAX_SPREAD_CENTS,
+    DEFAULT_LIQUID_MIN_OI,
+    BinaryEventQuote,
+    SurvivalCurveSummary,
+    ThresholdQuote,
+    enforce_monotone_survival,
+    format_book_liquidity_tag,
+    interpolate_survival_quantile,
+    is_liquid_event_quote,
+    summarize_survival_curve,
+)
+from scripts.common.core_analysis.hysteresis import (
+    HysteresisPolicy,
+    evaluate_hysteresis,
+    replay_hysteresis_note,
+)
+from scripts.common.core_analysis.models import (
+    FeedState,
+    ReportIndexEntry,
+    WatchlistItem,
+)
 from scripts.common.core_analysis.move import (
     MOVE_REGIME_CUTOFFS,
     MOVE_SERIES_ID,
@@ -31,8 +69,21 @@ from scripts.common.core_analysis.move import (
     summarize_move,
 )
 from scripts.common.core_analysis.ohlcv import OhlcvBar, compute_ohlcv_core
-from scripts.common.core_analysis.stats import calendar_delta, history_has_recent_values
-from scripts.common.csv_history import (
+from scripts.common.core_analysis.parsing import clean_text, fmt_num, safe_median
+from scripts.common.core_analysis.time_utils import (
+    HKT,
+    US_EASTERN_TZ_NAME,
+    format_hkt_timestamp,
+    iso_date_age_days,
+    us_market_date,
+)
+from scripts.common.core_analysis.timeseries import (
+    calendar_delta,
+    compute_percentile,
+    history_has_recent_values,
+    rms_annualized_vol,
+)
+from scripts.common.io.csv_history import (
     find_prior_csv_value,
     load_csv_by_date,
     load_dated_csv_rows,
@@ -41,53 +92,10 @@ from scripts.common.csv_history import (
     upsert_csv_rows,
     write_csv_rows,
 )
-from scripts.common.errors import ErrorStyle, classify_fetch_error, is_http_auth_or_blocked
-from scripts.common.feed_state import (
-    format_feed_provenance_rows,
-    format_feed_status_badge,
-    make_feed_state,
-    render_feed_provenance_markdown,
-)
-from scripts.common.finviz import build_finviz_screener_url, fetch_finviz_screener_views
-from scripts.common.gloom import GloomCdsSnapshot
-from scripts.common.html_parsers import (
-    extract_finviz_snapshot_cells,
-    extract_html_tables,
-    extract_jsonld_scripts,
-    extract_visible_text,
-    parse_finviz_screener_html,
-)
-from scripts.common.http import (
-    DEFAULT_USER_AGENT,
-    close_http_client,
-    get_http_client,
-    http_get_bytes,
-    http_get_text,
-    http_request,
-    read_bounded,
-    send_webhook,
-)
-from scripts.common.models import (
-    FeedState,
-    ReportIndexEntry,
-    WatchlistItem,
-)
-from scripts.common.monitor_io import dispatch_webhook_safe, emit_report_output
-from scripts.common.ohlcv_adapters import coerce_ohlcv_bars
-from scripts.common.parsing import clean_text, fmt_num, safe_median
-from scripts.common.protocols import HysteresisPolicy
-from scripts.common.rss import RssEntry, build_google_news_rss_url, parse_rss_feed
-from scripts.common.svg import render_svg_document, svg_escape
-from scripts.common.tauric import (
-    TAURIC_BASE_URL,
-    TAURIC_MAX_BYTES,
-    TauricClient,
-    TauricRequestConfig,
-    parse_tauric_http_error,
-    tauric_http_get,
-    tauric_http_post,
-)
-from scripts.common.tauric_cache import (
+from scripts.common.io.monitor_io import dispatch_webhook_safe, emit_report_output
+from scripts.common.io.svg import render_svg_document, svg_escape
+from scripts.common.io.templates import render_template
+from scripts.common.tauric.cache import (
     TAURIC_DEFAULT_CACHE_TTL_SEC,
     TAURIC_NEG_CACHE_MAX_BYTES,
     FileTauricCache,
@@ -96,7 +104,16 @@ from scripts.common.tauric_cache import (
     default_cache_ttl,
     extract_tauric_error_envelope,
 )
-from scripts.common.tauric_feeds import (
+from scripts.common.tauric.client import (
+    TAURIC_BASE_URL,
+    TAURIC_MAX_BYTES,
+    TauricClient,
+    TauricRequestConfig,
+    parse_tauric_http_error,
+    tauric_http_get,
+    tauric_http_post,
+)
+from scripts.common.tauric.feeds import (
     TAURIC_DEFAULT_OHLCV_LIMIT,
     TAURIC_OAS_HISTORY_COLS,
     TAURIC_SECURITY_ENRICHMENT_ENDPOINTS,
@@ -114,8 +131,8 @@ from scripts.common.tauric_feeds import (
     tauric_credit_ladder,
     tauric_move_observations,
 )
-from scripts.common.tauric_ports import TauricRateLimiter, TauricResponseCache
-from scripts.common.tauric_rate_limit import (
+from scripts.common.tauric.ports import TauricRateLimiter, TauricResponseCache
+from scripts.common.tauric.rate_limit import (
     TAURIC_RATE_LIMIT_MAX_CALLS,
     TAURIC_RATE_LIMIT_WINDOW_SEC,
     FileBackedTauricRateLimiter,
@@ -127,9 +144,25 @@ from scripts.common.tauric_rate_limit import (
     reset_tauric_rate_state,
     reset_tauric_run_stats,
 )
-from scripts.common.tauric_schemas import TauricErrorDetail, TauricErrorEnvelope
-from scripts.common.templates import render_template
-from scripts.common.time_utils import HKT, US_EASTERN_TZ_NAME, format_hkt_timestamp, iso_date_age_days, us_market_date
+from scripts.common.tauric.schemas import TauricErrorDetail, TauricErrorEnvelope
+from scripts.common.transport.concurrency import collect_feeds_parallel, run_parallel
+from scripts.common.transport.errors import ErrorStyle, classify_fetch_error, is_http_auth_or_blocked
+from scripts.common.transport.feed_state import (
+    format_feed_provenance_rows,
+    format_feed_status_badge,
+    make_feed_state,
+    render_feed_provenance_markdown,
+)
+from scripts.common.transport.http import (
+    DEFAULT_USER_AGENT,
+    close_http_client,
+    get_http_client,
+    http_get_bytes,
+    http_get_text,
+    http_request,
+    read_bounded,
+    send_webhook,
+)
 
 __all__ = [
     "CREDIT_BB_WIDE_BP",
@@ -138,6 +171,11 @@ __all__ = [
     "CREDIT_OAS_SERIES_PREFIX",
     "DEFAULT_USER_AGENT",
     "HKT",
+    "DEFAULT_LIQUID_MAX_SPREAD_CENTS",
+    "DEFAULT_LIQUID_MIN_OI",
+    "KALSHI_API_BASE",
+    "KALSHI_MACRO_SERIES_SPECS",
+    "KALSHI_MAX_BYTES",
     "MOVE_REGIME_CUTOFFS",
     "MOVE_SERIES_ID",
     "TAURIC_BASE_URL",
@@ -150,6 +188,7 @@ __all__ = [
     "TAURIC_RATE_LIMIT_WINDOW_SEC",
     "TAURIC_SECURITY_ENRICHMENT_ENDPOINTS",
     "US_EASTERN_TZ_NAME",
+    "BinaryEventQuote",
     "CdsObservation",
     "CreditLadder",
     "CreditLadderSpreads",
@@ -160,18 +199,21 @@ __all__ = [
     "FileTauricCache",
     "GloomCdsSnapshot",
     "HysteresisPolicy",
+    "MacroDistributionSnapshot",
     "MoveObservation",
     "MoveRegime",
     "MoveSummary",
     "OhlcvBar",
     "ReportIndexEntry",
     "RssEntry",
+    "SurvivalCurveSummary",
     "TauricClient",
     "TauricErrorDetail",
     "TauricErrorEnvelope",
     "TauricRateLimiter",
     "TauricRequestConfig",
     "TauricResponseCache",
+    "ThresholdQuote",
     "WatchlistItem",
     "build_finviz_screener_url",
     "build_google_news_rss_url",
@@ -193,6 +235,7 @@ __all__ = [
     "dispatch_webhook_safe",
     "emit_report_output",
     "empty_run_stats",
+    "enforce_monotone_survival",
     "evaluate_hysteresis",
     "extract_finviz_snapshot_cells",
     "extract_html_tables",
@@ -201,6 +244,8 @@ __all__ = [
     "extract_tauric_error_envelope",
     "extract_visible_text",
     "fetch_finviz_screener_views",
+    "fetch_kalshi_macro_expectations",
+    "fetch_kalshi_open_markets",
     "fetch_tauric_credit_ladder",
     "fetch_tauric_move_series",
     "fetch_tauric_ohlcv_series",
@@ -208,6 +253,7 @@ __all__ = [
     "fetch_tauric_security_enrichment",
     "find_prior_csv_value",
     "fmt_num",
+    "format_book_liquidity_tag",
     "format_feed_provenance_rows",
     "format_feed_status_badge",
     "format_hkt_timestamp",
@@ -219,8 +265,12 @@ __all__ = [
     "http_get_bytes",
     "http_get_text",
     "http_request",
+    "interpolate_survival_quantile",
     "is_http_auth_or_blocked",
+    "is_liquid_event_quote",
     "iso_date_age_days",
+    "kalshi_mid_prob",
+    "kalshi_spread_cents",
     "load_csv_by_date",
     "load_dated_csv_rows",
     "load_latest_csv_snapshot",
@@ -228,6 +278,8 @@ __all__ = [
     "normalize_run_stats",
     "parse_finviz_screener_html",
     "parse_float",
+    "parse_macro_distribution",
+    "parse_recession_odds",
     "parse_rss_feed",
     "parse_tauric_credit_ladder",
     "parse_tauric_http_error",
@@ -246,6 +298,7 @@ __all__ = [
     "send_webhook",
     "series_calendar_delta",
     "summarize_move",
+    "summarize_survival_curve",
     "svg_escape",
     "tauric_credit_ladder",
     "tauric_http_get",

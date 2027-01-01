@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
-from scripts.common.core_analysis.stats import calendar_delta, compute_percentile
+from scripts.common.core_analysis.timeseries import calendar_delta, compute_percentile
 
 MOVE_SERIES_ID = "ice_bofa_move"
 

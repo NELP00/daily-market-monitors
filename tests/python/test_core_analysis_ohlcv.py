@@ -7,9 +7,9 @@ import json
 import math
 import unittest
 
+from scripts.common.adapters.ohlcv import coerce_ohlcv_bars, ohlcv_snapshot_to_quote_fields
 from scripts.common.core_analysis.ohlcv import OhlcvBar, compute_ohlcv_core, compute_ohlcv_snapshot
-from scripts.common.ohlcv_adapters import coerce_ohlcv_bars, ohlcv_snapshot_to_quote_fields
-from scripts.common.tauric_feeds import fetch_tauric_ohlcv_tape
+from scripts.common.tauric.feeds import fetch_tauric_ohlcv_tape
 
 
 class TestCoreAnalysisOhlcv(unittest.TestCase):

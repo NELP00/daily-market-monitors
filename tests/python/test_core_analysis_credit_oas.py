@@ -14,8 +14,8 @@ from scripts.common.core_analysis.credit_oas import (
     classify_credit_regime,
     compute_ladder_spreads,
 )
-from scripts.common.core_analysis.stats import history_has_recent_values
-from scripts.common.tauric_feeds import tauric_credit_ladder
+from scripts.common.core_analysis.timeseries import history_has_recent_values
+from scripts.common.tauric.feeds import tauric_credit_ladder
 
 
 class TestCoreAnalysisCreditOas(unittest.TestCase):

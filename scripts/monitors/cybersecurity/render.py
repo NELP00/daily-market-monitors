@@ -14,10 +14,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from scripts.common.parsing import fmt_num, safe_median
-from scripts.common.parsing import parse_float as _common_parse_float
-from scripts.common.svg import render_svg_document
-from scripts.common.time_utils import HKT
+from scripts.common.core_analysis.parsing import fmt_num, safe_median
+from scripts.common.core_analysis.parsing import parse_float as _common_parse_float
+from scripts.common.core_analysis.time_utils import HKT
+from scripts.common.io.svg import render_svg_document
 
 
 def _parse_float(val: Any) -> float | None:

@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from scripts.common.core_analysis.ohlcv import OhlcvBar, OhlcvSnapshot
-from scripts.common.parsing import parse_float
+from scripts.common.core_analysis.parsing import parse_float
 
 _OHLCV_STRIP_TOKENS = (",", "$", "%")
 

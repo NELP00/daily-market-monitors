@@ -9,9 +9,9 @@ Use this skill when adding a new daily market monitor, modifying an existing `sc
 ## Architecture Contract
 
 1. **Shared `scripts/common/` Layer & Locked `uv` Allowlist**
-   - Put **provider-neutral per-data-kind analysis** (typed canonical inputs, summary math, regime cutoffs/enums under Option A) in `scripts/common/core_analysis/<kind>.py` (Layer 0, zero vendor tokens or raw payload parsing). Put vendor-specific payload parsing, unit conversions, error schemas, and transport ports in Layer 1 (`tauric_feeds.py`, `tauric_schemas.py`, `tauric_ports.py`, `gloom.py`, `ohlcv_adapters.py`, etc.), and keep monitor-specific Markdown narrative wording in Layer 2.
-   - Reuse `scripts/common/` (`core_analysis/`, `protocols.py`, `analytics.py`, `http.py`, `concurrency.py`, `feed_state.py`, `tauric.py`, `tauric_ports.py`, `tauric_schemas.py`, `tauric_rate_limit.py`, `tauric_cache.py`, `tauric_feeds.py`, `gloom.py`, `ohlcv_adapters.py`, `html_parsers.py`, `finviz.py`, `rss.py`, `models.py`, `templates.py`, `csv_history.py`, `monitor_io.py`, `svg.py`) rather than duplicating HTTP/retry, concurrency, HTML/RSS/Finviz parsing, hysteresis replay, provenance, or report/webhook I/O inside `scripts/monitors/monitor_*.py`.
-   - `scripts/ops/verify_gates.py` enforces Layer 0 purity (no HTTP/BS4/Jinja2/`subprocess`/`socket`/`http.client`/L1–L3 imports and zero provider tokens via `INV-CA-9`), forbids Layer 1 outward imports into `scripts.monitors`/`scripts.ops`, and requires every `scripts/common/` module to be classified in `LAYER0_MODULES`, `core_analysis/`, or `LAYER1_ADAPTER_MODULES` (`INV-CA-10`) via `ast.parse`.
+   - Put **provider-neutral per-data-kind analysis** (typed canonical inputs, summary math, regime cutoffs/enums under Option A) in `scripts/common/core_analysis/<kind>.py` (Layer 0, zero vendor tokens or raw payload parsing). Put vendor-specific payload parsing, unit conversions, error schemas, and transport ports in Layer 1 (`tauric/`, `adapters/`, `transport/`, `io/`), and keep monitor-specific Markdown narrative wording in Layer 2.
+   - Reuse `scripts/common/` (`core_analysis/`, `tauric/`, `adapters/`, `transport/`, `io/`) rather than duplicating HTTP/retry, concurrency, HTML/RSS/Finviz parsing, hysteresis replay, provenance, or report/webhook I/O inside `scripts/monitors/monitor_*.py`.
+   - `scripts/ops/verify_gates.py` enforces Layer 0 purity (no HTTP/BS4/Jinja2/`subprocess`/`socket`/`http.client`/L1–L3 imports and zero provider tokens via `INV-CA-9`), forbids Layer 1 outward imports into `scripts.monitors`/`scripts.ops`, and requires every `scripts/common/` module to live in `core_analysis/` (Layer 0) or `LAYER1_PACKAGES` (`adapters/`, `io/`, `tauric/`, `transport/`) (`INV-CA-10`) via `ast.parse`.
    - Only imports from Python 3.12 stdlib, `scripts.*`, and `[project].dependencies` in `pyproject.toml` (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`) locked in `uv.lock` are allowed. `scripts/ops/verify_gates.py` must stay **stdlib-only**.
    - Never add raw `pip install` steps to workflows; use `./.github/actions/setup-monitor-env` (`astral-sh/setup-uv@v5` + `uv sync --frozen --no-dev`) and `uv run --no-sync python`.
 
@@ -26,7 +26,7 @@ Use this skill when adding a new daily market monitor, modifying an existing `sc
    - **Mandatory Free-Data Coverage Boundary:** Every `scripts/monitors/monitor_*.py` report MUST end with a domain-specific `### Coverage Boundary — What Free Public Data Cannot Observe` (or numbered `### N. Coverage Boundary ...`) section (inline or in a referenced `scripts/templates/*.j2` template) detailing exact latency, unsigned-flow, or private-market blind spots (no generic boilerplate) and assert it in unit tests.
 
 4. **SVG Trend Charts, CSV History & `.gitignore` Allowlisting**
-   - Append to `data/<id>-history.csv` idempotently by date (replace today's row on re-run) and generate self-contained dark-theme SVGs under `data/<id>-trend.svg` (reusing `scripts/common/svg.py` / `scripts/templates/svg_document.svg.j2` where helpful).
+   - Append to `data/<id>-history.csv` idempotently by date (replace today's row on re-run) and generate self-contained dark-theme SVGs under `data/<id>-trend.svg` (reusing `scripts/common/io/svg.py` / `scripts/templates/svg_document.svg.j2` where helpful).
    - **CRITICAL:** Root `.gitignore` ignores `*.csv` by default — always add `!data/<id>-history.csv` to `.gitignore` when introducing a new history CSV.
 
 5. **GitHub Actions Schedule, Composite Actions & Commits**
@@ -41,7 +41,7 @@ Run the executable gates first; they cover most boxes below mechanically:
 
 ```bash
 uv sync --frozen
-uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/common/core_analysis/*.py scripts/ops/*.py
+uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/common/*/*.py scripts/ops/*.py
 uv run ruff check scripts tests
 uv run mypy scripts/common scripts/ops
 uv run pytest -v

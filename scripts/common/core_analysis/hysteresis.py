@@ -1,14 +1,25 @@
-"""Layer 0 pure quantitative hysteresis policy analytics (stdlib only)."""
+"""Layer 0 provider-neutral asymmetric hysteresis policy and replay logic (stdlib only)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
-from scripts.common.core_analysis.stats import compute_percentile as compute_percentile
-from scripts.common.core_analysis.stats import rms_annualized_vol as rms_annualized_vol
-from scripts.common.parsing import parse_float
-from scripts.common.protocols import HysteresisPolicy
+from scripts.common.core_analysis.parsing import parse_float
+
+
+@dataclass(frozen=True)
+class HysteresisPolicy:
+    """Declarative asymmetric hysteresis policy for one monitor directive scale."""
+
+    directive_col: str
+    score_col: str
+    band_cutoffs: Mapping[int, float]
+    date_cols: tuple[str, ...] = ("date",)
+    confirm_sessions: int = 2
+    freeze_suffix: str = " (no net-new gross adds until confirmed)"
+    unavailable_note: str = ""
 
 
 def evaluate_hysteresis(

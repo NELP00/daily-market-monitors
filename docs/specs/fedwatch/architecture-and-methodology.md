@@ -89,13 +89,14 @@ Evaluated strictly top-to-bottom (first match wins):
 | 1 | `INFLATION UNANCHORING` | `be10y >= 2.60%` OR `fwd5y5y >= 2.65%` |
 | 2 | `REAL-RATE SHOCK (5%+ UST)` | `us10y >= 5.00%` OR `real10y >= 2.50%` |
 | 3 | `HAWKISH REPRICING` | `peak_cum_bps >= +20.0` OR `y2_mom_bp >= +25.0` |
-| 4a | `EASING / RECESSIONARY FLIGHT-TO-SAFETY` | `peak_cum_bps <= -50.0` AND (`credit_stress` OR `move_spot >= 115.0` OR (`y2_mom_bp <= -40.0` AND `be10y < 2.00%`)) |
+| 4a | `EASING / RECESSIONARY FLIGHT-TO-SAFETY` | `peak_cum_bps <= -50.0` AND (`credit_stress` OR `move_spot >= 115.0` OR liquid `recession_prob >= 45.0%` OR (`y2_mom_bp <= -40.0` AND `be10y < 2.00%`)) |
 | 4b | `EASING / CUT CYCLE` | `peak_cum_bps <= -50.0` *(disinflationary; without recessionary triggers)* |
-| 5 | `GOLDILOCKS / CONSTRUCTIVE` | `us10y < 4.40%` AND `real10y is not None and real10y < 2.00%` AND `not credit_stress` AND (`move_spot is None or move_spot < 110.0`) |
+| 5 | `GOLDILOCKS / CONSTRUCTIVE` | `us10y < 4.40%` AND `real10y is not None and real10y < 2.00%` AND `not credit_stress` AND (`move_spot is None or move_spot < 110.0`) AND (`recession_prob is None or recession_prob < 35.0%`) |
 | 6 | `RESTRICTIVE / HIGHER-FOR-LONGER` | Default fallback |
 
-### 3.3 Dual-Venue FOMC Probability Reconciliation
+### 3.3 Dual-Venue FOMC Reconciliation & Kalshi Macro Event Expectations
 - Primary venue: Kalshi FOMC binary event contracts (`fetch_fomc_probabilities`).
+- Macro event odds (`fetch_kalshi_macro_odds` via [`scripts/common/adapters/kalshi.py`](../../../scripts/common/adapters/kalshi.py) & [`scripts/common/core_analysis/event_odds.py`](../../../scripts/common/core_analysis/event_odds.py)): fetches 5 liquid public series (`KXRECSSNBER` active current/forward-year NBER recession probability; `KXCPIYOY`, `KXCPI`, `KXPAYROLLS`, and `KXU3` nearest-release PAVA survival curves for implied median, IQR, and key tails). `recession_prob` only activates regime gates when liquid (`OI >= 50,000` and `spread <= 3.0¢`).
 - Cross-check venue: Polymarket FOMC markets (`parse_polymarket_fomc_payload`, `fetch_polymarket_fomc_odds`), including malformed JSON and HTTP-error provenance isolation.
 - `compare_venue_odds` computes per-meeting probability divergence across venues; whenever any meeting is `divergent`, `_render_executive_snapshot` emits a `> **Venue Divergence Alert:**` banner directly below `> **Desk Stance:**`.
 - **Cross-Monitor Credit-Stress Handoff (`read_prior_credit_stress`):** `--ai-credit-csv` (default `data/ai-credit-history.csv`) checks the latest fresh row (`<= 7d` vs `us_market_date(now_utc)`) for `ACUTE STRESS`/`HYPERSCALER CONTAGION`, `SYSTEMIC HYPERSCALER CONTAGION`, or spread breaches (`ORCL >= 400`, `CRWV >= 1300`, `hyperscaler >= 85`, `CCC >= 1000`) and passes `credit_stress` into `classify_rates_regime` (flipping `<= -50 bp` cuts to `EASING / RECESSIONARY FLIGHT-TO-SAFETY`).
@@ -105,14 +106,14 @@ Evaluated strictly top-to-bottom (first match wins):
 
 ## 4. Persistence & Chart Schemas
 
-### 4.1 `data/fedwatch-history.csv` (17 Columns, Allowlisted via `!data/fedwatch-history.csv`)
+### 4.1 `data/fedwatch-history.csv` (21 Columns, Allowlisted via `!data/fedwatch-history.csv`)
 ```text
-date,us2y,us5y,us10y,us30y,spread_2s10s_bp,real_5y,real_10y,real_30y,be_5y,be_10y,fwd_5y5y,effr,sofr,rrp_bn,implied_terminal,regime
+date,us2y,us5y,us10y,us30y,spread_2s10s_bp,real_5y,real_10y,real_30y,be_5y,be_10y,fwd_5y5y,effr,sofr,rrp_bn,implied_terminal,regime,recession_prob_pct,cpi_yoy_implied,nfp_implied_k,u3_implied
 ```
-Updated idempotently by `date` via `load_csv_by_date` / `write_csv_rows` (`scripts/common/csv_history.py`).
+Updated idempotently by `date` via `load_csv_by_date` / `write_csv_rows` (`scripts/common/io/csv_history.py`). Downstream waves (`monitor_ai_credit.py`, `monitor_positioning.py`) read `recession_prob_pct`, `cpi_yoy_implied`, and `nfp_implied_k` with zero extra API calls.
 
 ### 4.2 Dual-Panel SVG (`data/fedwatch-trend.svg`, `render_rates_svg`)
-- Dimensions: `840 × 440 px`, dark-slate card rendered via `render_svg_document` ([`scripts/common/svg.py`](../../../scripts/common/svg.py)).
+- Dimensions: `840 × 440 px`, dark-slate card rendered via `render_svg_document` ([`scripts/common/io/svg.py`](../../../scripts/common/io/svg.py)).
 - Input window: last `60` sessions with non-null `us10y` (no-op if `< 2` points).
 - Panels: Top = `2Y` vs `10Y` Nominal Treasury yields; Bottom = `10Y` Real vs `10Y` Breakeven inflation.
 
@@ -121,15 +122,16 @@ Updated idempotently by `date` via `load_csv_by_date` / `write_csv_rows` (`scrip
 ## 5. Feed Provenance & Error Handling
 
 Ordered table emitted via `render_feed_provenance_markdown(..., preferred_order=FEED_PROVENANCE_ORDER)`:
-1. `kalshi_fomc` — Kalshi FOMC meeting probabilities
-2. `polymarket_fomc` — Polymarket FOMC odds & volume cross-check
-3. `treasury_curves` — U.S. Treasury nominal + TIPS real par curves
-4. `nyfed_plumbing` — NY Fed `EFFR`, `SOFR`, and ON `RRP`
-5. `tauric_move` — Optional Tauric `ICE BofA MOVE` 60D history (`fetch_tauric_move_series` w/ injectable `tauric_get=tauric_http_get`)
-6. `finviz_tape` — Rates-transmission equity/ETF tape
-7. `fed_news` — Fed / monetary-policy RSS headlines
+1. `kalshi_fomc` — Kalshi FOMC meeting probabilities (`KXFEDDECISION`)
+2. `kalshi_macro` — Kalshi macro event & recession expectations (`KXRECSSNBER`, `KXCPIYOY`, `KXCPI`, `KXPAYROLLS`, `KXU3`)
+3. `polymarket_fomc` — Polymarket FOMC odds & volume cross-check
+4. `treasury_curves` — U.S. Treasury nominal + TIPS real par curves
+5. `nyfed_plumbing` — NY Fed `EFFR`, `SOFR`, and ON `RRP`
+6. `tauric_move` — Optional Tauric `ICE BofA MOVE` 60D history (`fetch_tauric_move_series` w/ injectable `tauric_get=tauric_http_get`)
+7. `finviz_tape` — Rates-transmission equity/ETF tape
+8. `fed_news` — Fed / monetary-policy RSS headlines
 
-All network failures are classified via `scripts.common.errors.classify_fetch_error` (`style="standard"`). Missing `TAURIC_API_KEY` records `unavailable` with `retryable=False` without issuing an HTTP call.
+All network failures are classified via `scripts.common.transport.errors.classify_fetch_error` (`style="standard"`). Missing `TAURIC_API_KEY` records `unavailable` with `retryable=False` without issuing an HTTP call.
 
 ---
 
@@ -151,6 +153,7 @@ Verbatim regexes executed by `extractSummaryMetrics` in [`web/server.js`](../../
 | Failure Mode | Mitigation / Fallback Behavior |
 | :--- | :--- |
 | Polymarket returns HTTP error or malformed JSON | Caught per venue; Kalshi remains active, `polymarket_fomc` logs exact error + `retryable` flag in provenance table. |
+| Kalshi macro series partially fails or goes thin | Per-series fault isolation logs `[warn]` and marks `kalshi_macro` `degraded`; thin recession books (`<50k OI` or `>3¢` spread) stay informational only and never trigger regime gates. |
 | `TAURIC_API_KEY` unset or Tauric rate-limited | Skips or degrades `tauric_move` gracefully without affecting rates regime or CSV persistence. |
 | Treasury CSV missing recent print / weekend | Retains last valid trading date, marks freshness in report, prevents `None` crash in `classify_curve_move`. |
 | Cron delay causes concurrent `git push` | Handled by `.github/actions/commit-monitor-data` 5-attempt rebase/push loop with `[skip ci]`. |
@@ -160,7 +163,7 @@ Verbatim regexes executed by `extractSummaryMetrics` in [`web/server.js`](../../
 ## 8. Coverage Boundary & Traceability Matrix
 
 ### Coverage Boundary
-Free public data cannot observe live CME FedWatch SOFR futures order-book depth, dealer Treasury auction positioning / swap spreads, or FOMC participant private inter-meeting guidance (emitted under the literal `### Coverage Boundary` heading in `monitor_fedwatch.py`).
+Free public data cannot observe live CME FedWatch SOFR futures order-book depth, OTC CPI fixing swaps / Bloomberg economist consensus, dealer Treasury auction positioning / swap spreads, or FOMC participant private inter-meeting guidance (emitted under the literal `### Coverage Boundary` heading in `monitor_fedwatch.py`).
 
 ### Invariant → Test Traceability
 
@@ -171,4 +174,5 @@ Free public data cannot observe live CME FedWatch SOFR futures order-book depth,
 | Polymarket malformed/HTTP error provenance | `test_polymarket_malformed_and_http_error_provenance` in [`test_monitor_fedwatch.py`](../../../tests/python/monitors/test_monitor_fedwatch.py) |
 | Markdown v2 structure, provenance, SVG & Coverage Boundary | `test_build_markdown_v2_polymarket_provenance_and_svg` in [`test_monitor_fedwatch.py`](../../../tests/python/monitors/test_monitor_fedwatch.py) |
 | Prior AI credit stress handoff, Venue Divergence Alert & US market date fallback | `test_p2_credit_stress_venue_alert_and_market_date` in [`test_monitor_fedwatch.py`](../../../tests/python/monitors/test_monitor_fedwatch.py) |
+| Kalshi macro odds, recession liquidity gate, 21-col CSV & downstream read-across | `test_kalshi_macro_odds_regime_gate_markdown_and_csv` + [`test_core_analysis_event_odds.py`](../../../tests/python/test_core_analysis_event_odds.py) + [`test_kalshi_adapter.py`](../../../tests/python/test_kalshi_adapter.py) |
 | `web/server.js` summary regexes (6 fields) | `node tests/web/check_summary_contract.js` |

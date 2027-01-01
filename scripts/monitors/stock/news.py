@@ -17,8 +17,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from scripts.common.feed_state import make_feed_state
-from scripts.common.rss import parse_rss_feed
+from scripts.common.adapters.rss import parse_rss_feed
+from scripts.common.transport.feed_state import make_feed_state
 
 
 @dataclass(frozen=True)

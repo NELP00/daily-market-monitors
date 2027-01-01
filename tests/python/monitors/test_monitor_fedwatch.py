@@ -469,6 +469,92 @@ class TestMonitorFedwatch(unittest.TestCase):
         self.assertIn("> **Venue Divergence Alert:** Kalshi vs. Polymarket diverge on Mar 2027", md)
         self.assertEqual(overlay["date"], "2026-12-28")
 
+    def test_kalshi_macro_odds_regime_gate_markdown_and_csv(self):
+        from scripts.common.adapters.kalshi import MacroDistributionSnapshot
+        from scripts.common.core_analysis.event_odds import BinaryEventQuote, SurvivalCurveSummary
+
+        # 1. Recession probability >= 45% flips -60bp cut cycle to recessionary
+        r_rec, _ = mf.classify_rates_regime(4.10, 1.85, 2.25, 2.25, -60.0, -10.0, recession_prob=48.0)
+        self.assertEqual(r_rec, "EASING / RECESSIONARY FLIGHT-TO-SAFETY")
+
+        # 2. Recession probability >= 35% blocks GOLDILOCKS
+        r_block, _ = mf.classify_rates_regime(4.10, 1.80, 2.30, 2.28, -10.0, 2.0, recession_prob=38.0)
+        self.assertEqual(r_block, "RESTRICTIVE / HIGHER-FOR-LONGER")
+
+        # 3. Thin recession quote (<50k OI) must NOT fire the regime gate in build_markdown
+        thin_rec = BinaryEventQuote("2027 US Recession (NBER)", "KXRECSSNBER-27", 60.0, spread_cents=8.0, open_interest=5_000.0, close_date="2028-01-31", liquidity_tag="Thin (5k OI) · 8¢ spd")
+        treasury_goldilocks = {
+            "date": "12/31/2026",
+            "iso_date": "2026-12-31",
+            "yields": {
+                "2 Yr": {"cur": 3.90, "wow_bps": 0.0, "mom_bps": 2.0},
+                "10 Yr": {"cur": 4.10, "wow_bps": 0.0, "mom_bps": 0.0, "real_cur": 1.80, "be_cur": 2.30},
+            },
+            "spread_2s10s": 20.0,
+            "curve_move_1w": "Range-Bound",
+            "curve_move_1m": "Range-Bound",
+            "series_60d": [
+                {"date": "2026-12-31", "us2y": 3.90, "us10y": 4.10, "real_10y": 1.80, "be_10y": 2.30},
+            ],
+        }
+        md_thin, ov_thin = mf.build_markdown(
+            [], treasury_goldilocks, [], dt.datetime(2027, 1, 1, 7, 0, tzinfo=dt.timezone.utc),
+            macro_odds={"recession": thin_rec, "cpi_yoy": None, "cpi_mom": None, "payrolls": None, "u3": None},
+        )
+        self.assertIn("**Rates Regime: `GOLDILOCKS / CONSTRUCTIVE`**", md_thin)
+        self.assertIn("Informational only (below liquidity gate)", md_thin)
+        self.assertEqual(ov_thin["recession_prob_pct"], "")
+
+        # 4. Liquid recession + full macro distribution renders & persists 21-col CSV
+        liq_rec = BinaryEventQuote("2027 US Recession (NBER)", "KXRECSSNBER-27", 37.5, spread_cents=1.0, open_interest=544_000.0, close_date="2028-01-31", liquidity_tag="Liquid (544k OI)")
+        cpi_snap = MacroDistributionSnapshot(
+            "KXCPIYOY", "KXCPIYOY-26DEC", "Dec 2026", "2027-01-13",
+            SurvivalCurveSummary(3.27, 3.21, 3.32, {3.0: 99.5}, {}, 10, 696_000.0, 15_000.0, 1.0, "Liquid (696k OI)"),
+        )
+        nfp_snap = MacroDistributionSnapshot(
+            "KXPAYROLLS", "KXPAYROLLS-26DEC", "Dec 2026", "2027-01-08",
+            SurvivalCurveSummary(83_700.0, 24_000.0, 132_000.0, {}, {0.0: 14.5}, 8, 29_700.0, 8_200.0, 2.5, "Mod (30k OI)"),
+        )
+        u3_snap = MacroDistributionSnapshot(
+            "KXU3", "KXU3-26DEC", "Dec 2026", "2027-01-08",
+            SurvivalCurveSummary(3.99, 3.92, 4.05, {4.5: 1.5}, {}, 8, 26_700.0, 2_600.0, 3.5, "Mod (27k OI)"),
+        )
+        md_liq, ov_liq = mf.build_markdown(
+            [], treasury_goldilocks, [], dt.datetime(2027, 1, 1, 7, 0, tzinfo=dt.timezone.utc),
+            macro_odds={"recession": liq_rec, "cpi_yoy": cpi_snap, "cpi_mom": None, "payrolls": nfp_snap, "u3": u3_snap},
+        )
+        self.assertIn("**Rates Regime: `RESTRICTIVE / HIGHER-FOR-LONGER`**", md_liq)
+        self.assertIn("Macro Event Odds (`Kalshi`)", md_liq)
+        self.assertIn("#### Macro Event & Recession Expectations", md_liq)
+        self.assertIn("CPI YoY (`KXCPIYOY`)", md_liq)
+        self.assertIn("Nonfarm Payrolls (`KXPAYROLLS`)", md_liq)
+        self.assertIn("Kalshi Macro (`RECSS/CPI/NFP/U3`)", md_liq)
+        self.assertEqual(ov_liq["recession_prob_pct"], "37.5")
+        self.assertEqual(ov_liq["cpi_yoy_implied"], "3.27")
+        self.assertEqual(ov_liq["nfp_implied_k"], "83.7")
+        self.assertEqual(ov_liq["u3_implied"], "3.99")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_p = Path(tmp) / "fedwatch-history.csv"
+            rows = mf.update_history_csv(csv_p, treasury_goldilocks["series_60d"], ov_liq)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["recession_prob_pct"], "37.5")
+            self.assertEqual(rows[0]["nfp_implied_k"], "83.7")
+            self.assertEqual(len(mf.HISTORY_COLUMNS), 21)
+
+            # Verify Positioning & AI Credit read-across picks up new columns cleanly
+            from scripts.monitors import monitor_ai_credit as mac
+            from scripts.monitors import monitor_positioning as mp
+
+            pos_ctx = mp.read_cross_monitor_context(csv_p, None, ref_date=dt.date(2027, 1, 1))
+            self.assertEqual(pos_ctx["recession_prob_pct"], 37.5)
+            self.assertEqual(pos_ctx["cpi_yoy_implied"], 3.27)
+            self.assertEqual(pos_ctx["nfp_implied_k"], 83.7)
+
+            ac_ctx = mac.load_upstream_macro_context(csv_p, None, ref_date=dt.date(2027, 1, 1))
+            self.assertEqual(ac_ctx["fedwatch"]["recession_prob_pct"], 37.5)
+            self.assertEqual(ac_ctx["fedwatch"]["nfp_implied_k"], 83.7)
+
 
 if __name__ == "__main__":
     unittest.main()
