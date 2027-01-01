@@ -161,10 +161,57 @@ async function fetchJson(url, token = '') {
   return res.json();
 }
 
-async function fetchText(url) {
-  const res = await fetch(url, { headers: { 'User-Agent': 'ibkr-portfolio-analyzer-web/1.0' } });
+function isGitHubHost(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'raw.githubusercontent.com' || parsed.hostname === 'api.github.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function githubRawHeaders(rawUrl, token = '') {
+  const headers = { 'User-Agent': 'ibkr-portfolio-analyzer-web/1.0' };
+  const authToken = (token || process.env.GITHUB_TOKEN || '').trim();
+  if (authToken && isGitHubHost(rawUrl)) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+  return headers;
+}
+
+function safeEqualString(a, b) {
+  const hashA = crypto.createHash('sha256').update(String(a)).digest();
+  const hashB = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function isDashboardAuthorized(authHeader) {
+  const expectedPass = String(process.env.DASHBOARD_AUTH_PASS || '').trim();
+  if (!expectedPass) return true;
+  const expectedUser = String(process.env.DASHBOARD_AUTH_USER || 'admin').trim();
+  if (typeof authHeader !== 'string' || !authHeader.startsWith('Basic ')) return false;
+  const encoded = authHeader.slice(6).trim();
+  if (!encoded) return false;
+  const decoded = Buffer.from(encoded, 'base64').toString('utf8');
+  const sep = decoded.indexOf(':');
+  if (sep < 0) return false;
+  const user = decoded.slice(0, sep);
+  const pass = decoded.slice(sep + 1);
+  // Evaluate both comparisons before combining to avoid short-circuit timing leaks.
+  const userOk = safeEqualString(user, expectedUser);
+  const passOk = safeEqualString(pass, expectedPass);
+  return userOk && passOk;
+}
+
+async function fetchText(url, token = '') {
+  const res = await fetch(url, { headers: githubRawHeaders(url, token) });
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status} for ${url}`);
+    const err = new Error(`HTTP ${res.status} for ${url}`);
+    err.status = res.status;
+    throw err;
   }
   return res.text();
 }
@@ -457,11 +504,13 @@ async function loadMonitorsData(forceRefresh = false, token = '') {
   const allMonitors = [...stockMonitors, ...MACRO_MONITORS];
 
   let reportsIndex = {};
+  let reportsIndexError = null;
   try {
     const idxRaw = await fetchText(`${rawBase}/data/reports/index.json${cacheBust}`);
     const parsed = JSON.parse(idxRaw);
     if (parsed && typeof parsed === 'object') reportsIndex = parsed;
   } catch (err) {
+    reportsIndexError = err;
     console.error('[warn] Failed to load data/reports/index.json:', err.message);
   }
 
@@ -476,10 +525,24 @@ async function loadMonitorsData(forceRefresh = false, token = '') {
           : `https://github.com/${GITHUB_REPO}/issues`);
 
       try {
-        const res = await fetch(`${rawBase}/data/reports/${encodeURIComponent(m.id)}.md${cacheBust}`, {
-          headers: { 'User-Agent': 'ibkr-portfolio-analyzer-web/1.0' },
+        const mdUrl = `${rawBase}/data/reports/${encodeURIComponent(m.id)}.md${cacheBust}`;
+        const res = await fetch(mdUrl, {
+          headers: githubRawHeaders(mdUrl),
         });
         if (res.status === 404) {
+          if (reportsIndexError && [401, 403, 404].includes(reportsIndexError.status)) {
+            return {
+              ...m,
+              issueNumber,
+              issueUrl,
+              updatedAt: meta.updatedAt || null,
+              markdown: '',
+              historyCount: 0,
+              summary: {},
+              pendingFirstRun: false,
+              error: `HTTP ${res.status} loading report (check GITHUB_TOKEN access for ${GITHUB_REPO})`,
+            };
+          }
           return {
             ...m,
             issueNumber,
@@ -1077,6 +1140,17 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { status: 'ok', timestamp: new Date().toISOString() });
     }
 
+    if (!isDashboardAuthorized(req.headers.authorization)) {
+      res.writeHead(401, {
+        ...SECURITY_HEADERS,
+        'Cache-Control': 'no-store',
+        'WWW-Authenticate': 'Basic realm="Daily Market Monitors", charset="UTF-8"',
+        'Content-Type': 'text/plain; charset=utf-8',
+      });
+      res.end('Authentication required');
+      return;
+    }
+
     if (pathname === '/api/auth/verify' && req.method === 'POST') {
       const login = await verifyAuthorizedToken(reqToken);
       return sendJson(res, 200, { ok: true, user: login, repo: GITHUB_REPO });
@@ -1482,6 +1556,16 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`Server listening on http://localhost:${PORT}`);
-});
+if (require.main === module) {
+  server.listen(PORT, HOST, () => {
+    console.log(`Server listening on http://localhost:${PORT}`);
+  });
+}
+
+module.exports = {
+  isGitHubHost,
+  githubRawHeaders,
+  isDashboardAuthorized,
+  fetchText,
+  loadMonitorsData,
+};
