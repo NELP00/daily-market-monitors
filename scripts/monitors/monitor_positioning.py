@@ -1810,15 +1810,16 @@ def compute_mechanical_calendar(
         flags.append((me_label, f"{days_to_me}d to last trading day `{month_end.isoformat()}` — {dir_note}."))
 
     md_tuple = (ref_date.month, ref_date.day)
+    # Core >50% S&P 500 blackout windows (10-Q: late Mar/Jun/Sep through Apr/Jul/Oct;
+    # audited 10-K Q4 runs later — EventVestor shows ~92% open in Dec, dropping to ~23% by late Jan)
     in_blackout = (
-        (3, 15) <= md_tuple <= (5, 5)
-        or (6, 15) <= md_tuple <= (8, 5)
-        or (9, 15) <= md_tuple <= (11, 5)
-        or md_tuple >= (12, 15)
-        or md_tuple <= (2, 5)
+        (1, 5) <= md_tuple <= (2, 10)
+        or (3, 25) <= md_tuple <= (4, 30)
+        or (6, 25) <= md_tuple <= (7, 31)
+        or (9, 25) <= md_tuple <= (10, 31)
     )
     if in_blackout:
-        flags.append(("Buyback Blackout Window", "Discretionary corporate buyback bid reduced through post-earnings window (10b5-1 plans only)."))
+        flags.append(("Buyback Blackout Window", "Peak corporate earnings blackout window — discretionary buyback bid reduced (10b5-1 plans only)."))
 
     is_year_end_holiday = md_tuple >= (12, 22) or md_tuple <= (1, 3)
     if spy_rel_vol is not None and spy_rel_vol < 0.65:

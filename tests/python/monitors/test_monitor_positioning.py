@@ -140,7 +140,7 @@ class TestMonitorPositioning(unittest.TestCase):
         cal = mp.compute_mechanical_calendar(dt.date(2026, 12, 26), spy_rel_vol=0.29)
         titles = [t for t, _ in cal]
         self.assertIn("Quarter/Year-End Rebalance", titles)
-        self.assertIn("Buyback Blackout Window", titles)
+        self.assertNotIn("Buyback Blackout Window", titles)
         self.assertIn("Thin Liquidity Tape", titles)
 
         sc = mp.build_pm_positioning_scorecard(
@@ -1431,9 +1431,11 @@ class TestMonitorPositioning(unittest.TestCase):
         self.assertIn("2025-04-17", titles_gf["Monthly OpEx"])
         self.assertIn("holiday-adjusted", titles_gf["Monthly OpEx"])
 
-        # Extended buyback blackout includes late April
-        flags_bb = mp.compute_mechanical_calendar(dt.date(2026, 4, 28))
-        self.assertIn("Buyback Blackout Window", dict(flags_bb))
+        # Tightened buyback blackout: December & Jan 1 stay open; Jan 20 & Apr 28 are inside core blackout
+        for open_d in (dt.date(2026, 12, 14), dt.date(2026, 12, 28), dt.date(2027, 1, 1), dt.date(2026, 3, 20)):
+            self.assertNotIn("Buyback Blackout Window", dict(mp.compute_mechanical_calendar(open_d)))
+        for closed_d in (dt.date(2027, 1, 20), dt.date(2027, 2, 5), dt.date(2026, 4, 28), dt.date(2026, 10, 20)):
+            self.assertIn("Buyback Blackout Window", dict(mp.compute_mechanical_calendar(closed_d)))
 
         # QTD SPY vs TLT rebalance direction
         flags_qe_sell = mp.compute_mechanical_calendar(dt.date(2026, 12, 29), spy_qtd_pct=6.0, tlt_qtd_pct=-2.0)
