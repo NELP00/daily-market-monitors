@@ -75,8 +75,8 @@ Returns all active flags in order (or `[("Clean Flow Window", ...)]` if none fir
 1. **`VIXpiration Window` (Tier A CBOE rule):** `_vix_expiration(year, month) = _third_friday(next_year, next_month) - timedelta(days=30)` (the Wednesday 30 calendar days prior to the *following* month's 3rd Friday). Active when `-1 <= (vixp - ref_date).days <= 3`.
 2. **OpEx / Quad Witching (Tier A OCC rule):** `-2 <= (third_friday - ref_date).days <= 5` (`Quad Witching OpEx` in Mar/Jun/Sep/Dec, else `Monthly OpEx`).
 3. **Month/Quarter-End Rebalance (Tier C window):** `0 <= (month_end - ref_date).days <= 5` (`Quarter/Year-End Rebalance` in Mar/Jun/Sep/Dec, else `Month-End Rebalance`).
-4. **Buyback Blackout Window (Tier C calendar heuristic):** `(3,15)..(4,22)`, `(6,15)..(7,22)`, `(9,15)..(10,22)`, `(12,15)..(12,31)`, or `(1,1)..(1,22)`.
-5. **Thin Liquidity Tape (Tier C):** `(12,22)..(12,31)`, `(1,1)..(1,3)`, **OR** (`spy_rel_vol is not None and spy_rel_vol < 0.65`).
+4. **Buyback Blackout Window (Tier C EventVestor/10-Q/10-K heuristic):** `(1,5)..(2,10)` (audited Q4 10-K; December stays open ~92% per EventVestor), `(3,25)..(4,30)`, `(6,25)..(7,31)`, or `(9,25)..(10,31)`.
+5. **Thin Liquidity / Holiday Book-Depth Risk (Tier C):** `spy_rel_vol < 0.65` emits `Thin Liquidity Tape`; else `(12,22)..(1,3)` emits `Holiday Week / Book-Depth Risk`.
 
 ---
 
@@ -101,6 +101,13 @@ Returns all active flags in order (or `[("Clean Flow Window", ...)]` if none fir
 | **INV-CC-1** | **Out-of-Order, Duplicate & Z-Score COT Safety:** `parse_cftc_cot_rows` deduplicates dates, sorts descending, handles `oi == 0` (`lev_pct_oi == 0.0`), and computes exact `lev_wow`, `lev_4w`, `lev_4w_pct_oi`, `lev_zscore`, and distortion caveats. | `test_cot_calendar_and_cross_csv_staleness_spec`, `test_v4_tauric_options_walls_vixpiration_cot_staleness_and_provenance` |
 | **INV-CC-2** | **COT Staleness Rejection (`> 14d`):** Rows older than 14 days set `stale = True`, append `STALE` caveat, degrade `cftc_cot` provenance, and are excluded from Scorecard Signal 8 and Regime `es_pct`. | `test_v4_tauric_options_walls_vixpiration_cot_staleness_and_provenance`, `test_v4_scorecard_and_regime_audit_fixes` |
 | **INV-CC-3** | **US-Market vs. HKT Date Alignment:** `us_market_date(2026-12-28 22:35 UTC)` returns `2026-12-28` (EST), NOT `2026-12-29` (HKT); malformed dates in `is_quarterly_roll_date` return `False`. | `test_cot_calendar_and_cross_csv_staleness_spec` |
-| **INV-CC-4** | **Exact `VIXpiration` & Flow Calendar Windows:** `_vix_expiration(2026, 5) == 2026-05-20`, `_vix_expiration(2026, 12) == 2026-12-16`; `VIXpiration Window`, OpEx/Quad Witching, Month/Quarter-End, Buyback Blackout, Thin Liquidity, and `Clean Flow Window` match exact boundaries. | `test_regime_classification_calendar_and_pm_scorecard`, `test_cot_calendar_and_cross_csv_staleness_spec`, `test_v4_tauric_options_walls_vixpiration_cot_staleness_and_provenance` |
+| **INV-CC-4** | **Exact `VIXpiration` & Flow Calendar Windows:** `_vix_expiration(2026, 5) == 2026-05-20`, `_vix_expiration(2026, 12) == 2026-12-16`; `VIXpiration Window`, OpEx/Quad Witching, Month/Quarter-End, Buyback Blackout, Thin Liquidity, and `Clean Flow Window` match exact boundaries. | `test_regime_classification_calendar_and_pm_scorecard`, `test_cot_calendar_and_cross_csv_staleness_spec`, `test_v4_tauric_options_walls_vixpiration_cot_staleness_and_provenance`, `test_v2_calendar_holidays_blackout_and_qtd_rebalance` |
 | **INV-CC-5** | **Cross-CSV Staleness Rejection & Executive Snapshot Veto Parity:** Rows `> 7d` omit numeric fields and surface `DEGRADED`; `orcl_cds >= 250.0` triggers the Executive Snapshot veto banner. | `test_cot_calendar_and_cross_csv_staleness_spec`, `test_v4_scorecard_and_regime_audit_fixes`, `test_v4_tauric_options_walls_vixpiration_cot_staleness_and_provenance` |
 | **INV-CC-6** | **Tauric `MOVE` / `OAS` / `VTS` Parsing & Zero-Key Degradation:** Valid payloads parse cleanly; unset `TAURIC_API_KEY` records `unavailable` with `retryable=False`. | `test_tauric_move_credit_vts_parsers_and_provenance`, `test_v4_tauric_options_walls_vixpiration_cot_staleness_and_provenance` |
+
+---
+
+## Logic v2 Amendment (2027-01)
+- `_us_market_holidays` / `_prev_trading_day` adjust monthly OpEx (e.g., Good Friday -> Thursday), VIXpiration, Quad Witching roll checks, and month-end dates to the prior NYSE trading day.
+- Buyback blackout windows cover `(1,5)–(2,10)` (Q4 10-K; December stays open ~92% per EventVestor), `(3,25)–(4,30)`, `(6,25)–(7,31)`, and `(9,25)–(10,31)`.
+- `compute_mechanical_calendar` accepts optional `spy_qtd_pct` and `tlt_qtd_pct` to classify pension rebalance direction (`SPY − TLT >= +2%` → equity selling / bond buying; `<= -2%` → equity buying / bond selling).

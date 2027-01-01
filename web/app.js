@@ -271,7 +271,7 @@
           regime === 'CROWDED / AIR-POCKET' ||
           regime === 'FRAGILE / TRIGGER CLIFF'
             ? 'pill-neg'
-            : regime === 'ASYMMETRIC LONG'
+            : regime === 'ASYMMETRIC LONG' || regime === 'SYSTEMATIC RE-RISKING'
               ? 'pill-pos'
               : 'pill-neu';
         primaryHtml = `<span>${escapeHtml(s.vix ? `VIX ${s.vix}` : '—')}</span><span class="${pillClass}">${escapeHtml(regime)}</span>`;

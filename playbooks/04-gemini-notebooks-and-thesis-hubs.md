@@ -180,7 +180,7 @@ Deliver 4 concise sections:
 
 ### E. Socratic IC Grill & Thesis-State Loop (`socratic-ic-grill` — Interactive Pre-Trade Gate & Desk Drills)
 
-> **Hard Risk-Guardrail:** **Never** gate a `T+0` Fast De-Risk action (`forced_unwind`, `MECHANICAL FLUSH`, `8-K Item 2.04`, `-2.0% NAV` intraday stop, or `-12%` drawdown circuit breaker) on a Socratic session — execute deterministic de-risk rules immediately. Use this loop strictly for **risk expansion** (`>= 5.0% NAV` adds alongside §C, re-risk upgrades), **Weekly Thesis-Drift Audits** (§B / `-8%` breaker), and **offline desk mastery drills**.
+> **Hard Risk-Guardrail:** **Never** gate a `T+0` Fast De-Risk action (`forced_unwind`, `MECHANICAL FLUSH` — active forced flow in Logic v2, `8-K Item 2.04`, `-2.0% NAV` intraday stop, or `-12%` drawdown circuit breaker) on a Socratic session — execute deterministic de-risk rules immediately. Use this loop strictly for **risk expansion** (`>= 5.0% NAV` adds alongside §C, re-risk upgrades), **Weekly Thesis-Drift Audits** (§B / `-8%` breaker), and **offline desk mastery drills**.
 
 Works immediately in Hong Kong inside **`gemini.google.com` → Skills → Create Skill** (or **Gems**). Unlike §C (a one-shot essay you might skim), this interactive skill interrogates your reasoning **one question at a time** against pasted `/brief/<hub>` data and tracks a persistent, anonymized **`save state` / `resume from:`** block across weeks.
 

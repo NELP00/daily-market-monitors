@@ -123,3 +123,9 @@ Computed when `base_vc_alloc is not None` and `eff_rv_1m > 0` (preferring `spy_o
 | **INV-CTA-5** | **TSMOM Bounds & Non-Equity Exclusion:** `tsmom_score ∈ [-100, +100]`; non-equity rows (`TLT`, `DBMF`) never alter equity composite CTA scores. | `test_cta_shock_spec_directional_cliffs_zero_drift_and_monotonicity`, `test_v4_ohlcv_c2c_rolloff_trapped_shocks_and_risk_parity` |
 | **INV-CTA-6** | **`IWM` Flip Visibility:** `IWM` 50D/200D breaks/reclaims appear in `flips`. | `test_cta_shock_spec_directional_cliffs_zero_drift_and_monotonicity` |
 | **INV-CTA-7** | **OHLCV Fallback Hydration:** `etf_pos_from_ohlcv` produces Finviz-compatible keys (`Price`, `SMA20`, `SMA50`, `Perf Week`, `Perf Month`, `Rel Volume`, `Volatility`). | `test_v4_ohlcv_c2c_rolloff_trapped_shocks_and_risk_parity` |
+
+---
+
+## Logic v2 Amendment (2027-01)
+- `compute_cta_shock_matrix` accepts `ohlcv_map` and simulates a 5-step linear daily price path so 20/50/200-DMAs drift and `tsmom_weighted`/`tsmom_delta` recompute via shared `_compute_tsmom_at`.
+- "Broad CTA Selling / Cliff De-risking" requires `w_delta <= -20`, a major 200D break with `w_delta <= -10`, or a major 50D break with `w_delta <= -15`. Isolated 50D/200D breaks classify as `Moderate CTA Supply (50D/200D break)`.
