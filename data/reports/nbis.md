@@ -1,11 +1,11 @@
-## NBIS Daily Briefing — 2027-01-01 15:38 HKT
+## NBIS Daily Briefing — 2027-01-01 17:41 HKT
 
 **Setup Trend: `DOWNTREND (<50D & <200D)`**
-**PM Sizing Directive: `NO NEW ADDS / MACRO & EVENT VETO`** (Score **-8**, range -12..+7)
-> **Desk Alerts:** **HEAVY SHORT INTEREST (23.6% SI)** — elevated battleground tape · **REAL-RATE HEADWIND (`10Y Real 3.01%`)** · **NEOCLOUD CREDIT OVERHANG (`CRWV CDS 1,153 bp`)** · **SYSTEMIC AI CREDIT CONTAGION / DEFENSIVE DIRECTIVE — quarter-weight cap** · **MACRO FLOWS: `MECHANICAL FLUSH` · PM -5** · LIGHT SESSION VOLUME (`Rel Vol 0.52x`, ~$1.1B/d) — liquid tape, weaker breakout confirmation
-> **Trade Expression:** No new cash adds; if holding core, protective puts / put spreads are cheap (VRP -9.3%) · Pair hedge: ~$150 `SMH` per $100 notional (β=1.60, R²=74%, capped 1.5x)
+**PM Sizing Directive: `NO NEW ADDS / MACRO & EVENT VETO`** (Score **-7**, range -12..+7)
+> **Desk Alerts:** **HEAVY SHORT INTEREST (23.6% SI)** — elevated battleground tape · **REAL-RATE HEADWIND (`10Y Real 3.01%`)** · **NEOCLOUD CREDIT OVERHANG (`CRWV CDS 1,153 bp`)** · **SYSTEMIC AI CREDIT CONTAGION / DEFENSIVE DIRECTIVE — quarter-weight cap** · **MACRO FLOWS: `FRAGILE / TRIGGER CLIFF` · PM 2** · LIGHT SESSION VOLUME (`Rel Vol 0.52x`, ~$1.1B/d) — liquid tape, weaker breakout confirmation
+> **Trade Expression:** No new cash adds; if holding core, protective puts / put spreads are cheap (VRP -9.2%) · Pair hedge: ~$150 `SMH` per $100 notional (β=1.60, R²=74%, capped 1.5x)
 > **Vol-Budget Weight Guide (pre-L1/L2):** W_vol **7.1%** (1σ 1W 14.1%) · Target **0.0%** (0.00x; core hold cap **1.8%**) · Starter ≤**3.5%** · Drift band ±**1.0%**
-> **Hysteresis / Confirmation:** `FAST DE-RISK (T+0)`
+> **Hysteresis / Confirmation:** `CONFIRMED (5 sessions)`
 > **Execution Timing Flags:** LIGHT SESSION VOLUME (`Rel Vol 0.52x`, ~$1.1B/d) — liquid tape, weaker breakout confirmation
 
 ### Price, Valuation, Positioning & Sentiment
@@ -18,16 +18,16 @@
 | **Audited XBRL & Cash Quality** | _20-F FY 2025-12-31_ ⚠️ _(FPI annual lag)_ · Cash **$3.68B** · Debt **$4.13B** (Net Debt **$450M**) · RPO Backlog **$21.33B** · Cust. Prepay **$1.58B** · Lease Oblig $1.11B · OCF **+$385M** (OCF/NI **466%**) · CapEx **$4.07B** (768% rev) · FCF **-$3.68B** (-694.8% mgn) |
 | **XBRL Multi-Q Trajectory** | _(20-F annual)_ · Rev YoY **+479.0%** · Shares YoY **-11.9%** · CapEx/Rev YoY **-115.0 pp** |
 | **Technicals & Perf** | 52W High **$299.86** (-71.34%) · 52W Low $73.52 (+16.89%) · 52W Pos **6%** · vs SMA20 -9.12% / SMA50 -25.02% / SMA200 -52.01% · Perf 1W **-9.83%** · 1M **-17.08%** · YTD **2.67%** |
-| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$94.56** / 50D **$114.62** / 200D **$179.07** · 1σ 1W Move **±$12.14** (±14.1%, RV) · ATR(14) $8.79 (-3.3 ATR vs 50D) · C2C 21D RV **101.9%** (Gap share 0.51x) · VRP **-9.3%** (Options cheap vs RV) |
+| **Execution & Risk Sizing** | Triggers _OHLCV_: 20D **$94.56** / 50D **$114.62** / 200D **$179.07** · 1σ 1W Move **±$12.14** (±14.1%, RV) · ATR(14) $8.79 (-3.3 ATR vs 50D) · C2C 21D RV **101.9%** (Gap share 0.51x) · VRP **-9.2%** (Options cheap vs RV) |
 | **Earnings Calendar** | **2027-02-11** _(in 41d)_ · Est. EPS **-$0.86** · Est. Rev **$1.20B** _(Tauric)_ |
 | **Short Interest** | **23.60%** of float · 57.55M shares · 2.29 days to cover |
 | **Ownership** | Institutional **57.82%** · Insider **16.75%** |
 | **Options Flow** | **123.62K** contracts (2026-12-31) · Put/Call Vol **0.85** |
-| **Options OI & IV** | OI **1.77M** (30d avg 1.91M, 0.93x) · P/C OI **0.96** · 30d IV **92.6%** (IV Rank **22**) |
+| **Options OI & IV** | OI **1.77M** (30d avg 1.91M, 0.93x) · P/C OI **0.96** · 30d IV **92.7%** (IV Rank **22**) |
 | **Tape / Momentum** | RSI(14) **39.83** · Rel Vol **0.52x** (Avg 25.09M) _(light session vol, ~$1.1B/d)_ · 60D β_SMH **1.60** (R² 74%) · β_SPY **4.11** (R² 54%) · Idio 1D **+0.2%** (+0.1σ vs `SMH` / 5D +0.1%) · Finviz β 5.05 |
 | **Analyst Consensus** | **16 Buy** (4 SB / 12 B) / 7 Hold / 1 Sell (22 analysts · `BUY`) · Mean Target **$218.27** (**+154.0%**) (Med $219.00 · Range $84.00–$380.00) · Fwd EPS **-$2.91** (TTM -$0.28) _(Tauric)_ |
 | **Insider Sentiment** | MSPR **-100.0** · Net -8,710 shares (2026-12) · 90D Form 4: 7 sales (1 discr, ~$122M, 0.22% float, max 52% of stake) / 1 buyer |
-| **Headline Sentiment** | **Mixed / Neutral** (2 bullish / 8 neutral / 2 bearish) · Tauric Digest: 1+ / 6− |
+| **Headline Sentiment** | **Slightly Bullish** (3 bullish / 6 neutral / 2 bearish) · Tauric Digest: 1+ / 6− |
 
 ### Institutional Relative Value & Macro Read-Across
 | Ticker | Price | 1W / 1M / YTD | Mkt Cap | EV/Sales | Fwd P/E | P/B | Sales Q/Q | GM | Debt/Eq | Short Flt |
@@ -44,7 +44,7 @@
 - **AI Inference Token Economics (Ornn OTPI, 2027-01-01):** Closed **$0.6124** vs Open **$0.0400/Mtok** (**15.3x** frontier moat)
 - **Neocloud Financing / Credit Overhang (2026-12-31):** CRWV 5Y CDS **1,153.3 bp** [ELEVATED (1,000–1,300 bp)] (-1.1 bp WoW) / 5Y Bond G-Spread 1,048.9 bp · ORCL 5Y CDS **364.4 bp** (+7.9 bp WoW) · Hyperscaler 5Y Bond Avg **57.9 bp** · US HY CCC OAS **1,344 bp** [DISTRESSED]
 - **Rates & Discount-Rate Backdrop (2026-12-31):** 10Y UST **5.21%** (+17 bp WoW) (Real **3.01%** +14bp / BE 2.20%) · Regime `REAL-RATE SHOCK (5%+ UST)`
-- **Systematic Positioning Gate (2026-12-31):** Regime **`MECHANICAL FLUSH`** · VIX **17.69** · SKEW **148.20** · CTA **-38/100** · PM **-5** (`DEFENSIVE / HEDGED — TRIM HIGH-BETA GROSS, TIGHT NET, OWN CHEAP INDEX PUTS`) · MOVE **88.64**
+- **Systematic Positioning Gate (2026-12-31):** Regime **`FRAGILE / TRIGGER CLIFF`** · VIX **17.69** · SKEW **148.20** · CTA **-38/100** · PM **2** (`CONSTRUCTIVE — HOLD CORE GROSS, ADD ON 20D PULLBACKS`) · MOVE **88.64**
 
 ### Tauric AI Daily Digest & Thesis
 > **Tauric Research Stance:** ⚪ `NEGATIVE` _(prepared 2026-12-31)_
@@ -105,12 +105,13 @@
 - **`4`** (2026-10-13) — [Boroditsky Marc (Chief Revenue Officer) exercised 14,000 shares; sold 7,000 shares @ $211.23 (~$1,478,610) (holds 0 Class A + 336,000 derivative/Up-C units after) [10b5-1]](https://www.sec.gov/Archives/edgar/data/1513845/000151384526000128/0001513845-26-000128-index.html)
 - **`4`** (2026-10-06) — [Nave Ophir (COO) sold 500,000 shares @ $235.53 (~$117,765,468) (holds 454,685 shares after) [10b5-1]](https://www.sec.gov/Archives/edgar/data/1513845/000151384526000126/0001513845-26-000126-index.html)
 
-### News & Catalysts (Last 36h — 12 items)
+### News & Catalysts (Last 36h — 11 items)
 
 **Flagged Catalyst Headlines:**
 - `[CONTRACTS]` [Sharon AI Landed a $920 Million Deal and Oaktree Money. Why Is the Stock Down?](https://finnhub.io/api/news?id=df93d328fd2ead4413613b3c5f398b2f89e4698d933204fd08a32b8454468292) — _Yahoo_ (Dec 31 23:57 HKT)
 
 **Other Recent Headlines:**
+- [Nebius Group (NASDAQ: NBIS) Faces A Multi-Billion Dollar Funding Gap As Its 2027 Spending Plan Dwarfs Its Market Cap - Foreign Policy Journal](https://news.google.com/rss/articles/CBMi9AFBVV95cUxPTnppVTZMcFRzeWZHRkJ2S2ZGc1JoSW1zelczSjJqcEx5Wl9nWWxnU3VaVHYtckQtUjJTa01JTnI1RjlGVnFuWXIzU0I1cDRwVFhuMXI5aVdwVlU1SndYSURPLTMtMVo0M1VnRi1jRU1QYjZ0Ymczb1pGblpnejBBN0VaVUJyUTNhUVdPS1FoelkxZWxFdUdsbVA2eUQ1N2o0ajJEdXRVT0doRGg3UFBrclFUZTVwWUVLRlhUTVRiZmM1a1VhNHlKejZmOVVEUEhNUDJNZjQ1a1I5MkVlbm43UGtBME9DbDZxeFJSc1BKMTRYWGlN?oc=5) — _Foreign Policy Journal_ (Jan 01 17:24 HKT)
 - [Nebius Group (NASDAQ:NBIS) Stock Price Down 2.6% - Time to Sell? - MarketBeat](https://news.google.com/rss/articles/CBMiuAFBVV95cUxOSjkxM2hqdjJlYmd5Yy1oLWJiMDhUNzBIWlBuNTBBS0ZLVmtnME1XMEVVWE53YUpMMnRLM0RHOHlzaGZtckQtYV9BbzNGSmo1eTFicTRWTGp6YVBmOXVVY0RFS252Um5OUU9VMktGT1dVREY3b25JdmgyN3ptU2JpUWRTMEowZUJHMXFHV1BLcDVuWXdaZmU4a213eTZ6cjBNY2lKd2FlZDk2Z05ycnFFVHNrbWR5bk1q?oc=5) — _MarketBeat_ (Jan 01 06:33 HKT)
 - [Nebius Group stock falls over 3% as price stays below key moving averages - Traders Union](https://news.google.com/rss/articles/CBMikgFBVV95cUxPX2ZjeFhOQjY4dXl1ZjdPQUZMN3F1WjUtdGN1aTR0TnlOT3FhV2dMY0x6aHNadWVCTVZkT3drOEs3TVRYRXZuZ29XeHZvanItRzV3RWd2WHlWMTVUZzBneW1ocEFsZVpUMFp1UlY1V3IteGY1WXVhSHJ4NzhnMzdvdFpGZER3UDFBYXVWVkt6c2Z0QQ?oc=5) — _Traders Union_ (Jan 01 03:17 HKT)
 - [Nebius Group CDR (CAD Hedged) (TSX: NBIS) Share Price, NBIS Stock News, NBIS Share Price & Updates - Kalkine](https://news.google.com/rss/articles/CBMiUkFVX3lxTE9UWm9fQl8tSVNVQTVvNEpncXFvcWFtZ0tBbnMwd2labFhVWEROaHJ3dm4wOEE3dlFPRGJSLXF0bjZ3eGZ1YkFrUWdETWZkaks4V2c?oc=5) — _Kalkine_ (Jan 01 02:41 HKT)
@@ -118,7 +119,6 @@
 - [Leopold Aschenbrenner Sold Every Nebius Share but Held $333 Million in Call Options at Sept. 30. It’s Down 63% Since](https://finnhub.io/api/news?id=3ac13a39944c6247c284c4e3cfa7208e0e67f776930b5ba3a652aa3f05bb6810) — _Yahoo_ (Dec 31 21:07 HKT)
 - [FOMC Minutes Reveal Much About Where One Should Invest In The 2027 AI Economy](https://finnhub.io/api/news?id=43c360e5a0e11b8c3fe997e09fc712bbe77a5bf205b36399402674d6a5ac9a3a) — _SeekingAlpha_ (Dec 31 17:50 HKT)
 - [AI Infrastructure Outlook 2027: Power And Cost Of Capital](https://finnhub.io/api/news?id=95ceb056b729ab21ab78fbcdb3a8672788c8f42545b29f722d91b7910ed52be0) — _SeekingAlpha_ (Dec 31 15:30 HKT)
-- [Nebius: A Low-Risk, High-Reward Neocloud Play For 2027 - Seeking Alpha](https://news.google.com/rss/articles/CBMimAFBVV95cUxOY3k5b3NTaW1XRDRiUTVRa1Jyc3ZiZmNGeTA0QWFmQWx1VG5ja2cwb3UwemxHaVFEdlBYTjc4NThYbXRrZENsNGtlX3ZVYzZnNk40ajBjTzBLZ3ZPbVNRMm1ydXMwOGpKSk1QUTkwdkNlVUxKY2xpQ3lvRUNyb2ZSNk5YQzhwZ1k5NWhULU9rSTEtMDFqSmpCOA?oc=5) — _Seeking Alpha_ (Dec 31 12:43 HKT)
 
 ### Feed Provenance & Health
 | Feed | Status | As Of | Detail / Reason | Retryable |

@@ -1,8 +1,7 @@
-## Cybersecurity Theme Daily Briefing — 2027-01-01 15:38 HKT
+## Cybersecurity Theme Daily Briefing — 2027-01-01 17:41 HKT
 
 **Theme Regime: `PARABOLIC / CROWDED BREAKOUT`**
 > **Desk Stance:** Powerful institutional rotation into Cyber as an AI-proof software shelter, but short-term stretch is extreme (`CIBR` +21.2% 1M) while 10Y Real Yield sits at **3.01%** (100% of names above 50-DMA; median name -13.3% vs. consensus target). Avoid chasing extended breakouts; stage entries on 20-DMA pullbacks or pair **Long Cyber Platform Leaders vs. Short Legacy SaaS (`IGV`)**.
->
 > **PM Sizing Call: `NEUTRAL / NO NEW GROSS — TRIM EXTENDED`** (Scorecard **+0** of ±14) · Add zone `CIBR` ≤ **$113.58** (20-DMA) · Risk-off trigger close < **$104.43** (50-DMA) · 1σ week ≈ ±$5.14 (4.2%)
 > **Hysteresis / Confirmation:** `FAST DE-RISK (T+0)`
 
@@ -14,9 +13,9 @@
 | **Fundamentals & Sell-Side** | Med Sales Growth **20.5%** · Med FCF Mgn **25.1%** · Med Rule of 40 **43** · Med vs Target **-13.3%** (12/14 above target) · Fwd EPS revisions: _building history_ | **Price running ahead of sell-side — rerating, not estimate-driven** |
 | **Breadth & Extension** | **100%** > 50-DMA · **100%** > 200-DMA · 50% RSI≥70 · 1M dispersion σ **18.0pp** · `CIBR` **+17.6%** vs 50-DMA | **Broad, stretched advance — adds only on pullbacks** |
 | **CISA KEV Threat Velocity** | **30D: 73** (7D: 16) vs. 12M Avg **33.2/mo** (**2.23x** raw · **1.99x** batch-adj) · Fresh 58 / Backlog 15 · Edge 11 · Ransomware: 1 | **Elevated exploitation wave — CISO budget & IR tailwind (lagging)** |
-| **Ransomware Leak-Site Victims** | **1653** posted 30D (7D: 275) vs. 12M Avg **959/mo** (**1.75x**) · US share 39% | **Extortion volume surging — MDR / IR / backup demand tailwind** |
+| **Ransomware Leak-Site Victims** | **1654** posted 30D (7D: 276) vs. 12M Avg **959/mo** (**1.75x**) · US share 39% | **Extortion volume surging — MDR / IR / backup demand tailwind** |
 | **SEC 8-K Item 1.05 Breaches** | **3** material public-company breach filing(s) (30D) · 90D: 4 · Item 8.01 voluntary cyber: 3 (30D) | Alphabet Inc., INTERNATIONAL BANCSHAR, AGCO CORP /DE |
-| **Macro & Positioning** | 10Y Real **3.01%** (+0.06pp 4W) · Positioning `MECHANICAL FLUSH` | **Macro veto on adding long-duration beta** |
+| **Macro & Positioning** | 10Y Real **3.01%** (+0.06pp 4W) · Positioning `FRAGILE / TRIGGER CLIFF` | **Macro veto on adding long-duration beta** |
 | **Data Quality & Calendar** | Coverage **14/14** names | Clean |
 
 ![Cybersecurity Threat Velocity & Theme Strength](https://raw.githubusercontent.com/NELP00/daily-market-monitors/main/data/cybersecurity-trend.svg)
@@ -32,7 +31,7 @@
 | **Extension / Crowding** | `CIBR` +17.6% vs 50-DMA · Med RSI 68 · 50% RSI≥70 | 🔴 **-2** | Mean-reversion risk on adds |
 | **Threat Demand (lagging)** | KEV batch-adj 1.99x · Ransomware victims 1.75x | 🟢 **+1** | Budget tailwind, 1-3Q lag; low weight |
 | **Estimate Revisions (proxy)** | Building history (needs ≥28D of comps snapshots) | ⚪ **+0** | Revisions drive multiple sustainability |
-| **Macro Discount Rate & Positioning** | 10Y Real 3.01% (+0.06pp 4W) · Positioning `MECHANICAL FLUSH` | 🔴 **-2** | Long-duration equity sensitivity / macro veto |
+| **Macro Discount Rate & Positioning** | 10Y Real 3.01% (+0.06pp 4W) · Positioning `FRAGILE / TRIGGER CLIFF` | 🔴 **-2** | Long-duration equity sensitivity / macro veto |
 | **Net** | **`NEUTRAL / NO NEW GROSS — TRIM EXTENDED`** | **+0** | ≥+5 press · +2..+4 hold/add dips · −1..+1 no new gross · ≤−2 de-gross |
 
 ### 1. Theme ETF Benchmarks vs. Broad Software (`IGV`) & Tech (`QQQ`)
@@ -81,7 +80,7 @@ _Notes: Sales Gr = latest quarter YoY (Finviz `Sales Q/Q`). FCF Mgn = P/S ÷ P/F
   - `2026-12-30` **`CVE-2026-107105`** — Trellix Trellix HX Console: Trellix HX Console Authentication Bypass Using an Alternate Path or Channel Vulnerability
   - `2026-12-30` **`CVE-2026-149566`** — Broadcom VMware vCenter: Broadcom VMware vCenter OS Command Injection Vulnerability
   - `2026-12-30` **`CVE-2026-13403`** — Trellix Trellix HX Console: Trellix HX Console Server-Side Request Forgery Vulnerability
-- **Ransomware Leak-Site Postings (ransomware.live):** **1653** victims posted in 30D (**275** in 7D) vs. **959/mo** over 12 completed months → **1.75x**; US share **39%**. Top groups: **thegentlemen** (204), **N0n** (159), **2027 Dataleaks** (147), **qilin** (94). Top sectors: Professional Services (239), Healthcare (237), Manufacturing (185), Retail & E-Commerce (165).
+- **Ransomware Leak-Site Postings (ransomware.live):** **1654** victims posted in 30D (**276** in 7D) vs. **959/mo** over 12 completed months → **1.75x**; US share **39%**. Top groups: **thegentlemen** (204), **N0n** (159), **2027 Dataleaks** (147), **qilin** (94). Top sectors: Professional Services (239), Healthcare (237), Manufacturing (185), Retail & E-Commerce (165).
 - **SEC Form 8-K Item 1.05 Material Cyber Incidents — 30D: 3 · 90D: 4 (incl. 8-K/A updates):**
   - `2026-12-29` [Alphabet Inc.  (GOOG, GOOGL, GOOGM, GOOGN)](https://www.sec.gov/Archives/edgar/data/1652044/000165204426000091/0001652044-26-000091-index.htm) — `8-K` Item 1.05
   - `2026-12-08` [INTERNATIONAL BANCSHARES CORP  (IBOC)](https://www.sec.gov/Archives/edgar/data/315709/000110465926135614/0001104659-26-135614-index.htm) — `8-K` Item 1.05

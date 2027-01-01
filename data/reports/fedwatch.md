@@ -1,42 +1,41 @@
-## FedWatch & US Rates Daily Briefing — 2027-01-01 15:38 HKT
+## FedWatch & US Rates Daily Briefing — 2027-01-01 17:41 HKT
 
 **Rates Regime: `REAL-RATE SHOCK (5%+ UST)`**
 > **Desk Stance:** 10Y nominal >= 5.0% and/or 10Y real yield >= 2.50% creates acute discount-rate compression on long-duration AI (`NBIS`, `BE`) and freezes `RKT` mortgage refis; wait for real yields to roll over before pressing duration.
-> **Venue Divergence Alert:** Kalshi vs. Polymarket diverge on Jun 2027 — verify against SOFR/OIS curve before sizing rate bets.
 
 ### Executive Rates & Liquidity Snapshot
 | Pillar | Live Signal | Institutional Read |
 | :--- | :--- | :--- |
-| **Policy & Terminal Path** | EFFR **4.14%** (Target **4.00%–4.25%**) · Kalshi Peak **4.71%** (+57 bps by Jun 2027) | 2Y UST (4.98%) prices **+27 bps** vs. Kalshi peak (bond market more hawkish / term premium) |
+| **Policy & Terminal Path** | EFFR **4.14%** (Target **4.00%–4.25%**) · Kalshi Peak **4.70%** (+56 bps by Jun 2027) | 2Y UST (4.98%) prices **+28 bps** vs. Kalshi peak (bond market more hawkish / term premium) |
 | **10Y Decomposition** | Nominal **5.21%** = Real **3.01%** + BE **2.20%** · 5Y5Y Fwd **2.18%** | **Real-yield / term-premium driven** (inflation anchored) |
 | **Curve Shape & Regime** | 2s10s **+23 bps** · 3M10Y **+75 bps** · 5s30s **+55 bps** | 1M: **Parallel Bear Selloff** (1W: Bear Steepener (Term-Premium / Fiscal Selloff)) |
 | **NY Fed Funding Plumbing** | SOFR **4.20%** (+6 bps vs EFFR), p99 4.29% · ON RRP **$22.28B** | Mild quarter/year-end repo pressure · **RRP buffer drained (<$50B)** — issuance drains bank reserves directly |
 | **Rates Volatility (`ICE BofA MOVE`)** | MOVE **88.64** (+1.8 1W, -5.7 1M, P19 60D) _(as of 2026-12-30)_ | Moderate rates volatility (`MOVE 85–100`) — manageable MBS spread backdrop |
-| **Macro Event Odds (`Kalshi`)** | 2027 Recession **28.5%** · CPI YoY **3.27%** (Dec 2026) · NFP **+84k** (Dec 2026) · U-3 **3.99%** | Recession tail contained (`<35%`) · Sticky inflation (`P(>3%)=100%`) |
+| **Macro Event Odds (`Kalshi`)** | 2027 Recession **26.5%** · CPI YoY **3.27%** (Dec 2026) · NFP **+84k** (Dec 2026) · U-3 **3.98%** | Recession tail contained (`<35%`) · Sticky inflation (`P(>3%)=100%`) |
 
 ![US Treasury Nominal, Real Yield & Breakeven Trend](https://raw.githubusercontent.com/NELP00/daily-market-monitors/main/data/fedwatch-trend.svg)
 
 ### 1. FOMC Meeting Rate Probabilities _(Kalshi CFTC-Regulated Exchange + Polymarket Cross-Check)_
 | Meeting | Cut >25bp | Cut 25bp | Hold | Hike 25bp | Hike >25bp | Base Case | Cum. Move (Implied) | Book Liquidity | Polymarket Cross-Check |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- | ---: | :--- | :--- |
-| **Jan 2027** | 0.5% | 0.5% | 8.5% | 89.1% | 1.5% | **Hike 25bp (89%)** | +23 bps (4.37%) | Liquid (5315k OI) | Hike 25bp (91%) · $33.9M vol (+1.8pp) |
-| **Mar 2027** | 0.5% | 2.4% | 24.0% | 71.6% | 1.4% | **Hike 25bp (72%)** | +40 bps (4.54%) | Liquid (279k OI) | Hike 25bp (72%) · $1.9M vol (+0.4pp) |
-| **Apr 2027** | 3.0% | 7.5% | 48.3% | 39.8% | 1.5% | **Hold (48%)** | +48 bps (4.62%) | Liquid (292k OI) | Hold (47%) · $542k vol (-1.5pp) |
-| **Jun 2027** | 2.0% | 6.5% | 46.2% | 44.7% | 0.5% | **Hold (46%)** | +57 bps (4.71%) | Mod (41k OI) | ⚠️ Hike 25bp (46%) · $289k vol (-1.0pp) |
+| **Jan 2027** | 0.5% | 0.5% | 8.4% | 89.2% | 1.5% | **Hike 25bp (89%)** | +23 bps (4.37%) | Liquid (5355k OI) | Hike 25bp (91%) · $33.9M vol (+1.7pp) |
+| **Mar 2027** | 0.5% | 2.4% | 24.6% | 71.0% | 1.4% | **Hike 25bp (71%)** | +40 bps (4.54%) | Liquid (279k OI) | Hike 25bp (71%) · $1.9M vol (+0.3pp) |
+| **Apr 2027** | 3.0% | 7.5% | 48.3% | 39.8% | 1.5% | **Hold (48%)** | +48 bps (4.62%) | Liquid (292k OI) | Hold (47%) · $542k vol (-1.6pp) |
+| **Jun 2027** | 2.0% | 6.5% | 46.7% | 44.2% | 0.5% | **Hold (47%)** | +56 bps (4.70%) | Mod (41k OI) | Hold (46%) · $289k vol (-0.6pp) |
 | **Jul 2027** | 2.9% | 13.5% | 78.7% | 4.3% | 0.5% | **Hold (79%)** | +53 bps (4.67%) | Mod (176k OI) | — |
 | **Sep 2027** | 1.0% | 15.4% | 77.9% | 5.3% | 0.5% | **Hold (78%)** | +50 bps (4.64%) | Mod (49k OI) | — |
 | **Oct 2027** | 1.0% | 4.5% | 92.4% | 1.5% | 0.5% | **Hold (92%)** | +49 bps (4.63%) | Liquid (189k OI) | — |
 | **Dec 2027** | 1.0% | 6.3% | 90.2% | 2.0% | 0.5% | **Hold (90%)** | +48 bps (4.62%) | Liquid (124k OI) | — |
-> ⚠️ **Cross-Venue Divergence (Kalshi vs. Polymarket):** **Jun 2027**: Kalshi Hold (46%) vs. Polymarket Hike 25bp (46%) (-1.0pp, +1.1 bps exp, $289k vol)
+> **Cross-Venue Check (Kalshi vs. Polymarket):** Aligned across 4 overlapping meeting(s) — next meeting **Jan 2027** delta +1.7pp (+0.4 bps exp, Polymarket $33.9M vol).
 
 #### Macro Event & Recession Expectations _(Kalshi CFTC-Regulated Exchange)_
 | Indicator | Horizon / Release | Implied Signal | IQR / Key Tail | Book Liquidity |
 | :--- | :--- | :--- | :--- | :--- |
-| **2027 US Recession (NBER)** | KXRECSSNBER-27 _(exp 2028-01-31)_ | **28.5%** | Liquid — active in rates regime (`>=45%` recessionary cuts, `>=35%` blocks Goldilocks) | Liquid (544k OI) |
-| **CPI YoY (`KXCPIYOY`)** | Dec 2026 _(2027-01-13)_ | **3.27%** median | IQR 3.21% to 3.34% · P(>3.0%): **99.5%** | Liquid (696k OI) |
+| **2027 US Recession (NBER)** | KXRECSSNBER-27 _(exp 2028-01-31)_ | **26.5%** | Liquid — active in rates regime (`>=45%` recessionary cuts, `>=35%` blocks Goldilocks) | Liquid (547k OI) |
+| **CPI YoY (`KXCPIYOY`)** | Dec 2026 _(2027-01-13)_ | **3.27%** median | IQR 3.21% to 3.34% · P(>3.0%): **99.5%** | Liquid (697k OI) |
 | **CPI MoM (`KXCPI`)** | Dec 2026 _(2027-01-13)_ | **-0.10%** median | IQR -0.17% to -0.04% · P(>0.3%): **0.5%** | Liquid (407k OI) |
 | **Nonfarm Payrolls (`KXPAYROLLS`)** | Dec 2026 _(2027-01-08)_ | **+84k** median | IQR +24k to +131k · P(<=0): **14.5%** | Mod (30k OI) |
-| **Unemployment U-3 (`KXU3`)** | Dec 2026 _(2027-01-08)_ | **3.99%** median | IQR 3.92% to 4.05% · P(>4.5%): **2.6%** | Mod (27k OI) · 4¢ spd |
+| **Unemployment U-3 (`KXU3`)** | Dec 2026 _(2027-01-08)_ | **3.98%** median | IQR 3.92% to 4.05% · P(>4.5%): **2.6%** | Mod (27k OI) · 5¢ spd |
 
 ### 2. US Treasury Nominal, Real (TIPS) & Breakeven Curve _(as of 12/31/2026)_
 | Tenor | Yield | 1-Week Change | 1-Month Change | Real Yield (TIPS) | Breakeven Inflation |
@@ -63,7 +62,7 @@
 | **`BE`** | Bloom Energy | $205.54 | -5.50% | **-9.54%** | 136.55% | -10.47% | 55.9% | High-duration multiple headwind (`10Y Real 3.01%`) |
 
 ### 4. Top Fed & Rates Headlines (Last 7 Days)
-- [Long-Term Treasury Yields Spike, 20-Year Treasury Yield to 5.62%, 10-Year to 5.21%. Makes for a Peculiar Setup for 2027 - Wolf Street](https://news.google.com/rss/articles/CBMi1AFBVV95cUxOeDktUTBqbnpXZDdaekQ5cHBhanVUUmtoOFdlTERHelhzaTBvS3J6Q0hydWl3ckZhQWpGbEdTc3loZ3ZNS1prVndEUWhXLTJSSXFXcnVDdDhKb1NfS3JBOVpwWHJwb3kwTmRqLVNPSUhGTmRhbkJLMEw5Uk1xREVLZW5WR1FHZUcwV2d1cGRzajdtVG1Hek9Cc2ZQRGJHMmMzSnpoNk5oVk1kMVN5MXhmQVZZSUdxd3hicXFoenNIQzd2U09TY0ZJdDFNMTEyMXRuX3N6NQ?oc=5) — _Wolf Street_ (Jan 01 09:40 HKT)
+- [Long-Term Treasury Yields Spike, 20-Year Treasury Yield To 5.62%, 10-Year To 5.21% - Seeking Alpha](https://news.google.com/rss/articles/CBMi_gFBVV95cUxOTW9Ld00xd3R5d1dncEMyR0lPOVR3VmhhdElKS1FhM3o3WnV6cGNKeV8zQVRRMy1hQnh5YUJDRFdFdG5GR3h4Q0hmV1VPbTA2a2dmNFRTakktQ21BRW9Ha182VG5RZzF1RWx1aWhlalFfNW1Ud3ROdVk4X01Nc2pUdkhwQ1NCMHlYN2xUQlVOXzRTTXFkYTB2TTh4OFpGM2ttaUxtZlhuNWpPcnNfZlFuN25iYk5tODNGRm8xemhwSkRNenM5bl9LcjVrckFBNXRUeThmdXY2TVExRVRXbFo0dDczNmZVakhSNkZUX2tQYVMyQ2NqaG92aTFVUm9Cdw?oc=5) — _Seeking Alpha_ (Jan 01 15:40 HKT)
 - [Wall St Week Ahead Jobs data could provide early 2027 jolt for US stocks - Reuters](https://news.google.com/rss/articles/CBMiswFBVV95cUxPMmpyeWYySHl6UF9hNk5WZ2NZRktPLUtuQTZ0R0wycmxMSFY1c25KNmctUkFwMnE3eFBVd1pLQ1czZURyaDFsQWNWendEY19ndHRGVmh0THBSaDBYMmhQTjEzalVRaDZCUUI3YU8xcmZ0QVV3dkdWQ2V1RUZiNEZ3RFhBZ05ZejJrTVY4U3VDMmpaT1Jnd0dWNnNGX3lMdGFneWZmdUdpcVRLSkdrMndXeGJkTQ?oc=5) — _Reuters_ (Jan 01 05:55 HKT)
 - [Fed injects $20.5 billion in repo facility ahead of year-end - Reuters](https://news.google.com/rss/articles/CBMiowFBVV95cUxPVjBjLVhrX25acHhxdU0wRlNNNzIzNXh0elhtemFzZjVLQUIwaUw2NDVBZGo2YmVpQ1NINW13OWE0SnVfc1BKNzJWUWJkSmlSc1o2cnc2UVp5bk82Yk1nOTlMRlNIY3R3Y1NMNG1MQ0QyT01lN2RVTnNCZEFMYlVFdGpzVXAya1BFbWdtTTI4dTY5REVRRExJcnRQTWR2WnpZYTRN?oc=5) — _Reuters_ (Jan 01 04:06 HKT)
 - [Mortgage Rates May Rise as 10-Year Treasury Yield Rises to 5.15% | Today, December 31, 2026 - The Mortgage Reports](https://news.google.com/rss/articles/CBMikAFBVV95cUxObDBVaFlleDhfOHlBaXU0SDRZUUl6YkdNU3pEUWhHbnlJdGxnYlJ4S1pFM2gyWlFvYjFMQ1ozcVVqbzVvRkRjSTlYZnZrLTdQT2o2WHpkM1NxVTdYaGg1Znc2R3AzMGNkVERDLVROaWk4dXpBbGxoVjJ1UHgxWm9UOEduU2lFOUt2bzEzSjFlQjE?oc=5) — _The Mortgage Reports_ (Jan 01 03:08 HKT)

@@ -1,4 +1,4 @@
-## AI Credit Stress Daily Monitor — 2027-01-01 15:38 HKT
+## AI Credit Stress Daily Monitor — 2027-01-01 17:41 HKT
 
 > **Stress Regime: `ELEVATED (WIDENING)`** — Spreads remain elevated (ORCL 300–400 bp / CRWV 1,000–1,300 bp) and are actively widening WoW — caution on adding leveraged AI beta (`NBIS`, `BE`). **Idiosyncratic AI Premium:** `ORCL − Ford` **+191.4 bp** (vs. non-AI BBB-/BB+ 173.0 bp) · `CRWV − ORCL` **+788.9 bp** · `OBDC − ARCC` **+50.5 bp**.
 
@@ -175,7 +175,7 @@ _`⚠️` marks raw prints flagged as odd-lot spikes; `Hyperscaler Avg` averages
 
 ### Cross-Monitor Macro & Collateral Backdrop
 
-- **All-In Funding Rate Decomposition (2026-12-31):** 5Y UST **5.04%** (+18.0 bp 1W) · 10Y UST **5.21%** (+17.0 bp 1W) · 10Y Real **3.01%** · MOVE **88.64** (+3.60 1W) · Regime `REAL-RATE SHOCK (5%+ UST)` · Recession Odds **28.5%** · NFP **+84k** · ⚠️ **REAL-RATE REFI SQUEEZE**
+- **All-In Funding Rate Decomposition (2026-12-31):** 5Y UST **5.04%** (+18.0 bp 1W) · 10Y UST **5.21%** (+17.0 bp 1W) · 10Y Real **3.01%** · MOVE **88.64** (+3.60 1W) · Regime `REAL-RATE SHOCK (5%+ UST)` · Recession Odds **26.5%** · NFP **+84k** · ⚠️ **REAL-RATE REFI SQUEEZE**
 - **Neocloud GPU Collateral Coverage (2027-01-01):** Settle B200 **$6.36/hr** (-3.3% settle) · Settle H100 **$3.21/hr** (+0.3% settle) · CRWV H100 **$8.07** (+151% vs settle) · Unit economics stable — spread moves reflect balance-sheet/hedging rather than GPU-rate collapse
 
 ### Portfolio Read-Across (`NBIS`, `EROC`, `BE`)
@@ -240,4 +240,4 @@ _`⚠️` marks raw prints flagged as odd-lot spikes; `Hyperscaler Avg` averages
 - **Active Optional Enrichment (`TAURIC_API_KEY`):** This run includes broad US Corporate OAS (`AAA`–`CCC`) & `CRWV`/`ORCL` issuer risk radars via Tauric API; private SPV pricing, executable CDS bid/ask, and uncapped institutional TRACE prints still require Markit/Bloomberg/PitchBook LCD.
 
 ---
-_Generated at 2027-01-01 07:38 UTC · Sources: [Gloom Data](https://gloom.sh/credit/oracle-cds) (5Y CDS: ORCL, CRWV, F, META, GOOG, AMZN, MSFT, SFTBY, NVDA, AVGO), [FINRA TRACE](https://www.finra.org/finra-data/fixed-income/corp-and-agency) (2Y/3.5Y/5Y/10Y, Conv, Power IPP, DC REIT & BDC cash bonds), [U.S. Treasury](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve) (par yield curve), Finviz (Credit-Equity & Short-Float/SPV/Power tape), [SEC EDGAR](https://www.sec.gov/edgar) (T+0 debt/shelf filings & audited XBRL balance sheets), Local FedWatch/GPU CSVs, Tauric API (optional corporate OAS ladder/history, MOVE & issuer theses), Google News RSS._
+_Generated at 2027-01-01 09:41 UTC · Sources: [Gloom Data](https://gloom.sh/credit/oracle-cds) (5Y CDS: ORCL, CRWV, F, META, GOOG, AMZN, MSFT, SFTBY, NVDA, AVGO), [FINRA TRACE](https://www.finra.org/finra-data/fixed-income/corp-and-agency) (2Y/3.5Y/5Y/10Y, Conv, Power IPP, DC REIT & BDC cash bonds), [U.S. Treasury](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve) (par yield curve), Finviz (Credit-Equity & Short-Float/SPV/Power tape), [SEC EDGAR](https://www.sec.gov/edgar) (T+0 debt/shelf filings & audited XBRL balance sheets), Local FedWatch/GPU CSVs, Tauric API (optional corporate OAS ladder/history, MOVE & issuer theses), Google News RSS._

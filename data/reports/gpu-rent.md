@@ -1,4 +1,4 @@
-## Cloud GPU Rental Pricing Briefing — 2027-01-01 15:38 HKT
+## Cloud GPU Rental Pricing Briefing — 2027-01-01 17:41 HKT
 
 > **Collateral Regime: `IMPAIRED — 0.75x NEOCLOUD HAIRCUT`** — Apply 0.75× `ai_neocloud` sub-cap haircut (worst ~30D drift -18.4% [Ornn OCPI 30D] · worst List→Settle -24.8%; triggers at drift ≤ -8% or List→Settle ≤ -30%).
 
