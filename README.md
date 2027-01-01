@@ -3,6 +3,8 @@
 Automated institutional market briefings for a **low-frequency, long-biased thematic pod** — built with AI coding agents ([`AGENTS.md`](./AGENTS.md)), scheduled via **GitHub Actions** (`06:20 HKT` / `22:20 UTC`), and served at **[daily-market-monitors.cloud.run](https://daily-market-monitors.cloud.run)**.
 
 > **Mandate:** Multi-week to multi-quarter holding horizon using concentrated thematic longs with cash/ETF/options risk overlays (not intraday or tight-stop market-neutral). See the [PM Decision Framework](./docs/specs/pm-decision-framework.md).
+>
+> **Disclaimer:** Automated informational research only — not investment, financial, legal, tax, or accounting advice. Outputs may contain delayed, incomplete, third-party, or AI-generated errors; verify all figures against primary filings before acting.
 
 ---
 
