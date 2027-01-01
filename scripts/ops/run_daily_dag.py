@@ -22,7 +22,7 @@ from scripts.common.tauric.client import format_tauric_run_stats, reset_tauric_r
 from scripts.common.transport.concurrency import run_parallel
 from scripts.ops.github_issues import (
     GitHubIssueTracker,
-    append_step_summary,
+    format_short_issue_comment,
     load_open_issues_map,
     make_cached_issue_resolver,
 )
@@ -340,13 +340,16 @@ def run_macro_monitor(
     try:
         runner(cmd, env=env, check=True)
         digest_path = Path(spec.digest_file)
-        append_step_summary(summary_path, digest_path, lock=p_lock)
+        if summary_path:
+            with p_lock:
+                with open(summary_path, "a", encoding="utf-8") as sf:
+                    sf.write(format_short_issue_comment(spec.monitor_id, digest_path) + "\n")
         issue_num = tracker.resolve_or_create(spec.issue_title, spec.issue_body, env)
         tracker.comment(issue_num, Path(spec.digest_file), env)
         with p_lock:
             publisher(spec.monitor_id, digest_path, issue_number=int(issue_num), repo=repo)
         elapsed = time.monotonic() - t0
-        print(f"Posted {spec.monitor_id} to Issue #{issue_num} ({elapsed:.2f}s)", flush=True)
+        print(f"Posted {spec.monitor_id} summary link to Issue #{issue_num} ({elapsed:.2f}s)", flush=True)
         return MonitorRunResult(spec.monitor_id, wave, True, elapsed, issue_number=issue_num)
     except Exception as exc:
         elapsed = time.monotonic() - t0

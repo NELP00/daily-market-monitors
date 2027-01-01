@@ -10,7 +10,7 @@
 ## 1. Single Purpose
 
 This spec governs **all cross-monitor CSV interfaces** touching `monitor_ai_credit.py`:
-1. **Upstream ingestion** of same-morning [`data/fedwatch-history.csv`](../../../data/fedwatch-history.csv) (`06:25 HKT`) and [`data/gpu-rent-history.csv`](../../../data/gpu-rent-history.csv) (`06:20 HKT`) with row coherence and `<= 7d` staleness TTL.
+1. **Upstream ingestion** of same-morning `data/fedwatch-history.csv` (`06:25 HKT`) and `data/gpu-rent-history.csv` (`06:20 HKT`) (synced via Firestore `ibkr-portfolio-db`) with row coherence and `<= 7d` staleness TTL.
 2. **Analytical decomposition** derived from those upstream links (rates-vs-credit all-in borrowing cost and neocloud GPU collateral revenue coverage).
 3. **Downstream schema guarantees** protecting `monitor_positioning.py` (`06:35 HKT`), `monitor_stock.py` (`06:45 HKT`), and `web/server.js` (`/brief/*` & overview cards).
 

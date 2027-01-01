@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   issues: write
 
 concurrency:
@@ -23,6 +23,12 @@ jobs:
       - name: Setup monitor environment
         uses: ./.github/actions/setup-monitor-env
 
+      - name: Pull prior history CSVs from Firestore
+        uses: ./.github/actions/sync-monitor-firestore
+        with:
+          mode: pull
+          ingest-token: ${{ secrets.MONITOR_INGEST_TOKEN }}
+
       - name: Generate Systematic Flows & Positioning briefing & trend chart
         env:
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
@@ -33,7 +39,7 @@ jobs:
             --history data/positioning-history.csv \
             --chart data/positioning-trend.svg \
             --chart-url "$CHART_URL"
-          cat positioning-digest.md >> "$GITHUB_STEP_SUMMARY"
+          echo "Full briefing synced to https://daily-market-monitors.cloud.run" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post briefing to rolling GitHub Issue & publish report
         uses: ./.github/actions/publish-monitor-issue
@@ -45,8 +51,8 @@ jobs:
           repo: ${{ github.repository }}
           gh-token: ${{ github.token }}
 
-      - name: Commit updated history CSV, SVG trend chart & latest report
-        uses: ./.github/actions/commit-monitor-data
+      - name: Push updated artifacts to Firestore
+        uses: ./.github/actions/sync-monitor-firestore
         with:
-          files: data/positioning-history.csv data/positioning-trend.svg data/reports/
-          commit-message: "Update systematic flows & positioning history, chart & report [skip ci]"
+          mode: push
+          ingest-token: ${{ secrets.MONITOR_INGEST_TOKEN }}

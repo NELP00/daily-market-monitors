@@ -121,7 +121,7 @@ gcloud alpha run domain-mappings create \
 
 | Change Type | Redeploy Required? | Notes |
 | :--- | :--- | :--- |
-| Daily monitor briefings (Stocks, GPU Rent, FedWatch, AI Credit) | **No** | GitHub Actions updates GitHub Issues and `data/*.svg`; `server.js` fetches them live. |
+| Daily monitor briefings (Stocks, GPU Rent, FedWatch, AI Credit) | **No** | GitHub Actions syncs reports, CSVs, and SVGs directly to Firestore (`ibkr-portfolio-db`) via `/internal/sync/ingest`; `server.js` serves them live. |
 | Adding/removing tickers via **+ Manage Tickers** | **No** | Updates `data/watchlist.json` on GitHub and triggers `stocks-daily-monitor.yml`. |
 | Editing Python monitor scripts (`scripts/`) or workflows (`.github/workflows/`) | **No** | Runs entirely on GitHub Actions. |
 | Editing dashboard code (`web/server.js`, `web/app.js`, `web/index.html`, `web/styles.css`) | **Yes** | Run Step 3 (`gcloud alpha run deploy`) from `web/`. |
@@ -130,5 +130,9 @@ gcloud alpha run domain-mappings create \
 
 ## 7. Optional Configuration
 
-- `GITHUB_REPO`: Defaults to `NELP00/daily-market-monitors`. To point at a different public repo, pass `--set-env-vars GITHUB_REPO=owner/repo` on deploy.
+- `DATA_STORE`: Set to `firestore` in production so `web/server.js` reads/writes `monitor_*` collections in Firestore (`ibkr-portfolio-db`) instead of `raw.githubusercontent.com`.
+- `GCP_PROJECT` / `FIRESTORE_DATABASE`: Default to `synthetic-ocean-r3zd3` / `ibkr-portfolio-db`.
+- `MONITOR_INGEST_TOKEN`: Shared bearer token required by `/internal/sync/export` and `/internal/sync/ingest` (must match the `MONITOR_INGEST_TOKEN` GitHub Actions secret).
+- `DASHBOARD_AUTH_USER` / `DASHBOARD_AUTH_PASS`: Optional HTTP Basic Auth gate on all routes except `/health`.
+- `GITHUB_REPO`: Defaults to `NELP00/daily-market-monitors`.
 - Browser-side watchlist management (**+ Manage Tickers**) uses a GitHub Fine-Grained Personal Access Token stored only in your browser's `localStorage` (sent per-request via `X-GitHub-Token`, never stored on the server).

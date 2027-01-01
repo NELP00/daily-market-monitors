@@ -468,7 +468,10 @@ class TestCommonHelpers(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertEqual(calls[0][:4], ["gh", "issue", "comment", "42"])
             self.assertEqual(publish_calls, [("nbis", digest_path, 42, "NELP00/daily-market-monitors")])
-            self.assertEqual(summary.read_text(encoding="utf-8"), "digest body\n")
+            summary_txt = summary.read_text(encoding="utf-8")
+            self.assertIn("**Daily Monitor Updated — NBIS**", summary_txt)
+            self.assertIn("https://daily-market-monitors.cloud.run", summary_txt)
+            self.assertNotIn("digest body", summary_txt)
 
             def failing_monitor(item: dict[str, object], *, out_file: str, history_csv: str, env: dict[str, str]) -> str:
                 raise RuntimeError("monitor failed")
@@ -673,7 +676,7 @@ class TestCommonHelpers(unittest.TestCase):
             self.assertEqual(len(published), 5)
             self.assertNotIn(("ai-credit", 8), published)
             self.assertIn(("stocks:nbis", 11) if False else ("nbis", 11), published)
-            self.assertTrue(summary.read_text(encoding="utf-8").count("digest") == 5)
+            self.assertEqual(summary.read_text(encoding="utf-8").count("Daily Monitor Updated"), 5)
 
             with mock.patch("scripts.ops.run_daily_dag.run_dag", return_value=results):
                 self.assertEqual(dag_main(["--only", "all"]), 1)

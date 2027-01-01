@@ -119,8 +119,17 @@ def _approved_runtime_imports(root: Path) -> tuple[set[str], list[Finding]]:
 
 
 def _check_workflow_hygiene(root: Path, wf: Path, text: str) -> list[Finding]:
-    """Validate [skip ci], push retry loop (inline or via commit-monitor-data), and uv-only policy."""
+    """Validate sync/commit action hygiene and uv-only policy."""
     findings: list[Finding] = []
+    if "pip install" in text:
+        findings.append((FAIL, f"{wf.name}: raw `pip install` violates the locked uv dependency policy"))
+
+    if "./.github/actions/sync-monitor-firestore" in text:
+        sync_action = root / ".github" / "actions" / "sync-monitor-firestore" / "action.yml"
+        if not sync_action.exists():
+            findings.append((FAIL, f"{wf.name}: references missing sync-monitor-firestore composite action"))
+        return findings
+
     target_label, target_text, check_push_only_if_present = wf.name, text, True
     if "./.github/actions/commit-monitor-data" in text:
         action_path = root / ".github" / "actions" / "commit-monitor-data" / "action.yml"
@@ -141,8 +150,6 @@ def _check_workflow_hygiene(root: Path, wf: Path, text: str) -> list[Finding]:
             r"for\s+attempt\s+in\b", target_text
         ):
             findings.append((FAIL, f"{target_label}: `git push` has no retry loop"))
-    if "pip install" in text:
-        findings.append((FAIL, f"{wf.name}: raw `pip install` violates the locked uv dependency policy"))
     return findings
 
 
@@ -177,11 +184,13 @@ def gate_coverage_boundary(root: Path, strict_reports: bool) -> list[Finding]:
 
 
 def gate_gitignore_csv(root: Path) -> list[Finding]:
-    """Every data/*.csv a workflow `git add`s must survive the root `*.csv` ignore rule."""
+    """Every data/*.csv a git-commit workflow `git add`s must survive the root `*.csv` ignore rule."""
     csvs = {
         match
         for wf in (root / ".github" / "workflows").glob("*.yml")
-        for match in re.findall(r"(data/[\w\-]+\.csv)", _read(wf))
+        for text in [_read(wf)]
+        if "./.github/actions/commit-monitor-data" in text
+        for match in re.findall(r"(data/[\w\-]+\.csv)", text)
     }
     return [
         (FAIL, f"{csv_path} is git-ignored: add `!{csv_path}` to .gitignore")
@@ -324,6 +333,16 @@ def gate_brief_hubs(root: Path) -> list[Finding]:
     if not m:
         return [(FAIL, "web/server.js: hubDefs block not found")]
     known = {p.stem for p in (root / "data" / "reports").glob("*.md")}
+    macro_m = re.search(r"const MACRO_MONITORS = \[(.*?)\n\];", server, re.DOTALL)
+    if macro_m:
+        known.update(re.findall(r"\bid:\s*'([\w\-]+)'", macro_m.group(1)))
+    wl_path = root / "data" / "watchlist.json"
+    if wl_path.exists():
+        import json as _json
+
+        wl = _json.loads(_read(wl_path))
+        if isinstance(wl, list):
+            known.update(str(item.get("ticker", "")).strip().lower() for item in wl if isinstance(item, dict) and item.get("ticker"))
     return [
         (FAIL, f"hubDefs references unknown monitor id `{hid}`")
         for hub_ids in re.findall(r"ids:\s*\[([^\]]*)\]", m.group(1))

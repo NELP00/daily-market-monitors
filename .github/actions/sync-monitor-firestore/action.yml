@@ -1,0 +1,26 @@
+name: Sync Monitor Data with Firestore
+description: Pull prior history CSVs or push updated CSVs, SVG charts, and reports via Cloud Run / Firestore REST API.
+
+inputs:
+  mode:
+    description: Sync direction ("pull" or "push")
+    required: true
+  ingest-token:
+    description: Shared bearer token (MONITOR_INGEST_TOKEN secret)
+    required: true
+  dashboard-url:
+    description: Cloud Run dashboard base URL
+    required: false
+    default: https://daily-market-monitors.cloud.run
+
+runs:
+  using: composite
+  steps:
+    - name: Run Firestore sync (${{ inputs.mode }})
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        MONITOR_INGEST_TOKEN: ${{ inputs.ingest-token }}
+        DASHBOARD_URL: ${{ inputs.dashboard-url }}
+      run: |
+        python3 scripts/ops/sync_firestore.py "$MODE" --dashboard-url "$DASHBOARD_URL"

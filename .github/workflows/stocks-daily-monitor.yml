@@ -10,7 +10,7 @@ on:
         default: ''
 
 permissions:
-  contents: write
+  contents: read
   issues: write
 
 concurrency:
@@ -28,6 +28,12 @@ jobs:
       - name: Setup monitor environment
         uses: ./.github/actions/setup-monitor-env
 
+      - name: Pull prior history CSVs from Firestore
+        uses: ./.github/actions/sync-monitor-firestore
+        with:
+          mode: pull
+          ingest-token: ${{ secrets.MONITOR_INGEST_TOKEN }}
+
       - name: Run daily monitor for watchlist tickers
         env:
           GH_TOKEN: ${{ github.token }}
@@ -41,8 +47,8 @@ jobs:
             --watchlist data/watchlist.json \
             --history-csv data/stocks-history.csv
 
-      - name: Commit published stock reports
-        uses: ./.github/actions/commit-monitor-data
+      - name: Push updated artifacts to Firestore
+        uses: ./.github/actions/sync-monitor-firestore
         with:
-          files: data/reports/ data/stocks-history.csv
-          commit-message: "Update latest stock monitor reports [skip ci]"
+          mode: push
+          ingest-token: ${{ secrets.MONITOR_INGEST_TOKEN }}

@@ -45,9 +45,17 @@ const sandbox = {};
 vm.createContext(sandbox);
 vm.runInContext(`${sliceFunction(serverSrc, 'extractSummaryMetrics')}\nthis.fn = extractSummaryMetrics;`, sandbox);
 
-const reportsDir = path.join(ROOT, 'data', 'reports');
+const liveReportsDir = path.join(ROOT, 'data', 'reports');
+const fixturesDir = path.join(ROOT, 'tests', 'web', 'fixtures');
+const liveFiles = fs.existsSync(liveReportsDir)
+  ? fs.readdirSync(liveReportsDir).filter((f) => f.endsWith('.md')).sort()
+  : [];
+const reportsDir = liveFiles.length ? liveReportsDir : fixturesDir;
+const mdFiles = liveFiles.length
+  ? liveFiles
+  : fs.readdirSync(fixturesDir).filter((f) => f.endsWith('.md')).sort();
 let failures = 0;
-for (const file of fs.readdirSync(reportsDir).filter((f) => f.endsWith('.md')).sort()) {
+for (const file of mdFiles) {
   const id = file.replace(/\.md$/, '');
   const required = REQUIRED[id] || STOCK_REQUIRED;
   const monitor = REQUIRED[id] ? { id, category: 'macro' } : { id, category: 'stock' };

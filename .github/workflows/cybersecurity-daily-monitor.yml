@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   issues: write
 
 concurrency:
@@ -23,6 +23,12 @@ jobs:
       - name: Setup monitor environment
         uses: ./.github/actions/setup-monitor-env
 
+      - name: Pull prior history CSVs from Firestore
+        uses: ./.github/actions/sync-monitor-firestore
+        with:
+          mode: pull
+          ingest-token: ${{ secrets.MONITOR_INGEST_TOKEN }}
+
       - name: Generate Cybersecurity Theme daily briefing
         env:
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
@@ -34,7 +40,7 @@ jobs:
             --ransomware-cache data/cybersecurity-ransomware-monthly.csv \
             --chart data/cybersecurity-trend.svg \
             --chart-url "https://raw.githubusercontent.com/${{ github.repository }}/main/data/cybersecurity-trend.svg"
-          cat cybersecurity-digest.md >> "$GITHUB_STEP_SUMMARY"
+          echo "Full briefing synced to https://daily-market-monitors.cloud.run" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post briefing to rolling GitHub Issue & publish report
         uses: ./.github/actions/publish-monitor-issue
@@ -46,8 +52,8 @@ jobs:
           repo: ${{ github.repository }}
           gh-token: ${{ github.token }}
 
-      - name: Commit updated history CSVs, SVG trend chart & latest report
-        uses: ./.github/actions/commit-monitor-data
+      - name: Push updated artifacts to Firestore
+        uses: ./.github/actions/sync-monitor-firestore
         with:
-          files: data/cybersecurity-history.csv data/cybersecurity-comps-history.csv data/cybersecurity-ransomware-monthly.csv data/cybersecurity-trend.svg data/reports/
-          commit-message: "Update latest Cybersecurity Theme report & chart [skip ci]"
+          mode: push
+          ingest-token: ${{ secrets.MONITOR_INGEST_TOKEN }}

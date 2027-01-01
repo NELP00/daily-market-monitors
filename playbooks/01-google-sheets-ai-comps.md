@@ -27,15 +27,15 @@ Create a new Google Sheet (e.g., `Daily Market Monitors — AI Comps & History`)
    - **Import location:** `Insert new sheet(s)`
    - Rename the tab to `AI_Credit_History`.
 
-### Optional: Auto-Sync History Tabs from GitHub Raw
-If you prefer the two history tabs to stay synced with the daily GitHub Actions commits instead of re-uploading CSVs, paste these into cell `A1` of `GPU_Rent_History` and `AI_Credit_History` respectively:
+### Optional: Auto-Sync History Tabs from Live Dashboard (Firestore)
+If you prefer the two history tabs to stay synced automatically with the daily Firestore updates instead of re-uploading CSVs, paste these into cell `A1` of `GPU_Rent_History` and `AI_Credit_History` respectively:
 
 ```excel
-=IMPORTDATA("https://raw.githubusercontent.com/NELP00/daily-market-monitors/main/data/gpu-rent-history.csv")
+=IMPORTDATA("https://daily-market-monitors.cloud.run/api/history/gpu-rent-history.csv")
 ```
 
 ```excel
-=IMPORTDATA("https://raw.githubusercontent.com/NELP00/daily-market-monitors/main/data/ai-credit-history.csv")
+=IMPORTDATA("https://daily-market-monitors.cloud.run/api/history/ai-credit-history.csv")
 ```
 
 > **One-time browser step:** After pasting `=IMPORTDATA(...)`, cell `A1` initially shows `#REF!` until you click `A1` in a desktop web browser and click **Allow access** once.

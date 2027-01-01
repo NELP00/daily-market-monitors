@@ -3,11 +3,36 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
+import tempfile
 import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+DEFAULT_DASHBOARD_URL = "https://daily-market-monitors.cloud.run"
+
+
+def format_short_issue_comment(
+    label: str,
+    body_file: Path | None = None,
+    *,
+    dashboard_url: str = DEFAULT_DASHBOARD_URL,
+) -> str:
+    """Build a short status/link comment without duplicating full reports onto GitHub."""
+    date_note = ""
+    if body_file is not None and body_file.exists():
+        head = body_file.read_text(encoding="utf-8")[:400]
+        match = re.search(r"(20\d{2}-\d{2}-\d{2})", head)
+        if match:
+            date_note = f" _({match.group(1)})_"
+    clean_url = dashboard_url.rstrip("/")
+    return (
+        f"**Daily Monitor Updated — {label}**{date_note}\n\n"
+        f"Full briefing, trend charts, and history CSVs are stored outside Git and available on the dashboard:\n"
+        f"- {clean_url}\n"
+    )
 
 
 def load_open_issues_map(
@@ -41,11 +66,13 @@ class GitHubIssueTracker:
         lock: threading.Lock | None = None,
         runner: Callable[..., Any] = subprocess.run,
         check_output: Callable[..., str] = subprocess.check_output,
+        dashboard_url: str = DEFAULT_DASHBOARD_URL,
     ) -> None:
         self.open_issues = open_issues
         self.lock = lock if lock is not None else threading.Lock()
         self._runner = runner
         self._check_output = check_output
+        self._dashboard_url = dashboard_url
 
     def resolve_or_create(self, title: str, body: str, env: dict[str, str]) -> str:
         """Look up an open issue by exact title or create it, caching the resulting issue number."""
@@ -62,12 +89,20 @@ class GitHubIssueTracker:
             return issue_num
 
     def comment(self, issue_number: str, body_file: Path, env: dict[str, str]) -> None:
-        """Post a comment from body_file onto issue_number via gh CLI."""
-        self._runner(
-            ["gh", "issue", "comment", issue_number, "--body-file", str(body_file)],
-            env=env,
-            check=True,
-        )
+        """Post a short dashboard-pointer comment onto issue_number via gh CLI."""
+        label = body_file.stem.replace("-digest", "") or "monitor"
+        short_text = format_short_issue_comment(label, body_file, dashboard_url=self._dashboard_url)
+        with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8", delete=False) as tf:
+            tf.write(short_text)
+            tmp_path = Path(tf.name)
+        try:
+            self._runner(
+                ["gh", "issue", "comment", issue_number, "--body-file", str(tmp_path)],
+                env=env,
+                check=True,
+            )
+        finally:
+            tmp_path.unlink(missing_ok=True)
 
 
 def make_cached_issue_resolver(
@@ -84,7 +119,7 @@ def make_cached_issue_resolver(
         body = (
             f"Automated daily briefing thread for **{ticker} ({company})** "
             "price, positioning, options flow, sentiment, SEC EDGAR filings, and news catalysts. "
-            "Subscribe to this issue to receive daily notifications at 6:45 AM HKT."
+            "Subscribe to this issue to receive daily update links."
         )
         return tracker.resolve_or_create(issue_title, body, env)
 

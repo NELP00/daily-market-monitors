@@ -52,7 +52,12 @@ runs:
           ISSUE_NUM="${ISSUE_URL##*/}"
         fi
 
-        gh issue comment "$ISSUE_NUM" --body-file "$DIGEST_FILE"
+        SHORT_FILE=$(mktemp)
+        $PYTHON_CMD scripts/ops/sync_firestore.py short-comment \
+          --label "$MONITOR_ID" \
+          --digest "$DIGEST_FILE" > "$SHORT_FILE"
+        gh issue comment "$ISSUE_NUM" --body-file "$SHORT_FILE"
+        rm -f "$SHORT_FILE"
         $PYTHON_CMD scripts/ops/publish_report.py \
           --id "$MONITOR_ID" \
           --input "$DIGEST_FILE" \

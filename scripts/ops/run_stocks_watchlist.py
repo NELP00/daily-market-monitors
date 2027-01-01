@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from scripts.common.core_analysis.models import WatchlistItem
 from scripts.ops.github_issues import (
-    append_step_summary,
+    format_short_issue_comment,
     load_open_issues_map,
     make_cached_issue_resolver,
 )
@@ -139,14 +140,22 @@ def run_ticker_pipeline(
 
     digest_path = Path(out_file)
     if summary_path:
-        append_step_summary(summary_path, digest_path)
+        with open(summary_path, "a", encoding="utf-8") as sf:
+            sf.write(format_short_issue_comment(ticker, digest_path) + "\n")
 
     issue_num = issue_resolver(ticker, company, env)
-    runner(
-        ["gh", "issue", "comment", issue_num, "--body-file", out_file],
-        env=env,
-        check=True,
-    )
+    short_text = format_short_issue_comment(ticker, digest_path)
+    with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8", delete=False) as tf:
+        tf.write(short_text)
+        short_file = Path(tf.name)
+    try:
+        runner(
+            ["gh", "issue", "comment", issue_num, "--body-file", str(short_file)],
+            env=env,
+            check=True,
+        )
+    finally:
+        short_file.unlink(missing_ok=True)
     if publisher is not None:
         publisher(
             ticker.lower(),
@@ -154,7 +163,7 @@ def run_ticker_pipeline(
             issue_number=int(issue_num),
             repo=repo,
         )
-    print(f"Posted {ticker} briefing to Issue #{issue_num} and data/reports/{ticker.lower()}.md", flush=True)
+    print(f"Posted {ticker} summary link to Issue #{issue_num} and data/reports/{ticker.lower()}.md", flush=True)
     return issue_num
 
 

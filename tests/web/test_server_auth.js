@@ -9,8 +9,13 @@ const {
   isGitHubHost,
   githubRawHeaders,
   isDashboardAuthorized,
+  isIngestAuthorized,
+  encodeFirestoreFields,
+  decodeFirestoreFields,
+  invalidateDataCaches,
   fetchText,
   loadMonitorsData,
+  loadHistoryCsv,
 } = require('../../web/server.js');
 
 function basic(user, pass) {
@@ -226,7 +231,50 @@ async function runUnitTests() {
     await new Promise((resolve) => child.once('exit', resolve));
   }
 
-  console.log('PASS: test_server_auth.js (all private-repo auth & Basic Auth checks passed)');
+  // 7. Firestore encode/decode & ingest bearer auth checks
+  const enc = encodeFirestoreFields({ name: 'a.csv', content: 'x,y\n1,2\n' });
+  assert.deepEqual(decodeFirestoreFields(enc), { name: 'a.csv', content: 'x,y\n1,2\n' });
+
+  const origIngest = process.env.MONITOR_INGEST_TOKEN;
+  const origStore = process.env.DATA_STORE;
+  const origFsTok = process.env.FIRESTORE_ACCESS_TOKEN;
+  const origFetch2 = global.fetch;
+  try {
+    delete process.env.MONITOR_INGEST_TOKEN;
+    assert.deepEqual(isIngestAuthorized('Bearer abc'), { configured: false, ok: false });
+    process.env.MONITOR_INGEST_TOKEN = 'ing_secret_999';
+    assert.deepEqual(isIngestAuthorized(undefined), { configured: true, ok: false });
+    assert.deepEqual(isIngestAuthorized('Basic ing_secret_999'), { configured: true, ok: false });
+    assert.deepEqual(isIngestAuthorized('Bearer wrong'), { configured: true, ok: false });
+    assert.deepEqual(isIngestAuthorized('Bearer ing_secret_999'), { configured: true, ok: true });
+
+    process.env.DATA_STORE = 'firestore';
+    process.env.FIRESTORE_ACCESS_TOKEN = 'fs_tok_abc';
+    invalidateDataCaches();
+    global.fetch = async (url, opts) => {
+      assert.match(String(url), /firestore\.googleapis\.com/);
+      assert.equal(opts.headers.Authorization, 'Bearer fs_tok_abc');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ fields: { content: { stringValue: 'date,val\n2026-12-31,9\n' } } }),
+      };
+    };
+    const csv = await loadHistoryCsv('gpu-rent-history.csv', true);
+    assert.equal(csv, 'date,val\n2026-12-31,9\n');
+    await assert.rejects(() => loadHistoryCsv('evil.csv', true), (err) => err.status === 404);
+  } finally {
+    global.fetch = origFetch2;
+    invalidateDataCaches();
+    if (origIngest === undefined) delete process.env.MONITOR_INGEST_TOKEN;
+    else process.env.MONITOR_INGEST_TOKEN = origIngest;
+    if (origStore === undefined) delete process.env.DATA_STORE;
+    else process.env.DATA_STORE = origStore;
+    if (origFsTok === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
+    else process.env.FIRESTORE_ACCESS_TOKEN = origFsTok;
+  }
+
+  console.log('PASS: test_server_auth.js (all private-repo auth, Basic Auth & Firestore checks passed)');
 }
 
 runUnitTests().catch((err) => {

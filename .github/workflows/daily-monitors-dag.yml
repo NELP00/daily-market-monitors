@@ -25,7 +25,7 @@ on:
         default: ''
 
 permissions:
-  contents: write
+  contents: read
   issues: write
 
 concurrency:
@@ -42,6 +42,12 @@ jobs:
 
       - name: Setup monitor environment
         uses: ./.github/actions/setup-monitor-env
+
+      - name: Pull prior history CSVs from Firestore
+        uses: ./.github/actions/sync-monitor-firestore
+        with:
+          mode: pull
+          ingest-token: ${{ secrets.MONITOR_INGEST_TOKEN }}
 
       - name: Run daily monitors DAG
         id: dag
@@ -60,15 +66,15 @@ jobs:
             --ticker "$INPUT_TICKER" \
             --repo "${{ github.repository }}"
 
-      - name: Commit updated history CSVs, SVG trend charts & reports
+      - name: Push updated history CSVs, SVG trend charts & reports to Firestore
         if: always()
-        uses: ./.github/actions/commit-monitor-data
+        uses: ./.github/actions/sync-monitor-firestore
         with:
-          files: data/gpu-rent-history.csv data/gpu-market-index.csv data/gpu-rent-trend.svg data/gpu-rent-otpi-trend.svg data/fedwatch-history.csv data/fedwatch-trend.svg data/ai-credit-history.csv data/ai-credit-trend.svg data/positioning-history.csv data/positioning-trend.svg data/cybersecurity-history.csv data/cybersecurity-comps-history.csv data/cybersecurity-ransomware-monthly.csv data/cybersecurity-trend.svg data/stocks-history.csv data/reports/
-          commit-message: "Update daily market monitor reports, history & charts [skip ci]"
+          mode: push
+          ingest-token: ${{ secrets.MONITOR_INGEST_TOKEN }}
 
       - name: Fail job if any monitor reported an error
         if: steps.dag.outcome == 'failure'
         run: |
-          echo "::error::One or more monitors failed during the daily DAG run (healthy artifacts were committed)"
+          echo "::error::One or more monitors failed during the daily DAG run (healthy artifacts were synced)"
           exit 1

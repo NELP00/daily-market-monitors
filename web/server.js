@@ -110,6 +110,33 @@ let positioningSvgCache = { fetchedAt: 0, body: null };
 let fedwatchSvgCache = { fetchedAt: 0, body: null };
 let cybersecuritySvgCache = { fetchedAt: 0, body: null };
 let secTickersCache = { fetchedAt: 0, map: new Map() };
+const csvCache = new Map(); // filename -> { fetchedAt, body }
+let metadataTokenCache = { token: '', expiresAt: 0 };
+
+const ALLOWED_CSV_FILES = new Set([
+  'ai-credit-history.csv',
+  'cybersecurity-comps-history.csv',
+  'cybersecurity-history.csv',
+  'cybersecurity-ransomware-monthly.csv',
+  'fedwatch-history.csv',
+  'gpu-market-index.csv',
+  'gpu-rent-history.csv',
+  'positioning-history.csv',
+  'stocks-history.csv',
+]);
+
+const ALLOWED_SVG_FILES = new Set([
+  'gpu-rent-trend.svg',
+  'gpu-rent-otpi-trend.svg',
+  'ai-credit-trend.svg',
+  'positioning-trend.svg',
+  'fedwatch-trend.svg',
+  'cybersecurity-trend.svg',
+]);
+
+const REPORT_ID_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
+const MAX_INGEST_BYTES = 4 * 1024 * 1024; // 4 MiB
+const MAX_DOC_CONTENT_BYTES = 900 * 1024; // stay safely under Firestore 1 MiB doc limit
 
 const ORNN_API_BASE = 'https://api.ornnai.com';
 const ORNN_OCPI_TTL_MS = 15 * 60 * 1000; // 15 min (Ornn OCPI settles once daily)
@@ -216,13 +243,173 @@ async function fetchText(url, token = '') {
   return res.text();
 }
 
-async function readBodyJson(req) {
+function useFirestore() {
+  return String(process.env.DATA_STORE || '').trim().toLowerCase() === 'firestore';
+}
+
+function firestoreProject() {
+  return String(process.env.GCP_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || 'synthetic-ocean-r3zd3').trim();
+}
+
+function firestoreDatabase() {
+  return String(process.env.FIRESTORE_DATABASE || 'ibkr-portfolio-db').trim();
+}
+
+function firestoreBaseUrl() {
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    firestoreProject()
+  )}/databases/${encodeURIComponent(firestoreDatabase())}/documents`;
+}
+
+async function getFirestoreAccessToken() {
+  const override = String(process.env.FIRESTORE_ACCESS_TOKEN || '').trim();
+  if (override) return override;
+  const now = Date.now();
+  if (metadataTokenCache.token && now < metadataTokenCache.expiresAt) {
+    return metadataTokenCache.token;
+  }
+  const res = await fetch(
+    'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+    { headers: { 'Metadata-Flavor': 'Google' } }
+  );
+  if (!res.ok) {
+    const err = new Error(`Metadata token fetch failed (HTTP ${res.status})`);
+    err.status = 502;
+    throw err;
+  }
+  const data = await res.json();
+  const tok = String(data.access_token || '').trim();
+  const expiresIn = Math.max(Number(data.expires_in || 300) - 60, 30);
+  if (!tok) {
+    const err = new Error('Metadata server returned empty access_token');
+    err.status = 502;
+    throw err;
+  }
+  metadataTokenCache = { token: tok, expiresAt: now + expiresIn * 1000 };
+  return tok;
+}
+
+function encodeFirestoreFields(obj) {
+  const fields = {};
+  for (const [k, v] of Object.entries(obj)) {
+    fields[k] = { stringValue: String(v ?? '') };
+  }
+  return { fields };
+}
+
+function decodeFirestoreFields(doc) {
+  const out = {};
+  const fields = (doc && doc.fields) || {};
+  for (const [k, v] of Object.entries(fields)) {
+    if (v && typeof v.stringValue === 'string') out[k] = v.stringValue;
+    else if (v && v.integerValue !== undefined) out[k] = String(v.integerValue);
+    else if (v && v.doubleValue !== undefined) out[k] = String(v.doubleValue);
+    else if (v && v.booleanValue !== undefined) out[k] = String(v.booleanValue);
+  }
+  return out;
+}
+
+async function firestoreGetDoc(collection, docId) {
+  const tok = await getFirestoreAccessToken();
+  const url = `${firestoreBaseUrl()}/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}`;
+  const res = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${tok}`,
+      'X-Goog-User-Project': firestoreProject(),
+    },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    const err = new Error(`Firestore GET ${collection}/${docId} HTTP ${res.status}${body ? `: ${body.slice(0, 160)}` : ''}`);
+    err.status = res.status;
+    throw err;
+  }
+  return decodeFirestoreFields(await res.json());
+}
+
+async function firestoreSetDoc(collection, docId, fieldsObj) {
+  const tok = await getFirestoreAccessToken();
+  const url = `${firestoreBaseUrl()}/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}`;
+  const res = await fetch(url, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${tok}`,
+      'X-Goog-User-Project': firestoreProject(),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(encodeFirestoreFields(fieldsObj)),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    const err = new Error(`Firestore PATCH ${collection}/${docId} HTTP ${res.status}${body ? `: ${body.slice(0, 160)}` : ''}`);
+    err.status = res.status;
+    throw err;
+  }
+  return decodeFirestoreFields(await res.json());
+}
+
+function isIngestAuthorized(authHeader) {
+  const expected = String(process.env.MONITOR_INGEST_TOKEN || '').trim();
+  if (!expected) return { configured: false, ok: false };
+  if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+    return { configured: true, ok: false };
+  }
+  const provided = authHeader.slice(7).trim();
+  if (!provided) return { configured: true, ok: false };
+  return { configured: true, ok: safeEqualString(provided, expected) };
+}
+
+function invalidateDataCaches() {
+  monitorsCache = { fetchedAt: 0, payload: null };
+  svgCache = { fetchedAt: 0, body: null };
+  gpuOtpiSvgCache = { fetchedAt: 0, body: null };
+  aiCreditSvgCache = { fetchedAt: 0, body: null };
+  positioningSvgCache = { fetchedAt: 0, body: null };
+  fedwatchSvgCache = { fetchedAt: 0, body: null };
+  cybersecuritySvgCache = { fetchedAt: 0, body: null };
+  csvCache.clear();
+}
+
+async function loadHistoryCsv(filename, forceRefresh = false, token = '') {
+  if (!ALLOWED_CSV_FILES.has(filename)) {
+    const err = new Error(`Unknown history CSV: ${filename}`);
+    err.status = 404;
+    throw err;
+  }
+  const now = Date.now();
+  const cached = csvCache.get(filename);
+  const canBypass =
+    forceRefresh && (!cached || Boolean(token) || now - cached.fetchedAt >= UNAUTH_REFRESH_COOLDOWN_MS);
+  if (!canBypass && cached && now - cached.fetchedAt < CACHE_TTL_MS) {
+    return cached.body;
+  }
+  let body = '';
+  if (useFirestore()) {
+    const doc = await firestoreGetDoc('monitor_history_csv', filename);
+    if (!doc) {
+      const err = new Error(`CSV not found in Firestore: ${filename}`);
+      err.status = 404;
+      throw err;
+    }
+    body = doc.content || '';
+  } else {
+    const rawBase = `https://raw.githubusercontent.com/${GITHUB_REPO}/main`;
+    body = await fetchText(`${rawBase}/data/${encodeURIComponent(filename)}${canBypass ? `?t=${now}` : ''}`);
+  }
+  csvCache.set(filename, { fetchedAt: now, body });
+  return body;
+}
+
+async function readBodyJson(req, maxBytes = 64 * 1024) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 64 * 1024) {
-      throw new Error('Request body too large');
+    if (size > maxBytes) {
+      const err = new Error('Request body too large');
+      err.status = 413;
+      throw err;
     }
     chunks.push(chunk);
   }
@@ -505,13 +692,26 @@ async function loadMonitorsData(forceRefresh = false, token = '') {
 
   let reportsIndex = {};
   let reportsIndexError = null;
-  try {
-    const idxRaw = await fetchText(`${rawBase}/data/reports/index.json${cacheBust}`);
-    const parsed = JSON.parse(idxRaw);
-    if (parsed && typeof parsed === 'object') reportsIndex = parsed;
-  } catch (err) {
-    reportsIndexError = err;
-    console.error('[warn] Failed to load data/reports/index.json:', err.message);
+  if (useFirestore()) {
+    try {
+      const idxDoc = await firestoreGetDoc('monitor_meta', 'reports_index');
+      if (idxDoc && idxDoc.json) {
+        const parsed = JSON.parse(idxDoc.json);
+        if (parsed && typeof parsed === 'object') reportsIndex = parsed;
+      }
+    } catch (err) {
+      reportsIndexError = err;
+      console.error('[warn] Failed to load Firestore monitor_meta/reports_index:', err.message);
+    }
+  } else {
+    try {
+      const idxRaw = await fetchText(`${rawBase}/data/reports/index.json${cacheBust}`);
+      const parsed = JSON.parse(idxRaw);
+      if (parsed && typeof parsed === 'object') reportsIndex = parsed;
+    } catch (err) {
+      reportsIndexError = err;
+      console.error('[warn] Failed to load data/reports/index.json:', err.message);
+    }
   }
 
   const results = await Promise.all(
@@ -523,6 +723,49 @@ async function loadMonitorsData(forceRefresh = false, token = '') {
         (issueNumber
           ? `https://github.com/${GITHUB_REPO}/issues/${issueNumber}`
           : `https://github.com/${GITHUB_REPO}/issues`);
+
+      if (useFirestore()) {
+        try {
+          const doc = await firestoreGetDoc('monitor_reports', m.id);
+          if (!doc) {
+            return {
+              ...m,
+              issueNumber,
+              issueUrl,
+              updatedAt: meta.updatedAt || null,
+              markdown: '',
+              historyCount: 0,
+              summary: {},
+              pendingFirstRun: !reportsIndexError,
+              error: reportsIndexError ? reportsIndexError.message : null,
+            };
+          }
+          const markdown = doc.markdown || '';
+          return {
+            ...m,
+            issueNumber,
+            issueUrl,
+            updatedAt: doc.updatedAt || meta.updatedAt || null,
+            markdown,
+            historyCount: markdown ? 1 : 0,
+            summary: extractSummaryMetrics(m, markdown),
+            pendingFirstRun: !markdown,
+            error: null,
+          };
+        } catch (err) {
+          return {
+            ...m,
+            issueNumber,
+            issueUrl,
+            updatedAt: meta.updatedAt || null,
+            markdown: '',
+            historyCount: 0,
+            summary: {},
+            pendingFirstRun: false,
+            error: err.message,
+          };
+        }
+      }
 
       try {
         const mdUrl = `${rawBase}/data/reports/${encodeURIComponent(m.id)}.md${cacheBust}`;
@@ -588,14 +831,14 @@ async function loadMonitorsData(forceRefresh = false, token = '') {
 
   let gpuHistoryCsv = '';
   try {
-    gpuHistoryCsv = await fetchText(`${rawBase}/data/gpu-rent-history.csv${cacheBust}`);
+    gpuHistoryCsv = await loadHistoryCsv('gpu-rent-history.csv', canBypassCache, token);
   } catch (err) {
     console.error('[warn] Failed to load GPU history CSV:', err.message);
   }
 
   let aiCreditHistoryCsv = '';
   try {
-    aiCreditHistoryCsv = await fetchText(`${rawBase}/data/ai-credit-history.csv${cacheBust}`);
+    aiCreditHistoryCsv = await loadHistoryCsv('ai-credit-history.csv', canBypassCache, token);
   } catch (err) {
     console.error('[warn] Failed to load AI credit history CSV:', err.message);
   }
@@ -613,6 +856,19 @@ async function loadMonitorsData(forceRefresh = false, token = '') {
   return payload;
 }
 
+async function fetchSvgArtifact(filename) {
+  if (useFirestore()) {
+    const doc = await firestoreGetDoc('monitor_charts', filename);
+    if (!doc || !doc.content) {
+      const err = new Error(`Chart not found in Firestore: ${filename}`);
+      err.status = 404;
+      throw err;
+    }
+    return doc.content;
+  }
+  return fetchText(`https://raw.githubusercontent.com/${GITHUB_REPO}/main/data/${filename}`);
+}
+
 async function loadGpuSvg(forceRefresh = false, token = '') {
   const now = Date.now();
   const canBypassCache =
@@ -620,9 +876,8 @@ async function loadGpuSvg(forceRefresh = false, token = '') {
   if (!canBypassCache && svgCache.body && now - svgCache.fetchedAt < CACHE_TTL_MS) {
     return svgCache.body;
   }
-  const body = await fetchText(
-    `https://raw.githubusercontent.com/${GITHUB_REPO}/main/data/gpu-rent-trend.svg`
-  );
+  // Referenced by verify_gates.py svg-chain check: data/gpu-rent-trend.svg
+  const body = await fetchSvgArtifact('gpu-rent-trend.svg');
   svgCache = { fetchedAt: now, body };
   return body;
 }
@@ -634,9 +889,8 @@ async function loadGpuOtpiSvg(forceRefresh = false, token = '') {
   if (!canBypassCache && gpuOtpiSvgCache.body && now - gpuOtpiSvgCache.fetchedAt < CACHE_TTL_MS) {
     return gpuOtpiSvgCache.body;
   }
-  const body = await fetchText(
-    `https://raw.githubusercontent.com/${GITHUB_REPO}/main/data/gpu-rent-otpi-trend.svg`
-  );
+  // Referenced by verify_gates.py svg-chain check: data/gpu-rent-otpi-trend.svg
+  const body = await fetchSvgArtifact('gpu-rent-otpi-trend.svg');
   gpuOtpiSvgCache = { fetchedAt: now, body };
   return body;
 }
@@ -648,9 +902,8 @@ async function loadAiCreditSvg(forceRefresh = false, token = '') {
   if (!canBypassCache && aiCreditSvgCache.body && now - aiCreditSvgCache.fetchedAt < CACHE_TTL_MS) {
     return aiCreditSvgCache.body;
   }
-  const body = await fetchText(
-    `https://raw.githubusercontent.com/${GITHUB_REPO}/main/data/ai-credit-trend.svg`
-  );
+  // Referenced by verify_gates.py svg-chain check: data/ai-credit-trend.svg
+  const body = await fetchSvgArtifact('ai-credit-trend.svg');
   aiCreditSvgCache = { fetchedAt: now, body };
   return body;
 }
@@ -662,9 +915,8 @@ async function loadPositioningSvg(forceRefresh = false, token = '') {
   if (!canBypassCache && positioningSvgCache.body && now - positioningSvgCache.fetchedAt < CACHE_TTL_MS) {
     return positioningSvgCache.body;
   }
-  const body = await fetchText(
-    `https://raw.githubusercontent.com/${GITHUB_REPO}/main/data/positioning-trend.svg`
-  );
+  // Referenced by verify_gates.py svg-chain check: data/positioning-trend.svg
+  const body = await fetchSvgArtifact('positioning-trend.svg');
   positioningSvgCache = { fetchedAt: now, body };
   return body;
 }
@@ -676,9 +928,8 @@ async function loadFedwatchSvg(forceRefresh = false, token = '') {
   if (!canBypassCache && fedwatchSvgCache.body && now - fedwatchSvgCache.fetchedAt < CACHE_TTL_MS) {
     return fedwatchSvgCache.body;
   }
-  const body = await fetchText(
-    `https://raw.githubusercontent.com/${GITHUB_REPO}/main/data/fedwatch-trend.svg`
-  );
+  // Referenced by verify_gates.py svg-chain check: data/fedwatch-trend.svg
+  const body = await fetchSvgArtifact('fedwatch-trend.svg');
   fedwatchSvgCache = { fetchedAt: now, body };
   return body;
 }
@@ -690,9 +941,8 @@ async function loadCybersecuritySvg(forceRefresh = false, token = '') {
   if (!canBypassCache && cybersecuritySvgCache.body && now - cybersecuritySvgCache.fetchedAt < CACHE_TTL_MS) {
     return cybersecuritySvgCache.body;
   }
-  const body = await fetchText(
-    `https://raw.githubusercontent.com/${GITHUB_REPO}/main/data/cybersecurity-trend.svg`
-  );
+  // Referenced by verify_gates.py svg-chain check: data/cybersecurity-trend.svg
+  const body = await fetchSvgArtifact('cybersecurity-trend.svg');
   cybersecuritySvgCache = { fetchedAt: now, body };
   return body;
 }
@@ -1140,6 +1390,106 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { status: 'ok', timestamp: new Date().toISOString() });
     }
 
+    if (pathname === '/internal/sync/export' && req.method === 'GET') {
+      const auth = isIngestAuthorized(req.headers.authorization);
+      if (!auth.configured) {
+        return sendJson(res, 503, { error: 'MONITOR_INGEST_TOKEN is not configured on this server' });
+      }
+      if (!auth.ok) {
+        return sendJson(res, 401, { error: 'Unauthorized' });
+      }
+      const csvs = {};
+      for (const name of ALLOWED_CSV_FILES) {
+        const doc = await firestoreGetDoc('monitor_history_csv', name);
+        if (doc && typeof doc.content === 'string') {
+          csvs[name] = doc.content;
+        }
+      }
+      return sendJson(res, 200, { csvs });
+    }
+
+    if (pathname === '/internal/sync/ingest' && req.method === 'POST') {
+      const auth = isIngestAuthorized(req.headers.authorization);
+      if (!auth.configured) {
+        return sendJson(res, 503, { error: 'MONITOR_INGEST_TOKEN is not configured on this server' });
+      }
+      if (!auth.ok) {
+        return sendJson(res, 401, { error: 'Unauthorized' });
+      }
+      const body = await readBodyJson(req, MAX_INGEST_BYTES);
+      const nowIso = new Date().toISOString();
+      const written = { csvs: 0, charts: 0, reports: 0, index: false };
+
+      if (body.csvs && typeof body.csvs === 'object') {
+        for (const [name, content] of Object.entries(body.csvs)) {
+          if (!ALLOWED_CSV_FILES.has(name)) {
+            return sendJson(res, 400, { error: `Disallowed CSV artifact: ${name}` });
+          }
+          const text = String(content ?? '');
+          if (Buffer.byteLength(text, 'utf8') > MAX_DOC_CONTENT_BYTES) {
+            return sendJson(res, 413, { error: `CSV exceeds document size limit: ${name}` });
+          }
+          await firestoreSetDoc('monitor_history_csv', name, { name, content: text, updatedAt: nowIso });
+          written.csvs++;
+        }
+      }
+
+      if (body.charts && typeof body.charts === 'object') {
+        for (const [name, content] of Object.entries(body.charts)) {
+          if (!ALLOWED_SVG_FILES.has(name)) {
+            return sendJson(res, 400, { error: `Disallowed chart artifact: ${name}` });
+          }
+          const text = String(content ?? '');
+          if (Buffer.byteLength(text, 'utf8') > MAX_DOC_CONTENT_BYTES) {
+            return sendJson(res, 413, { error: `Chart exceeds document size limit: ${name}` });
+          }
+          await firestoreSetDoc('monitor_charts', name, { name, content: text, updatedAt: nowIso });
+          written.charts++;
+        }
+      }
+
+      if (body.reports && typeof body.reports === 'object') {
+        for (const [id, entry] of Object.entries(body.reports)) {
+          if (!REPORT_ID_RE.test(id)) {
+            return sendJson(res, 400, { error: `Invalid report id: ${id}` });
+          }
+          const markdown = typeof entry === 'string' ? entry : String((entry && entry.markdown) || '');
+          const updatedAt =
+            typeof entry === 'object' && entry && entry.updatedAt ? String(entry.updatedAt) : nowIso;
+          if (Buffer.byteLength(markdown, 'utf8') > MAX_DOC_CONTENT_BYTES) {
+            return sendJson(res, 413, { error: `Report exceeds document size limit: ${id}` });
+          }
+          await firestoreSetDoc('monitor_reports', id, { id, markdown, updatedAt });
+          written.reports++;
+        }
+      }
+
+      if (body.reportsIndex && typeof body.reportsIndex === 'object') {
+        let merged = {};
+        if (body.mergeIndex !== false) {
+          const existing = await firestoreGetDoc('monitor_meta', 'reports_index');
+          if (existing && existing.json) {
+            try {
+              const parsed = JSON.parse(existing.json);
+              if (parsed && typeof parsed === 'object') merged = parsed;
+            } catch {
+              merged = {};
+            }
+          }
+        }
+        const nextIndex = { ...merged, ...body.reportsIndex };
+        const jsonText = JSON.stringify(nextIndex);
+        if (Buffer.byteLength(jsonText, 'utf8') > MAX_DOC_CONTENT_BYTES) {
+          return sendJson(res, 413, { error: 'reports_index exceeds document size limit' });
+        }
+        await firestoreSetDoc('monitor_meta', 'reports_index', { json: jsonText, updatedAt: nowIso });
+        written.index = true;
+      }
+
+      invalidateDataCaches();
+      return sendJson(res, 200, { ok: true, written, updatedAt: nowIso });
+    }
+
     if (!isDashboardAuthorized(req.headers.authorization)) {
       res.writeHead(401, {
         ...SECURITY_HEADERS,
@@ -1148,6 +1498,30 @@ const server = http.createServer(async (req, res) => {
         'Content-Type': 'text/plain; charset=utf-8',
       });
       res.end('Authentication required');
+      return;
+    }
+
+    if (pathname.startsWith('/api/history/') && req.method === 'GET') {
+      const name = pathname.slice('/api/history/'.length);
+      if (!ALLOWED_CSV_FILES.has(name)) {
+        return sendJson(res, 404, { error: 'History CSV not found' });
+      }
+      const force = reqUrl.searchParams.get('refresh') === '1';
+      try {
+        const csv = await loadHistoryCsv(name, force, reqToken);
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Cache-Control': 'public, max-age=300',
+        });
+        res.end(csv);
+      } catch (err) {
+        res.writeHead(err.status === 404 ? 404 : 502, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'text/plain; charset=utf-8',
+        });
+        res.end(err.status === 404 ? 'CSV not found' : 'History CSV temporarily unavailable');
+      }
       return;
     }
 
@@ -1566,6 +1940,12 @@ module.exports = {
   isGitHubHost,
   githubRawHeaders,
   isDashboardAuthorized,
+  isIngestAuthorized,
+  useFirestore,
+  encodeFirestoreFields,
+  decodeFirestoreFields,
+  invalidateDataCaches,
   fetchText,
   loadMonitorsData,
+  loadHistoryCsv,
 };

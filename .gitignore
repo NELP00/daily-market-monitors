@@ -19,24 +19,16 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 
-# Track public GPU rental, AI credit & positioning history CSVs
-!data/gpu-rent-history.csv
-!data/gpu-market-index.csv
-!data/ai-credit-history.csv
-!data/positioning-history.csv
-!data/fedwatch-history.csv
-!data/cybersecurity-history.csv
-!data/cybersecurity-comps-history.csv
-!data/cybersecurity-ransomware-monthly.csv
-!data/stocks-history.csv
+# Generated monitor CSVs, SVG trend charts, and reports live in Firestore (not Git)
+data/reports/
+data/*.svg
 
 # Track web dashboard files
 !web/package.json
 !web/index.html
 
-# Track dynamic stock watchlist & published report metadata
+# Track dynamic stock watchlist
 !data/watchlist.json
-!data/reports/index.json
 
 # Track Google Sheets AI comps template
 !playbooks/sheets-comps-template.csv
