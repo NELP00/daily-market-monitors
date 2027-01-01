@@ -12,6 +12,9 @@ const {
   isIngestAuthorized,
   encodeFirestoreFields,
   decodeFirestoreFields,
+  firestoreListCollection,
+  CSV_FILE_RE,
+  SVG_FILE_RE,
   invalidateDataCaches,
   fetchText,
   loadMonitorsData,
@@ -262,7 +265,55 @@ async function runUnitTests() {
     };
     const csv = await loadHistoryCsv('gpu-rent-history.csv', true);
     assert.equal(csv, 'date,val\n2026-12-31,9\n');
-    await assert.rejects(() => loadHistoryCsv('evil.csv', true), (err) => err.status === 404);
+    const newCsv = await loadHistoryCsv('new-theme-history.csv', true);
+    assert.equal(newCsv, 'date,val\n2026-12-31,9\n');
+    assert.equal(CSV_FILE_RE.test('gpu-rent-history.csv'), true);
+    assert.equal(CSV_FILE_RE.test('new-theme-history.csv'), true);
+    assert.equal(CSV_FILE_RE.test('../evil.csv'), false);
+    assert.equal(CSV_FILE_RE.test('UPPER.csv'), false);
+    assert.equal(CSV_FILE_RE.test('evil.json'), false);
+    assert.equal(SVG_FILE_RE.test('new-theme-trend.svg'), true);
+    assert.equal(SVG_FILE_RE.test('a/b.svg'), false);
+    assert.equal(SVG_FILE_RE.test('.hidden.svg'), false);
+    await assert.rejects(() => loadHistoryCsv('../evil.csv', true), (err) => err.status === 404);
+    await assert.rejects(() => loadHistoryCsv('UPPER.csv', true), (err) => err.status === 404);
+
+    // Paginated firestoreListCollection
+    let pageCalls = 0;
+    global.fetch = async (url) => {
+      pageCalls++;
+      if (!String(url).includes('pageToken=p2')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            documents: [
+              {
+                name: 'projects/p/databases/d/documents/monitor_history_csv/a.csv',
+                fields: { content: { stringValue: 'col\n1\n' } },
+              },
+            ],
+            nextPageToken: 'p2',
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          documents: [
+            {
+              name: 'projects/p/databases/d/documents/monitor_history_csv/b.csv',
+              fields: { content: { stringValue: 'col\n2\n' } },
+            },
+          ],
+        }),
+      };
+    };
+    const listed = await firestoreListCollection('monitor_history_csv');
+    assert.equal(pageCalls, 2);
+    assert.deepEqual(listed.map((d) => d.id), ['a.csv', 'b.csv']);
+    assert.equal(listed[1].fields.content, 'col\n2\n');
   } finally {
     global.fetch = origFetch2;
     invalidateDataCaches();

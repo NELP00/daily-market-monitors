@@ -14,25 +14,8 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_DASHBOARD_URL = "https://daily-market-monitors.cloud.run"
-ALLOWED_CSV_FILES = (
-    "ai-credit-history.csv",
-    "cybersecurity-comps-history.csv",
-    "cybersecurity-history.csv",
-    "cybersecurity-ransomware-monthly.csv",
-    "fedwatch-history.csv",
-    "gpu-market-index.csv",
-    "gpu-rent-history.csv",
-    "positioning-history.csv",
-    "stocks-history.csv",
-)
-ALLOWED_SVG_FILES = (
-    "gpu-rent-trend.svg",
-    "gpu-rent-otpi-trend.svg",
-    "ai-credit-trend.svg",
-    "positioning-trend.svg",
-    "fedwatch-trend.svg",
-    "cybersecurity-trend.svg",
-)
+CSV_FILE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}\.csv$")
+SVG_FILE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}\.svg$")
 REPORT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
 
 
@@ -80,7 +63,7 @@ def pull_csvs(
     data_dir.mkdir(parents=True, exist_ok=True)
     count = 0
     for name, content in csvs.items():
-        if name not in ALLOWED_CSV_FILES:
+        if not CSV_FILE_RE.match(name):
             continue
         if isinstance(content, str):
             (data_dir / name).write_text(content, encoding="utf-8")
@@ -90,18 +73,17 @@ def pull_csvs(
 
 
 def collect_artifacts(data_dir: Path = Path("data")) -> dict[str, Any]:
-    """Collect allowlisted CSVs, SVGs, reports, and index.json from data_dir."""
+    """Collect regex-validated CSVs, SVGs, reports, and index.json from data_dir."""
     csvs: dict[str, str] = {}
-    for name in ALLOWED_CSV_FILES:
-        p = data_dir / name
-        if p.exists():
-            csvs[name] = p.read_text(encoding="utf-8")
-
     charts: dict[str, str] = {}
-    for name in ALLOWED_SVG_FILES:
-        p = data_dir / name
-        if p.exists():
-            charts[name] = p.read_text(encoding="utf-8")
+    if data_dir.exists():
+        for p in sorted(data_dir.iterdir()):
+            if not p.is_file():
+                continue
+            if CSV_FILE_RE.match(p.name):
+                csvs[p.name] = p.read_text(encoding="utf-8")
+            elif SVG_FILE_RE.match(p.name):
+                charts[p.name] = p.read_text(encoding="utf-8")
 
     reports: dict[str, dict[str, str]] = {}
     reports_index: dict[str, Any] = {}
@@ -139,16 +121,45 @@ def push_artifacts(
     data_dir: Path = Path("data"),
     merge_index: bool = True,
 ) -> dict[str, Any]:
-    """Upload updated CSVs, SVGs, and reports to Cloud Run / Firestore."""
-    payload = collect_artifacts(data_dir)
-    payload["mergeIndex"] = merge_index
-    if not payload["csvs"] and not payload["charts"] and not payload["reports"] and not payload["reportsIndex"]:
+    """Upload updated CSVs, SVGs, reports, and index one request per artifact to avoid batch-size limits."""
+    collected = collect_artifacts(data_dir)
+    if (
+        not collected["csvs"]
+        and not collected["charts"]
+        and not collected["reports"]
+        and not collected["reportsIndex"]
+    ):
         print("No artifacts found to push.", flush=True)
         return {"ok": True, "written": {"csvs": 0, "charts": 0, "reports": 0, "index": False}}
-    base = dashboard_url.rstrip("/")
-    resp = _http_json(f"{base}/internal/sync/ingest", method="POST", token=token, payload=payload, timeout=60)
-    print(f"Pushed artifacts to Firestore: {resp.get('written')}", flush=True)
-    return resp
+
+    url = f"{dashboard_url.rstrip('/')}/internal/sync/ingest"
+    totals: dict[str, Any] = {"csvs": 0, "charts": 0, "reports": 0, "index": False}
+    last_updated_at = ""
+
+    batches: list[dict[str, Any]] = []
+    for name, content in collected["csvs"].items():
+        batches.append({"csvs": {name: content}})
+    for name, content in collected["charts"].items():
+        batches.append({"charts": {name: content}})
+    for mon_id, entry in collected["reports"].items():
+        batches.append({"reports": {mon_id: entry}})
+    if collected["reportsIndex"]:
+        batches.append({"reportsIndex": collected["reportsIndex"], "mergeIndex": merge_index})
+
+    for payload in batches:
+        resp = _http_json(url, method="POST", token=token, payload=payload, timeout=60)
+        written = resp.get("written") or {}
+        if isinstance(written, dict):
+            totals["csvs"] += int(written.get("csvs", 0))
+            totals["charts"] += int(written.get("charts", 0))
+            totals["reports"] += int(written.get("reports", 0))
+            if written.get("index"):
+                totals["index"] = True
+        if resp.get("updatedAt"):
+            last_updated_at = str(resp["updatedAt"])
+
+    print(f"Pushed artifacts to Firestore ({len(batches)} request(s)): {totals}", flush=True)
+    return {"ok": True, "written": totals, "requests": len(batches), "updatedAt": last_updated_at}
 
 
 def format_short_comment(

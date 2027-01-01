@@ -113,27 +113,8 @@ let secTickersCache = { fetchedAt: 0, map: new Map() };
 const csvCache = new Map(); // filename -> { fetchedAt, body }
 let metadataTokenCache = { token: '', expiresAt: 0 };
 
-const ALLOWED_CSV_FILES = new Set([
-  'ai-credit-history.csv',
-  'cybersecurity-comps-history.csv',
-  'cybersecurity-history.csv',
-  'cybersecurity-ransomware-monthly.csv',
-  'fedwatch-history.csv',
-  'gpu-market-index.csv',
-  'gpu-rent-history.csv',
-  'positioning-history.csv',
-  'stocks-history.csv',
-]);
-
-const ALLOWED_SVG_FILES = new Set([
-  'gpu-rent-trend.svg',
-  'gpu-rent-otpi-trend.svg',
-  'ai-credit-trend.svg',
-  'positioning-trend.svg',
-  'fedwatch-trend.svg',
-  'cybersecurity-trend.svg',
-]);
-
+const CSV_FILE_RE = /^[a-z0-9][a-z0-9-]{0,60}\.csv$/;
+const SVG_FILE_RE = /^[a-z0-9][a-z0-9-]{0,60}\.svg$/;
 const REPORT_ID_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 const MAX_INGEST_BYTES = 4 * 1024 * 1024; // 4 MiB
 const MAX_DOC_CONTENT_BYTES = 900 * 1024; // stay safely under Firestore 1 MiB doc limit
@@ -349,6 +330,41 @@ async function firestoreSetDoc(collection, docId, fieldsObj) {
   return decodeFirestoreFields(await res.json());
 }
 
+async function firestoreListCollection(collection, pageSize = 300) {
+  const tok = await getFirestoreAccessToken();
+  const docs = [];
+  let pageToken = '';
+  do {
+    const params = new URLSearchParams({ pageSize: String(pageSize) });
+    if (pageToken) params.set('pageToken', pageToken);
+    const url = `${firestoreBaseUrl()}/${encodeURIComponent(collection)}?${params.toString()}`;
+    const res = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${tok}`,
+        'X-Goog-User-Project': firestoreProject(),
+      },
+    });
+    if (res.status === 404) break;
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      const err = new Error(`Firestore LIST ${collection} HTTP ${res.status}${body ? `: ${body.slice(0, 160)}` : ''}`);
+      err.status = res.status;
+      throw err;
+    }
+    const data = await res.json();
+    const items = Array.isArray(data.documents) ? data.documents : [];
+    for (const doc of items) {
+      if (doc && typeof doc.name === 'string') {
+        const parts = doc.name.split('/');
+        const id = decodeURIComponent(parts[parts.length - 1] || '');
+        docs.push({ id, fields: decodeFirestoreFields(doc) });
+      }
+    }
+    pageToken = typeof data.nextPageToken === 'string' ? data.nextPageToken : '';
+  } while (pageToken);
+  return docs;
+}
+
 function isIngestAuthorized(authHeader) {
   const expected = String(process.env.MONITOR_INGEST_TOKEN || '').trim();
   if (!expected) return { configured: false, ok: false };
@@ -372,7 +388,7 @@ function invalidateDataCaches() {
 }
 
 async function loadHistoryCsv(filename, forceRefresh = false, token = '') {
-  if (!ALLOWED_CSV_FILES.has(filename)) {
+  if (!CSV_FILE_RE.test(filename)) {
     const err = new Error(`Unknown history CSV: ${filename}`);
     err.status = 404;
     throw err;
@@ -1399,10 +1415,10 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 401, { error: 'Unauthorized' });
       }
       const csvs = {};
-      for (const name of ALLOWED_CSV_FILES) {
-        const doc = await firestoreGetDoc('monitor_history_csv', name);
-        if (doc && typeof doc.content === 'string') {
-          csvs[name] = doc.content;
+      const docs = await firestoreListCollection('monitor_history_csv');
+      for (const doc of docs) {
+        if (CSV_FILE_RE.test(doc.id) && typeof doc.fields.content === 'string') {
+          csvs[doc.id] = doc.fields.content;
         }
       }
       return sendJson(res, 200, { csvs });
@@ -1422,8 +1438,8 @@ const server = http.createServer(async (req, res) => {
 
       if (body.csvs && typeof body.csvs === 'object') {
         for (const [name, content] of Object.entries(body.csvs)) {
-          if (!ALLOWED_CSV_FILES.has(name)) {
-            return sendJson(res, 400, { error: `Disallowed CSV artifact: ${name}` });
+          if (!CSV_FILE_RE.test(name)) {
+            return sendJson(res, 400, { error: `Invalid CSV artifact name: ${name}` });
           }
           const text = String(content ?? '');
           if (Buffer.byteLength(text, 'utf8') > MAX_DOC_CONTENT_BYTES) {
@@ -1436,8 +1452,8 @@ const server = http.createServer(async (req, res) => {
 
       if (body.charts && typeof body.charts === 'object') {
         for (const [name, content] of Object.entries(body.charts)) {
-          if (!ALLOWED_SVG_FILES.has(name)) {
-            return sendJson(res, 400, { error: `Disallowed chart artifact: ${name}` });
+          if (!SVG_FILE_RE.test(name)) {
+            return sendJson(res, 400, { error: `Invalid chart artifact name: ${name}` });
           }
           const text = String(content ?? '');
           if (Buffer.byteLength(text, 'utf8') > MAX_DOC_CONTENT_BYTES) {
@@ -1503,7 +1519,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname.startsWith('/api/history/') && req.method === 'GET') {
       const name = pathname.slice('/api/history/'.length);
-      if (!ALLOWED_CSV_FILES.has(name)) {
+      if (!CSV_FILE_RE.test(name)) {
         return sendJson(res, 404, { error: 'History CSV not found' });
       }
       const force = reqUrl.searchParams.get('refresh') === '1';
@@ -1944,6 +1960,9 @@ module.exports = {
   useFirestore,
   encodeFirestoreFields,
   decodeFirestoreFields,
+  firestoreListCollection,
+  CSV_FILE_RE,
+  SVG_FILE_RE,
   invalidateDataCaches,
   fetchText,
   loadMonitorsData,
