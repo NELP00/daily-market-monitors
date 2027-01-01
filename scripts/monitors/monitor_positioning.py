@@ -148,6 +148,57 @@ CFTC_TFF_URL = "https://publicreporting.cftc.gov/resource/gpe5-46if.json"
 # Institutional US equity CTA futures liquidity weights (ES ~50%, NQ ~35%, RTY ~15%)
 CTA_EQUITY_WEIGHTS: dict[str, float] = {"SPY": 0.50, "QQQ": 0.35, "IWM": 0.15}
 
+# Illustrative Vol-Control AUM assumption ($B) for converting allocation pp into dollar flow estimates
+VOL_CONTROL_AUM_LOW_B = 300.0
+VOL_CONTROL_AUM_HIGH_B = 500.0
+
+
+@dataclass(frozen=True)
+class PositioningThresholds:
+    """Centralized, 1Y-replay-calibrated thresholds for positioning logic v2 (2026-2027 replay)."""
+
+    min_pct_obs: int = 120
+    # Dispersion / correlation pinch (1Y replay: old fixed rule fired 69.6% of sessions; p10&<=20 fires ~9.9%)
+    cor1m_pinch_pct: float = 10.0
+    cor1m_pinch_abs_cap: float = 20.0
+    cor1m_pinch_fallback: float = 14.0
+    disp_spread_min: float = 15.0
+    cor1m_spike_pct: float = 90.0
+    cor1m_spike_abs: float = 45.0
+    cor1m_spike_fallback: float = 32.0
+    # Vol-of-vol (VVIX 1Y p85 ~111.7, p95 ~122.8)
+    vvix_elev_pct: float = 85.0
+    vvix_elev_fallback: float = 110.0
+    vvix_panic_abs: float = 125.0
+    # MOVE / VXTLT (VXTLT 1Y p85 ~14.45, p95 ~16.26)
+    move_elev_pct: float = 85.0
+    move_elev_fallback: float = 105.0
+    vxtlt_elev_pct: float = 85.0
+    vxtlt_elev_fallback: float = 15.5
+    # Options P/C (SPX P/C structurally runs >1.0; recalibrated until >=60d repo history exists)
+    spx_pc_hedged_abs: float = 1.35
+    # Vol-Control 21D pipeline thresholds
+    vc_pipe_buy_pp: float = 10.0
+    vc_pipe_strong_buy_pp: float = 20.0
+    vc_pipe_sell_pp: float = -10.0
+    # CTA flow trigger (TSMOM 5D delta; 1Y p05 = -30)
+    cta_flush_tsmom_5d_chg: int = -30
+    # Regime thresholds
+    crowded_vix_max: float = 14.5
+    crowded_vc_min: float = 90.0
+    crowded_cta_min: int = 50
+    crowded_es_pct_min: float = 80.0
+    rerisk_vr_max: float = 0.95
+    rerisk_vc_max: float = 70.0
+    rerisk_d21_min: float = 10.0
+    rerisk_cta_max: int = 0
+    rerisk_es_pct_max: float = 35.0
+    # Scorecard vol cluster cap (Signals 1 + 3 + 6)
+    vol_cluster_cap: int = 3
+
+
+THRESHOLDS = PositioningThresholds()
+
 CTA_BENCHMARKS: list[tuple[str, str]] = [
     ("SPY", "S&P 500"),
     ("QQQ", "Nasdaq-100"),
@@ -233,6 +284,12 @@ HISTORY_COLUMNS = [
     "spy_tlt_corr63",
     "spy_call_wall",
     "spy_put_wall",
+    # v5 logic v2 columns (appended for 100% backward compatibility)
+    "vol_ctrl_delta_21d_pp",
+    "rv_ewma",
+    "vrp_fwd",
+    "cta_tsmom_weighted",
+    "tsmom_5d_chg",
 ]
 
 COVERAGE_BOUNDARY: list[str] = [
@@ -654,22 +711,38 @@ def analyze_dispersion_correlation(
         )
     )
 
-    if disp_spread is not None:
-        pinch = bool(
-            cor1m is not None
-            and (cor1m <= 14.0 or (cor1m_pct is not None and cor1m_pct <= 15.0))
-            and disp_spread >= 15.0
+    cor1m_n = len(cor1m_series)
+    vxtlt_n = len(vxtlt_series or [])
+    if cor1m_n >= THRESHOLDS.min_pct_obs and cor1m_pct is not None:
+        if disp_spread is not None:
+            pinch = bool(
+                cor1m is not None
+                and cor1m_pct <= THRESHOLDS.cor1m_pinch_pct
+                and cor1m <= THRESHOLDS.cor1m_pinch_abs_cap
+                and disp_spread >= THRESHOLDS.disp_spread_min
+            )
+        else:
+            pinch = bool(cor1m is not None and cor1m_pct <= THRESHOLDS.cor1m_pinch_pct and cor1m <= 12.0)
+        corr_spike = bool(
+            cor1m is not None and (cor1m_pct >= THRESHOLDS.cor1m_spike_pct or cor1m >= THRESHOLDS.cor1m_spike_abs)
         )
     else:
-        # Without DSPX confirmation, only extreme single-digit COR1M (<= 10.0%) fires pinch
-        pinch = bool(cor1m is not None and cor1m <= 10.0)
-
-    corr_spike = bool(cor1m is not None and cor1m >= 32.0)
+        # Short-history fallback (<120 observations) preserves legacy absolute thresholds
+        if disp_spread is not None:
+            pinch = bool(
+                cor1m is not None
+                and cor1m <= THRESHOLDS.cor1m_pinch_fallback
+                and disp_spread >= THRESHOLDS.disp_spread_min
+            )
+        else:
+            pinch = bool(cor1m is not None and cor1m <= 10.0)
+        corr_spike = bool(cor1m is not None and cor1m >= THRESHOLDS.cor1m_spike_fallback)
 
     if pinch:
+        pct_tag = f", {_fmt_pct_rank(cor1m_pct)} 1Y" if cor1m_pct is not None else ""
         slope_note = f"; 1Y−1M corr slope +{cor_1y_1m_slope:.1f} pts signals sharp mean-reversion tension" if (cor_1y_1m_slope is not None and cor_1y_1m_slope >= 5.0) else ""
         read = (
-            f"**EXTREME CORRELATION PINCH (`COR1M` {cor1m:.1f}%)** — dispersion pods pinning index VIX artificially low "
+            f"**EXTREME CORRELATION PINCH (`COR1M` {cor1m:.1f}%{pct_tag})** — dispersion pods pinning index VIX artificially low "
             f"while single-stock dispersion (`DSPX` {_f(dspx, '.1f')}) stays high; vulnerable to violent correlation snapback{slope_note}"
         )
     elif corr_spike:
@@ -680,6 +753,7 @@ def analyze_dispersion_correlation(
     return {
         "cor1m": cor1m,
         "cor1m_pct": cor1m_pct,
+        "cor1m_n": cor1m_n,
         "cor3m": cor3m,
         "cor6m": cor6m,
         "cor1y": cor1y,
@@ -696,6 +770,7 @@ def analyze_dispersion_correlation(
         "rvx_spread": rvx_spread,
         "vxtlt": vxtlt,
         "vxtlt_pct": vxtlt_pct,
+        "vxtlt_n": vxtlt_n,
         "gvz": gvz,
         "gvz_pct": gvz_pct,
         "ovx": ovx,
@@ -716,29 +791,54 @@ def recommend_hedge_structure(
     skew: float | None,
     cor1m: float | None = None,
     vrp: float | None = None,
+    vrp_fwd: float | None = None,
+    vrp_5d: float | None = None,
+    cor1m_pinch: bool | None = None,
 ) -> str:
     """Deterministic vol-surface-aware institutional hedge expression (spec: docs/specs/positioning/vol-options.md)."""
-    if all(v is None for v in (vix, vix_ratio, vvix, skew, cor1m, vrp)):
+    if all(v is None for v in (vix, vix_ratio, vvix, skew, cor1m, vrp, vrp_fwd)):
         return "Hold existing hedges — vol-surface feeds unavailable; verify live VIX/SKEW before sizing new options"
     if (vix_ratio is not None and vix_ratio >= 1.00) or (vix is not None and vix >= 25.0):
         return (
             "Monetize / roll existing hedges — avoid paying peak backwardation vol; "
             "use put-spread collars or call overwrites rather than fresh naked puts"
         )
-    if vrp is not None and vrp <= -2.0 and (vix is None or vix < 22.0):
+    # Require both trailing 21D VRP and forward/short-window VRP to confirm gamma is genuinely underpriced
+    has_fwd = vrp_fwd is not None
+    gamma_cheap = (
+        vrp is not None
+        and vrp <= -2.0
+        and (not has_fwd or vrp_fwd <= -2.0)  # type: ignore[operator]
+        and (vrp_5d is None or vrp_5d <= 0.0)
+        and (vix is None or vix < 22.0)
+    )
+    if gamma_cheap:
         allow_vix_calls = vvix is None or vvix < 110.0
-        if skew is not None and skew >= 145.0:
+        if skew is not None and skew >= 150.0:
             vix_leg = " + `VIX` call spreads" if allow_vix_calls else " (skip `VIX` calls with elevated `VVIX`)"
-            wing = f"use ATM/25Δ `SPX`/`QQQ` put spreads (sell rich OTM wing as `SKEW` >= 145){vix_leg}"
+            wing = f"use ATM/25Δ `SPX`/`QQQ` put spreads (sell rich OTM wing as `SKEW` >= 150){vix_leg}"
         else:
             wing = "own outright ATM/25Δ `SPX`/`QQQ` puts or calendar put spreads"
-        return f"Negative VRP ({vrp:+.1f} pts: VIX below realized vol) — index gamma is underpriced; {wing}"
+        fwd_note = f", fwd {vrp_fwd:+.1f}" if vrp_fwd is not None else ""
+        return f"Negative VRP ({vrp:+.1f} pts 21D{fwd_note}: VIX below realized vol) — index gamma is underpriced; {wing}"
+    # Realized vol decaying rapidly: trailing 21D VRP negative only from old shocks while 5D RV sits below VIX
+    if vrp is not None and vrp <= -2.0 and vrp_5d is not None and vrp_5d > 0.0 and (vix is None or vix < 22.0):
+        skew_note = " (sell rich lower wing)" if (skew is not None and skew >= 150.0) else ""
+        return (
+            f"Transitioning VRP (21D {vrp:+.1f} pts vs 5D {vrp_5d:+.1f} pts — trailing shocks decaying, short-term RV below VIX) — "
+            f"avoid buying outright ATM puts/VIX calls; use defined-risk `SPX`/`QQQ` put spreads or collars{skew_note}"
+        )
+    if vrp_fwd is not None and vrp_fwd >= 4.0 and (vix is None or vix < 22.0):
+        return (
+            f"Rich forward VRP ({vrp_fwd:+.1f} pts: VIX well above EWMA realized vol) — index gamma is expensive; "
+            "favor financed `SPX`/`QQQ` put spreads or collars over outright long vol"
+        )
     if vvix is not None and vvix >= 115.0:
         return (
             f"Elevated vol-of-vol (`VVIX` {vvix:.1f}) — use defined-risk `SPX`/`QQQ` put spreads or collars; "
             "avoid buying expensive `VIX` calls"
         )
-    if skew is not None and skew >= 145.0:
+    if skew is not None and skew >= 150.0:
         vix_leg = (
             " or `VIX` call spreads (exploiting depressed `VVIX` < 90)"
             if (vvix is not None and vvix < 90.0)
@@ -748,13 +848,13 @@ def recommend_hedge_structure(
             f"Steep OTM tail skew (`SKEW` {skew:.1f}) — do NOT overpay for naked far-OTM crash puts; "
             f"fund `SPX`/`QQQ` 25Δ/10Δ put spreads (monetizing rich lower wing){vix_leg}"
         )
-    if vix is not None and vix <= 16.0 and (skew is None or skew < 135.0):
+    if vix is not None and vix <= 16.0 and (skew is None or skew < 140.0):
         return (
             "Low VIX + flat crash skew — outright OTM `SPX`/`QQQ` puts or put backspreads offer asymmetric cheap convexity"
         )
-    if cor1m is not None and cor1m <= 14.0:
+    if cor1m_pinch is True or (cor1m_pinch is None and cor1m is not None and cor1m <= 14.0):
         return (
-            "Dispersion pinch active (`COR1M` <= 14%) — favor index (`SPX`/`QQQ`) put spreads over single-stock puts "
+            "Dispersion pinch active — favor index (`SPX`/`QQQ`) put spreads over single-stock puts "
             "to capture correlation-snapback convexity"
         )
     return "Standard 1–2M `SPX`/`QQQ` put spreads sized to net beta"
@@ -971,8 +1071,49 @@ def compute_vol_control_allocation(vix: float | None, rv_1m_est: float | None, t
     return round(min(150.0, (target_vol / eff_vol) * 100.0), 1)
 
 
+def _compute_tsmom_at(closes: list[float], ref_vol_pct: float | None) -> int | None:
+    """Compute multi-speed volatility-scaled CTA TSMOM score (-100..+100): 21D (15%), 63D (25%), 126D (30%), 252D (30%)."""
+    if ref_vol_pct is None or ref_vol_pct <= 0 or len(closes) < 22:
+        return None
+    t_sum = 0.0
+    w_sum = 0.0
+    for lookback, w in ((21, 15.0), (63, 25.0), (126, 30.0), (252, 30.0)):
+        if len(closes) > lookback:
+            ret_k = math.log(closes[-1] / closes[-1 - lookback])
+            horizon_sigma = (ref_vol_pct / 100.0) * math.sqrt(lookback / 252.0)
+            if horizon_sigma > 0:
+                z = ret_k / horizon_sigma
+                sig = max(-1.0, min(1.0, z / 2.0))
+                t_sum += sig * w
+                w_sum += w
+    return int(round((t_sum / w_sum) * 100.0)) if w_sum > 0 else None
+
+
+def _compute_qtd_return_pct(cleaned: list[tuple[str, float, float | None, float | None, float | None, int]]) -> float | None:
+    """Return quarter-to-date % change anchored to the final close of the preceding calendar quarter."""
+    if len(cleaned) < 2:
+        return None
+    last_d, last_c = cleaned[-1][0], cleaned[-1][1]
+    try:
+        ld = dt.date.fromisoformat(last_d[:10])
+    except ValueError:
+        return None
+    cur_q = (ld.year, (ld.month - 1) // 3)
+    prev_q_close = None
+    for d, c, *_ in cleaned:
+        try:
+            dd = dt.date.fromisoformat(d[:10])
+        except ValueError:
+            continue
+        if (dd.year, (dd.month - 1) // 3) < cur_q:
+            prev_q_close = c
+    if prev_q_close is None or prev_q_close <= 0:
+        return None
+    return round(((last_c / prev_q_close) - 1.0) * 100.0, 2)
+
+
 def compute_ohlcv_analytics(bars: list[dict[str, Any]]) -> dict[str, Any]:
-    """Compute true close-to-close RV, overnight gap share, exact 21D shock roll-off calendar, and vol-scaled TSMOM.
+    """Compute true close-to-close RV, EWMA RV, overnight gap share, exact 21D/10D shock roll-off, QTD return, and vol-scaled TSMOM.
 
     Expects chronological or unordered OHLCV bar dicts containing `date` and positive `close` (optional `open`, `high`, `low`, `volume`).
     Normative specs: docs/specs/positioning/vol-control.md and docs/specs/positioning/cta-shock.md.
@@ -989,16 +1130,24 @@ def compute_ohlcv_analytics(bars: list[dict[str, Any]]) -> dict[str, Any]:
     rv_10d = core["rv_10d"]
     rv_21d = core["rv_21d"]
     rv_63d = core["rv_63d"]
+    rv_ewma = core.get("rv_ewma")
     gap_vol_ratio = core["gap_vol_ratio"]
     _rms_ann = core["rms_ann"]
 
-    # Exact 21D Vol-Control shock-day roll-off calendar
+    # Exact 21D Vol-Control shock-day roll-off calendar (5D, 10D, and full 21D steady-state horizons)
     rolloff_5d: list[dict[str, Any]] = []
     rolloff_5d_rms = None
     rem_16d_ss = None
+    rem_11d_ss = None
     proj_rv_21d_at_rv5 = None
     proj_rv_21d_at_50bp = None
     proj_rv_21d_at_100bp = None
+    proj_rv_10d_at_rv5 = None
+    proj_rv_10d_at_50bp = None
+    proj_rv_10d_at_100bp = None
+    proj_rv_full21_at_rv5 = None
+    proj_rv_full21_at_50bp = None
+    proj_rv_full21_at_100bp = None
     locked_shocks: list[dict[str, Any]] = []
     if len(log_rets) >= 21:
         win21 = log_rets[-21:]
@@ -1007,49 +1156,61 @@ def compute_ohlcv_analytics(bars: list[dict[str, Any]]) -> dict[str, Any]:
             rolloff_5d.append({"t_plus": idx, "date": d, "pct": round(pct, 2)})
         rolloff_5d_rms = _rms_ann([x[2] for x in oldest5])
         rem_16d_ss = sum(x[2] * x[2] for x in win21[5:])
+        rem_11d_ss = sum(x[2] * x[2] for x in win21[10:])
         rv5_daily = math.sqrt(sum(r * r for r in all_lrs[-5:]) / 5.0)
-        proj_rv_21d_at_rv5 = round(math.sqrt((rem_16d_ss + 5.0 * (rv5_daily ** 2)) / 21.0) * math.sqrt(252.0) * 100.0, 2)
-        proj_rv_21d_at_50bp = round(math.sqrt((rem_16d_ss + 5.0 * (0.005 ** 2)) / 21.0) * math.sqrt(252.0) * 100.0, 2)
-        proj_rv_21d_at_100bp = round(math.sqrt((rem_16d_ss + 5.0 * (0.010 ** 2)) / 21.0) * math.sqrt(252.0) * 100.0, 2)
+        ann_scale = math.sqrt(252.0) * 100.0
+        proj_rv_21d_at_rv5 = round(math.sqrt((rem_16d_ss + 5.0 * (rv5_daily ** 2)) / 21.0) * ann_scale, 2)
+        proj_rv_21d_at_50bp = round(math.sqrt((rem_16d_ss + 5.0 * (0.005 ** 2)) / 21.0) * ann_scale, 2)
+        proj_rv_21d_at_100bp = round(math.sqrt((rem_16d_ss + 5.0 * (0.010 ** 2)) / 21.0) * ann_scale, 2)
+        proj_rv_10d_at_rv5 = round(math.sqrt((rem_11d_ss + 10.0 * (rv5_daily ** 2)) / 21.0) * ann_scale, 2)
+        proj_rv_10d_at_50bp = round(math.sqrt((rem_11d_ss + 10.0 * (0.005 ** 2)) / 21.0) * ann_scale, 2)
+        proj_rv_10d_at_100bp = round(math.sqrt((rem_11d_ss + 10.0 * (0.010 ** 2)) / 21.0) * ann_scale, 2)
+        proj_rv_full21_at_rv5 = round(rv5_daily * ann_scale, 2)
+        proj_rv_full21_at_50bp = round(0.005 * ann_scale, 2)
+        proj_rv_full21_at_100bp = round(0.010 * ann_scale, 2)
         for idx, (d, pct, _) in enumerate(win21, 1):
             if abs(pct) >= 1.50:
                 locked_shocks.append({"t_plus": idx, "date": d, "pct": round(pct, 2)})
 
-    # Multi-speed volatility-scaled CTA TSMOM score (-100..+100): 21D (15%), 63D (25%), 126D (30%), 252D (30%)
-    tsmom_score = None
+    # Multi-speed volatility-scaled CTA TSMOM score (-100..+100) + 5-session flow delta
     ref_vol = rv_63d or rv_21d
-    if ref_vol is not None and ref_vol > 0:
-        t_sum = 0.0
-        w_sum = 0.0
-        for lookback, w in ((21, 15.0), (63, 25.0), (126, 30.0), (252, 30.0)):
-            if len(closes) > lookback:
-                ret_k = math.log(closes[-1] / closes[-1 - lookback])
-                horizon_sigma = (ref_vol / 100.0) * math.sqrt(lookback / 252.0)
-                if horizon_sigma > 0:
-                    z = ret_k / horizon_sigma
-                    sig = max(-1.0, min(1.0, z / 2.0))
-                    t_sum += sig * w
-                    w_sum += w
-        if w_sum > 0:
-            tsmom_score = int(round((t_sum / w_sum) * 100.0))
+    tsmom_score = _compute_tsmom_at(closes, ref_vol)
+    tsmom_5d_chg = None
+    if tsmom_score is not None and len(closes) >= 27 and len(all_lrs) >= 26:
+        prev_lrs = all_lrs[:-5]
+        prev_ref_vol = _rms_ann(prev_lrs[-63:]) if len(prev_lrs) >= 63 else (_rms_ann(prev_lrs[-21:]) if len(prev_lrs) >= 21 else None)
+        prev_tsmom = _compute_tsmom_at(closes[:-5], prev_ref_vol)
+        if prev_tsmom is not None:
+            tsmom_5d_chg = tsmom_score - prev_tsmom
 
     return {
         "as_of": cleaned[-1][0],
         "bars": len(cleaned),
         "close": round(closes[-1], 2),
+        "closes": closes,
+        "qtd_ret_pct": _compute_qtd_return_pct(cleaned),
         "rv_5d": rv_5d,
         "rv_10d": rv_10d,
         "rv_21d": rv_21d,
         "rv_63d": rv_63d,
+        "rv_ewma": rv_ewma,
         "gap_vol_ratio": gap_vol_ratio,
         "rolloff_5d": rolloff_5d,
         "rolloff_5d_rms": rolloff_5d_rms,
         "rem_16d_ss": rem_16d_ss,
+        "rem_11d_ss": rem_11d_ss,
         "proj_rv_21d_at_rv5": proj_rv_21d_at_rv5,
         "proj_rv_21d_at_50bp": proj_rv_21d_at_50bp,
         "proj_rv_21d_at_100bp": proj_rv_21d_at_100bp,
+        "proj_rv_10d_at_rv5": proj_rv_10d_at_rv5,
+        "proj_rv_10d_at_50bp": proj_rv_10d_at_50bp,
+        "proj_rv_10d_at_100bp": proj_rv_10d_at_100bp,
+        "proj_rv_full21_at_rv5": proj_rv_full21_at_rv5,
+        "proj_rv_full21_at_50bp": proj_rv_full21_at_50bp,
+        "proj_rv_full21_at_100bp": proj_rv_full21_at_100bp,
         "locked_shocks": locked_shocks,
         "tsmom_score": tsmom_score,
+        "tsmom_5d_chg": tsmom_5d_chg,
         "log_rets": log_rets,
     }
 
@@ -1135,6 +1296,13 @@ def compute_risk_parity_metrics(
     }
 
 
+def _vol_ctrl_dollar_range(delta_pp: float | None) -> tuple[float, float] | None:
+    if delta_pp is None:
+        return None
+    frac = delta_pp / 100.0
+    return (round(frac * VOL_CONTROL_AUM_LOW_B, 1), round(frac * VOL_CONTROL_AUM_HIGH_B, 1))
+
+
 def compute_vol_control_details(
     vix: float | None,
     rv_1w: float | None,
@@ -1143,10 +1311,10 @@ def compute_vol_control_details(
     *,
     ohlcv_rolloff: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compute Fast vs Blended Vol-Control allocations, exact or variance-weighted 5D delta, breakeven %, and vol_source.
+    """Compute Fast vs Blended Vol-Control allocations, exact 5D/10D/21D roll-off deltas, $B flow est, and breakeven %.
 
     When `ohlcv_rolloff` (from `compute_ohlcv_analytics`) provides true close-to-close `rv_5d`, `rv_21d`, and
-    `proj_rv_21d_at_rv5`, exact remaining-16-day variance roll-off is used instead of the smooth 16/21 blend.
+    projected window RVs, exact remaining-variance roll-off is used instead of the smooth 16/21 blend.
     Normative spec: docs/specs/positioning/vol-control.md.
     """
     use_c2c = bool(
@@ -1183,26 +1351,51 @@ def compute_vol_control_details(
     # Steady-state allocation if current 1W RV persists for a full 21D window while VIX holds steady
     proj_blended = compute_vol_control_allocation(vix, eff_rv_1w, target_vol=target_vol) if has_rv1w else None
 
-    alloc_5d_calm = None
-    delta_5d_calm = None
-    alloc_5d_active = None
-    delta_5d_active = None
+    def _proj_pair(rv_val: Any) -> tuple[float | None, float | None]:
+        if rv_val is None:
+            return None, None
+        al = compute_vol_control_allocation(vix, float(rv_val), target_vol=target_vol)
+        dp = round(al - blended, 1) if (al is not None and blended is not None) else None
+        return al, dp
+
+    alloc_5d_calm = delta_5d_calm = alloc_5d_active = delta_5d_active = None
+    alloc_10d = delta_10d = alloc_10d_calm = delta_10d_calm = alloc_10d_active = delta_10d_active = None
+    alloc_21d = delta_21d = alloc_21d_calm = delta_21d_calm = alloc_21d_active = delta_21d_active = None
+
     if use_c2c and ohlcv_rolloff and ohlcv_rolloff.get("proj_rv_21d_at_rv5") is not None:
         alloc_5d = compute_vol_control_allocation(vix, float(ohlcv_rolloff["proj_rv_21d_at_rv5"]), target_vol=target_vol)
-        if ohlcv_rolloff.get("proj_rv_21d_at_50bp") is not None:
-            alloc_5d_calm = compute_vol_control_allocation(vix, float(ohlcv_rolloff["proj_rv_21d_at_50bp"]), target_vol=target_vol)
-            delta_5d_calm = round(alloc_5d_calm - blended, 1) if (alloc_5d_calm is not None and blended is not None) else None
-        if ohlcv_rolloff.get("proj_rv_21d_at_100bp") is not None:
-            alloc_5d_active = compute_vol_control_allocation(vix, float(ohlcv_rolloff["proj_rv_21d_at_100bp"]), target_vol=target_vol)
-            delta_5d_active = round(alloc_5d_active - blended, 1) if (alloc_5d_active is not None and blended is not None) else None
+        alloc_5d_calm, delta_5d_calm = _proj_pair(ohlcv_rolloff.get("proj_rv_21d_at_50bp"))
+        alloc_5d_active, delta_5d_active = _proj_pair(ohlcv_rolloff.get("proj_rv_21d_at_100bp"))
+        alloc_10d, delta_10d = _proj_pair(ohlcv_rolloff.get("proj_rv_10d_at_rv5"))
+        alloc_10d_calm, delta_10d_calm = _proj_pair(ohlcv_rolloff.get("proj_rv_10d_at_50bp"))
+        alloc_10d_active, delta_10d_active = _proj_pair(ohlcv_rolloff.get("proj_rv_10d_at_100bp"))
+        alloc_21d, delta_21d = _proj_pair(ohlcv_rolloff.get("proj_rv_full21_at_rv5"))
+        alloc_21d_calm, delta_21d_calm = _proj_pair(ohlcv_rolloff.get("proj_rv_full21_at_50bp"))
+        alloc_21d_active, delta_21d_active = _proj_pair(ohlcv_rolloff.get("proj_rv_full21_at_100bp"))
     elif has_rv1m and has_rv1w:
-        # Variance-weighted 5-session-ahead 1M RV avoids 1/sigma linear convexity overstatement
+        # Variance-weighted 5/10-session-ahead 1M RV avoids 1/sigma linear convexity overstatement
         rv_1m_5d = math.sqrt((16.0 * (eff_rv_1m ** 2) + 5.0 * (eff_rv_1w ** 2)) / 21.0)  # type: ignore[operator]
+        rv_1m_10d = math.sqrt((11.0 * (eff_rv_1m ** 2) + 10.0 * (eff_rv_1w ** 2)) / 21.0)  # type: ignore[operator]
         alloc_5d = compute_vol_control_allocation(vix, rv_1m_5d, target_vol=target_vol)
+        alloc_10d, delta_10d = _proj_pair(rv_1m_10d)
+        alloc_21d, delta_21d = proj_blended, (
+            round(proj_blended - blended, 1) if (proj_blended is not None and blended is not None) else None
+        )
     else:
         alloc_5d = None
 
     delta_5d = round(alloc_5d - blended, 1) if (alloc_5d is not None and blended is not None) else None
+    high_vol_stress = bool((eff_rv_1w is not None and eff_rv_1w >= 16.0) or (vix is not None and vix >= 18.0))
+    if delta_21d is not None and delta_21d >= THRESHOLDS.vc_pipe_buy_pp:
+        pipeline_flow = "RE-LEVERAGING PIPELINE"
+        pipeline_note = f"If 1W RV persists, 21D Vol-Control allocation expands {delta_21d:+.1f}pp as trailing shocks roll off"
+    elif delta_21d is not None and delta_21d <= THRESHOLDS.vc_pipe_sell_pp and high_vol_stress:
+        pipeline_flow = "DE-LEVERAGING PIPELINE"
+        pipeline_note = f"If elevated 1W RV persists, 21D Vol-Control allocation contracts {delta_21d:+.1f}pp"
+    else:
+        pipeline_flow = "NEUTRAL"
+        pipeline_note = "21D Vol-Control allocation pipeline broadly flat at current 1W RV"
+
     # Daily SPY close-to-close move % above which realized vol expands (annualized RV / sqrt(252))
     breakeven_daily_pct = round(eff_rv_1m / math.sqrt(252), 2) if has_rv1m else None
     return {
@@ -1215,6 +1408,22 @@ def compute_vol_control_details(
         "delta_5d_calm_pp": delta_5d_calm,
         "alloc_5d_active": alloc_5d_active,
         "delta_5d_active_pp": delta_5d_active,
+        "alloc_10d": alloc_10d,
+        "delta_10d_pp": delta_10d,
+        "alloc_10d_calm": alloc_10d_calm,
+        "delta_10d_calm_pp": delta_10d_calm,
+        "alloc_10d_active": alloc_10d_active,
+        "delta_10d_active_pp": delta_10d_active,
+        "alloc_21d": alloc_21d,
+        "delta_21d_pp": delta_21d,
+        "alloc_21d_calm": alloc_21d_calm,
+        "delta_21d_calm_pp": delta_21d_calm,
+        "alloc_21d_active": alloc_21d_active,
+        "delta_21d_active_pp": delta_21d_active,
+        "flow_b_range_5d": _vol_ctrl_dollar_range(delta_5d),
+        "flow_b_range_21d": _vol_ctrl_dollar_range(delta_21d),
+        "pipeline_flow": pipeline_flow,
+        "pipeline_note": pipeline_note,
         "breakeven_daily_pct": breakeven_daily_pct,
         "rv_1w_used": eff_rv_1w,
         "rv_1m_used": eff_rv_1m,
@@ -1293,11 +1502,14 @@ def compute_cta_shock_matrix(
     spy_rv_1m: float | None = None,
     vix: float | None = None,
     spy_ohlcv: dict[str, Any] | None = None,
+    ohlcv_map: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Simulate 1-week equity shock scenarios (+2%, Flat, -1.5%, -3%, -5%) across SPY/QQQ/IWM CTA + Vol-Control.
 
-    Implied flow is driven by *marginal score change (delta_score) and fresh DMA trigger flips*, not static level.
-    Major SPY/QQQ 50D/200D breaks on non-zero shocks always classify as cliff de-risking (never masked by |w_delta|<=4).
+    When `ohlcv_map` supplies recent closes, a 5-session linear path recomputes drifting 20/50/200-DMAs and
+    TSMOM scores instead of freezing moving averages at T+0. "Broad CTA Selling / Cliff De-risking" requires
+    `w_delta <= -20` alone, a major SPY/QQQ 200D break with `w_delta <= -10`, or a major 50D break with
+    `w_delta <= -15`; an isolated break with modest score change classifies as "Moderate CTA Supply (50D/200D break)".
     Normative spec: docs/specs/positioning/cta-shock.md.
     """
     eq_rows = [r for r in cta_rows if r["ticker"] in ("SPY", "QQQ", "IWM")]
@@ -1315,6 +1527,19 @@ def compute_cta_shock_matrix(
     rem_16d_ss = spy_ohlcv.get("rem_16d_ss") if isinstance(spy_ohlcv, dict) else None
     weekly_sigma_pct = (eff_rv_1m or vix) / math.sqrt(52.0) if ((eff_rv_1m or vix) and (eff_rv_1m or vix) > 0) else None  # type: ignore[operator]
 
+    # Precompute baseline weighted TSMOM when OHLCV closes exist
+    o_map = ohlcv_map or {}
+    base_tsmom_pairs: list[tuple[str, int]] = []
+    for r in eq_rows:
+        oh = o_map.get(r["ticker"]) or (spy_ohlcv if r["ticker"] == "SPY" else None)
+        if isinstance(oh, dict) and oh.get("tsmom_score") is not None:
+            base_tsmom_pairs.append((r["ticker"], int(oh["tsmom_score"])))
+    base_tsmom_wt: int | None = None
+    if base_tsmom_pairs:
+        tw = sum(CTA_EQUITY_WEIGHTS.get(tk, 0.0) for tk, _ in base_tsmom_pairs)
+        if tw > 0:
+            base_tsmom_wt = int(round(sum(s * CTA_EQUITY_WEIGHTS.get(tk, 0.0) for tk, s in base_tsmom_pairs) / tw))
+
     scenarios = [
         ("+2.0% Rally", 0.020),
         ("Flat (0.0%)", 0.0),
@@ -1327,6 +1552,7 @@ def compute_cta_shock_matrix(
         above_cnt = 0
         total_cnt = 0
         scores: list[tuple[str, float]] = []
+        sim_tsmom_pairs: list[tuple[str, int]] = []
         all_flips: list[str] = []
         major_flips: list[str] = []
         for r in eq_rows:
@@ -1334,12 +1560,17 @@ def compute_cta_shock_matrix(
             px = m.get("price")
             if px is None or px <= 0:
                 continue
+            oh = o_map.get(r["ticker"]) or (spy_ohlcv if r["ticker"] == "SPY" else None)
+            hist_closes = (oh.get("closes") if isinstance(oh, dict) else None) or []
             sim_px = px * (1.0 + shock)
+            # 5-step linear path to approximate rolling moving-average drift over 1 week
+            sim_path = [px * (1.0 + shock * (step / 5.0)) for step in range(1, 6)]
+            sim_closes = list(hist_closes) + sim_path if len(hist_closes) >= 20 else []
             tr = m["triggers"]
             s_sum = 0.0
             w_sum = 0.0
-            for key, dma_label, w in (("dma20", "20D", 25.0), ("dma50", "50D", 35.0), ("dma200", "200D", 40.0)):
-                lvl = tr.get(key)
+            for key, dma_label, win, w in (("dma20", "20D", 20, 25.0), ("dma50", "50D", 50, 35.0), ("dma200", "200D", 200, 40.0)):
+                lvl = (sum(sim_closes[-win:]) / win) if len(sim_closes) >= win else tr.get(key)
                 if lvl is None or lvl <= 0:
                     continue
                 total_cnt += 1
@@ -1361,6 +1592,11 @@ def compute_cta_shock_matrix(
                 w_sum += w
             if w_sum > 0:
                 scores.append((r["ticker"], (s_sum / w_sum) * 100.0))
+            if sim_closes and isinstance(oh, dict):
+                ref_vol = oh.get("rv_63d") or oh.get("rv_21d")
+                ts_sim = _compute_tsmom_at(sim_closes, ref_vol)
+                if ts_sim is not None:
+                    sim_tsmom_pairs.append((r["ticker"], ts_sim))
 
         comp = int(round(sum(s for _, s in scores) / len(scores))) if scores else 0
         wt_sum = sum(CTA_EQUITY_WEIGHTS.get(tk, 0.0) for tk, _ in scores)
@@ -1368,13 +1604,23 @@ def compute_cta_shock_matrix(
         delta = comp - base_eq
         w_delta = w_comp - base_w
 
-        has_major_break = any("breaks 200D" in n or "breaks 50D" in n for n in major_flips)
+        tsmom_wt = tsmom_delta = None
+        if base_tsmom_wt is not None and sim_tsmom_pairs:
+            tw = sum(CTA_EQUITY_WEIGHTS.get(tk, 0.0) for tk, _ in sim_tsmom_pairs)
+            if tw > 0:
+                tsmom_wt = int(round(sum(s * CTA_EQUITY_WEIGHTS.get(tk, 0.0) for tk, s in sim_tsmom_pairs) / tw))
+                tsmom_delta = tsmom_wt - base_tsmom_wt
+
+        has_major_break_200 = any("breaks 200D" in n for n in major_flips)
+        has_major_break_50 = any("breaks 50D" in n for n in major_flips)
         has_major_reclaim = any("reclaims" in n for n in major_flips)
 
         if shock == 0.0:
             flow = "Minimal Marginal CTA Turnover (Hold)"
-        elif w_delta <= -20 or has_major_break:
+        elif w_delta <= -20 or (has_major_break_200 and w_delta <= -10) or (has_major_break_50 and w_delta <= -15):
             flow = "Broad CTA Selling / Cliff De-risking"
+        elif has_major_break_50 or has_major_break_200:
+            flow = "Moderate CTA Supply (50D/200D break)"
         elif w_delta >= 18 or (w_delta >= 10 and has_major_reclaim):
             flow = "CTA Buying / Short-Covering Acceleration"
         elif abs(w_delta) <= 4:
@@ -1419,12 +1665,72 @@ def compute_cta_shock_matrix(
                 "weighted_score": w_comp,
                 "delta_score": delta,
                 "weighted_delta": w_delta,
+                "tsmom_weighted": tsmom_wt,
+                "tsmom_delta": tsmom_delta,
                 "vc_delta_pp": vc_delta_pp,
                 "flow": flow,
                 "flips": ", ".join(all_flips) if all_flips else "No major 50D/200D flips",
             }
         )
     return results
+
+
+def _easter_date(year: int) -> dt.date:
+    """Anonymous Gregorian algorithm for Easter Sunday (used solely for Good Friday NYSE holiday)."""
+    a = year % 19
+    b, c = divmod(year, 100)
+    d, e = divmod(b, 4)
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    ell = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * ell) // 451
+    month, day = divmod(h + ell - 7 * m + 114, 31)
+    return dt.date(year, month, day + 1)
+
+
+def _nth_weekday(year: int, month: int, weekday: int, n: int) -> dt.date:
+    first = dt.date(year, month, 1)
+    offset = (weekday - first.weekday()) % 7
+    return first + dt.timedelta(days=offset + 7 * (n - 1))
+
+
+def _observed_holiday(d: dt.date) -> dt.date:
+    if d.weekday() == 5:  # Saturday -> Friday
+        return d - dt.timedelta(days=1)
+    if d.weekday() == 6:  # Sunday -> Monday
+        return d + dt.timedelta(days=1)
+    return d
+
+
+def _us_market_holidays(year: int) -> set[dt.date]:
+    """Return standard NYSE full-day holiday dates for the given calendar year."""
+    memorial = dt.date(year, 5, 31)
+    while memorial.weekday() != 0:
+        memorial -= dt.timedelta(days=1)
+    holidays = {
+        _observed_holiday(dt.date(year, 1, 1)),   # New Year's Day
+        _nth_weekday(year, 1, 0, 3),              # MLK Jr. Day
+        _nth_weekday(year, 2, 0, 3),              # Presidents' Day
+        _easter_date(year) - dt.timedelta(days=2),  # Good Friday
+        memorial,                                  # Memorial Day
+        _observed_holiday(dt.date(year, 6, 19)),  # Juneteenth
+        _observed_holiday(dt.date(year, 7, 4)),   # Independence Day
+        _nth_weekday(year, 9, 0, 1),              # Labor Day
+        _nth_weekday(year, 11, 3, 4),             # Thanksgiving
+        _observed_holiday(dt.date(year, 12, 25)), # Christmas
+    }
+    return holidays
+
+
+def _prev_trading_day(d: dt.date) -> dt.date:
+    """Shift weekend or NYSE holiday backward to the nearest prior trading day."""
+    hols = _us_market_holidays(d.year) | _us_market_holidays(d.year - 1)
+    cur = d
+    while cur.weekday() >= 5 or cur in hols:
+        cur -= dt.timedelta(days=1)
+    return cur
 
 
 def _third_friday(year: int, month: int) -> dt.date:
@@ -1437,7 +1743,7 @@ def _vix_expiration(year: int, month: int) -> dt.date:
     """Standard CBOE VIX expiration: the Wednesday 30 calendar days prior to the *following* month's 3rd Friday."""
     next_y = year + (1 if month == 12 else 0)
     next_m = 1 if month == 12 else month + 1
-    return _third_friday(next_y, next_m) - dt.timedelta(days=30)
+    return _prev_trading_day(_third_friday(next_y, next_m) - dt.timedelta(days=30))
 
 
 def us_market_date(now_utc: dt.datetime) -> dt.date:
@@ -1453,12 +1759,18 @@ def is_quarterly_roll_date(date_str: str) -> bool:
         return False
     if d.month not in (3, 6, 9, 12):
         return False
-    qw = _third_friday(d.year, d.month)
+    qw = _prev_trading_day(_third_friday(d.year, d.month))
     return abs((d - qw).days) <= 7
 
 
-def compute_mechanical_calendar(ref_date: dt.date, spy_rel_vol: float | None = None) -> list[tuple[str, str]]:
-    """Compute deterministic mechanical equity flow windows (VIXpiration, OpEx, Quarter-End, Buyback Blackout, Holiday Tape)."""
+def compute_mechanical_calendar(
+    ref_date: dt.date,
+    spy_rel_vol: float | None = None,
+    *,
+    spy_qtd_pct: float | None = None,
+    tlt_qtd_pct: float | None = None,
+) -> list[tuple[str, str]]:
+    """Compute holiday-adjusted mechanical equity flow windows (VIXpiration, OpEx, QTD rebalance direction, Buyback Blackout, Holiday Tape)."""
     flags: list[tuple[str, str]] = []
 
     vixp = _vix_expiration(ref_date.year, ref_date.month)
@@ -1471,35 +1783,49 @@ def compute_mechanical_calendar(ref_date: dt.date, spy_rel_vol: float | None = N
             )
         )
 
-    opex = _third_friday(ref_date.year, ref_date.month)
+    raw_opex = _third_friday(ref_date.year, ref_date.month)
+    opex = _prev_trading_day(raw_opex)
     days_to_opex = (opex - ref_date).days
     is_quad = ref_date.month in (3, 6, 9, 12)
     if -2 <= days_to_opex <= 5:
         label = "Quad Witching OpEx" if is_quad else "Monthly OpEx"
-        flags.append((label, f"3rd Friday `{opex.isoformat()}` ({days_to_opex:+d}d) — dealer gamma pin/unclench window."))
+        hol_note = " (holiday-adjusted Thu)" if opex != raw_opex else ""
+        flags.append((label, f"Expiry `{opex.isoformat()}`{hol_note} ({days_to_opex:+d}d) — dealer gamma pin/unclench window."))
 
     next_month = dt.date(ref_date.year + (1 if ref_date.month == 12 else 0), 1 if ref_date.month == 12 else ref_date.month + 1, 1)
-    month_end = next_month - dt.timedelta(days=1)
+    raw_me = next_month - dt.timedelta(days=1)
+    month_end = _prev_trading_day(raw_me)
     days_to_me = (month_end - ref_date).days
     if 0 <= days_to_me <= 5:
         me_label = "Quarter/Year-End Rebalance" if ref_date.month in (3, 6, 9, 12) else "Month-End Rebalance"
-        flags.append((me_label, f"{days_to_me}d to `{month_end.isoformat()}` — pension/target-date equity-vs-bond rebalance flows."))
+        dir_note = "pension/target-date equity-vs-bond rebalance flows"
+        if spy_qtd_pct is not None and tlt_qtd_pct is not None:
+            spread = spy_qtd_pct - tlt_qtd_pct
+            if spread >= 2.0:
+                dir_note = f"SPY−TLT QTD **{spread:+.1f}%** → est. **equity selling / bond buying** pension rebalance"
+            elif spread <= -2.0:
+                dir_note = f"SPY−TLT QTD **{spread:+.1f}%** → est. **equity buying / bond selling** pension rebalance"
+            else:
+                dir_note = f"SPY−TLT QTD **{spread:+.1f}%** → broadly balanced equity/bond rebalance"
+        flags.append((me_label, f"{days_to_me}d to last trading day `{month_end.isoformat()}` — {dir_note}."))
 
     md_tuple = (ref_date.month, ref_date.day)
     in_blackout = (
-        (3, 15) <= md_tuple <= (4, 22)
-        or (6, 15) <= md_tuple <= (7, 22)
-        or (9, 15) <= md_tuple <= (10, 22)
+        (3, 15) <= md_tuple <= (5, 5)
+        or (6, 15) <= md_tuple <= (8, 5)
+        or (9, 15) <= md_tuple <= (11, 5)
         or md_tuple >= (12, 15)
-        or md_tuple <= (1, 22)
+        or md_tuple <= (2, 5)
     )
     if in_blackout:
-        flags.append(("Buyback Blackout Window", "Discretionary corporate buyback bid reduced ahead of quarterly earnings (10b5-1 plans only)."))
+        flags.append(("Buyback Blackout Window", "Discretionary corporate buyback bid reduced through post-earnings window (10b5-1 plans only)."))
 
     is_year_end_holiday = md_tuple >= (12, 22) or md_tuple <= (1, 3)
-    if is_year_end_holiday or (spy_rel_vol is not None and spy_rel_vol < 0.65):
-        rv_note = f"SPY RelVol **{spy_rel_vol:.2f}x** avg" if spy_rel_vol is not None else "year-end holiday week"
-        flags.append(("Thin Liquidity Tape", f"{rv_note} — compressed headline VIX can mask sharp air-pocket gap risk."))
+    if spy_rel_vol is not None and spy_rel_vol < 0.65:
+        flags.append(("Thin Liquidity Tape", f"SPY RelVol **{spy_rel_vol:.2f}x** avg — compressed headline VIX can mask sharp air-pocket gap risk."))
+    elif is_year_end_holiday:
+        rv_ctx = f" (SPY RelVol **{spy_rel_vol:.2f}x** avg)" if spy_rel_vol is not None else ""
+        flags.append(("Holiday Week / Book-Depth Risk", f"Year-end holiday week{rv_ctx} — order-book depth typically thinner despite headline volume; favor limit orders."))
 
     if not flags:
         flags.append(("Clean Flow Window", "No VIXpiration, OpEx, quarter-end rebalance, or peak buyback blackout overlap today."))
@@ -2236,22 +2562,37 @@ def classify_positioning_regime(
     *,
     vix9d_ratio: float | None = None,
     vvix: float | None = None,
+    vvix_pct_1y: float | None = None,
+    vvix_n: int = 0,
     skew: float | None = None,
     has_trigger_cliff: bool = False,
     has_fresh_breach: bool = False,
     factor_stress: bool = False,
     correlation_pinch: bool = False,
     vol_ctrl_flow: str | None = None,
+    vol_ctrl_delta_21d: float | None = None,
+    tsmom_5d_chg: int | None = None,
+    rv_5d: float | None = None,
+    rv_21d: float | None = None,
+    prior_10d_max_vr: float | None = None,
     vix_live: float | None = None,
     vix_live_ratio: float | None = None,
 ) -> tuple[str, str]:
-    """Classify the institutional systematic-flow regime and dynamic vol-surface-aware desk stance.
+    """Classify the institutional systematic-flow regime, separating positioning *level* from active *flow*.
 
+    Precedence: DATA UNAVAILABLE -> MECHANICAL FLUSH -> FRAGILE / TRIGGER CLIFF -> CROWDED / AIR-POCKET
+    -> SYSTEMATIC RE-RISKING -> ASYMMETRIC LONG -> STOCK-PICKER GRIND.
     Normative spec: docs/specs/positioning/regime.md.
     """
     eff_vr = vix_ratio
     if vix_live_ratio is not None and (eff_vr is None or vix_live_ratio > eff_vr):
         eff_vr = vix_live_ratio
+
+    vvix_elevated = (
+        (vvix_pct_1y is not None and vvix_pct_1y >= THRESHOLDS.vvix_elev_pct)
+        if (vvix_n >= THRESHOLDS.min_pct_obs and vvix_pct_1y is not None)
+        else (vvix is not None and vvix >= THRESHOLDS.vvix_elev_fallback)
+    )
 
     if (
         vix is None
@@ -2270,6 +2611,14 @@ def classify_positioning_regime(
             "DATA UNAVAILABLE",
             "Core volatility, CTA, and positioning feeds were unavailable — freeze net-new gross expansion until feeds recover.",
         )
+
+    cta_active_sell = bool(
+        tsmom_5d_chg is not None
+        and tsmom_5d_chg <= THRESHOLDS.cta_flush_tsmom_5d_chg
+        and rv_5d is not None
+        and rv_21d is not None
+        and rv_5d > rv_21d
+    )
     if (
         (eff_vr is not None and eff_vr >= 1.00)
         or (
@@ -2279,27 +2628,37 @@ def classify_positioning_regime(
         )
         or (vix is not None and vix >= 25.0)
         or (vix_live is not None and vix_live >= 25.0)
-        or cta_score <= -35
+        or cta_active_sell
         or vol_ctrl_flow == "FORCED SELLING"
     ):
         return (
             "MECHANICAL FLUSH",
             "Forced CTA / Vol-Control de-leveraging active. Wait for VIX/VIX3M to peak and drop back < 0.98 before adding high-beta size (`NBIS`, `BE`, `EROC`); monetize/roll existing hedges rather than chasing peak vol.",
         )
-    if (
-        (vix is not None and vix <= 13.0)
-        and (vol_ctrl_alloc is not None and vol_ctrl_alloc >= 115.0)
-        and cta_score >= 60
-        and (es_pct is not None and es_pct >= 80.0)
-    ):
-        return (
-            "CROWDED / AIR-POCKET",
-            "Vol-Control & CTAs near max long with compressed vol. Limited marginal mechanical buyer — tighten stops and fund convex downside hedges (see Optimal Hedge Expression).",
+
+    flush_exhausted = bool(
+        prior_10d_max_vr is not None
+        and prior_10d_max_vr >= 1.00
+        and eff_vr is not None
+        and eff_vr < 0.98
+    )
+    rerisk_pipeline = bool(
+        flush_exhausted
+        or (
+            eff_vr is not None
+            and eff_vr <= THRESHOLDS.rerisk_vr_max
+            and vol_ctrl_alloc is not None
+            and vol_ctrl_alloc <= THRESHOLDS.rerisk_vc_max
+            and vol_ctrl_delta_21d is not None
+            and vol_ctrl_delta_21d >= THRESHOLDS.rerisk_d21_min
+            and (cta_score <= THRESHOLDS.rerisk_cta_max or (es_pct is not None and es_pct <= THRESHOLDS.rerisk_es_pct_max))
         )
+    )
+
     if (
-        ((has_trigger_cliff or has_fresh_breach) and (factor_stress or correlation_pinch or (skew is not None and skew >= 145.0) or (vvix is not None and vvix >= 110.0)))
-        or (factor_stress and ((skew is not None and skew >= 145.0) or correlation_pinch))
-        or (correlation_pinch and ((skew is not None and skew >= 145.0) or (vvix is not None and vvix >= 110.0)))
+        ((has_trigger_cliff or has_fresh_breach) and (factor_stress or correlation_pinch or (skew is not None and skew >= 150.0) or vvix_elevated))
+        or (factor_stress and ((skew is not None and skew >= 150.0) or correlation_pinch))
+        or (correlation_pinch and ((skew is not None and skew >= 150.0) or vvix_elevated))
     ):
         drivers: list[str] = []
         if has_trigger_cliff:
@@ -2310,14 +2669,48 @@ def classify_positioning_regime(
             drivers.append("AI-beta/momentum (`SMH`/`MTUM`) factor drawdown")
         if correlation_pinch:
             drivers.append("extreme `COR1M` dispersion pinch")
-        if skew is not None and skew >= 145.0:
+        if skew is not None and skew >= 150.0:
             drivers.append(f"elevated tail skew (`SKEW` {skew:.1f})")
-        if vvix is not None and vvix >= 110.0:
+        if vvix_elevated and vvix is not None:
             drivers.append(f"stressed vol-of-vol (`VVIX` {vvix:.1f})")
+        tailwind_note = ""
+        if rerisk_pipeline:
+            d21_txt = f" (21D Vol-Control pipeline {vol_ctrl_delta_21d:+.1f}pp)" if vol_ctrl_delta_21d is not None else ""
+            exh_txt = " + recent VIX backwardation unclench" if flush_exhausted else ""
+            tailwind_note = f" **Flow tailwind:** light systematic positioning{d21_txt}{exh_txt} buffers index downside — avoid panic de-grossing into calm contango."
         return (
             "FRAGILE / TRIGGER CLIFF",
-            f"Headline VIX looks calm, but internals flash {', '.join(drivers)}. Avoid chasing breakouts; keep tight net beta, stage entries on confirmed support holds, and apply the vol-surface hedge below.",
+            f"Headline VIX looks calm, but internals flash {', '.join(drivers)}. Avoid chasing breakouts; keep tight net beta, stage entries on confirmed support holds, and apply the vol-surface hedge below.{tailwind_note}",
         )
+
+    crowded_hits = sum(
+        [
+            vix is not None and vix <= THRESHOLDS.crowded_vix_max,
+            vol_ctrl_alloc is not None and vol_ctrl_alloc >= THRESHOLDS.crowded_vc_min,
+            cta_score >= THRESHOLDS.crowded_cta_min,
+            es_pct is not None and es_pct >= THRESHOLDS.crowded_es_pct_min,
+        ]
+    )
+    if crowded_hits >= 3 and (eff_vr is None or eff_vr <= 0.92):
+        return (
+            "CROWDED / AIR-POCKET",
+            f"Systematic positioning crowded ({crowded_hits}/4 crowding gauges active) with compressed vol. Limited marginal mechanical buyer — tighten stops and fund convex downside hedges (see Optimal Hedge Expression).",
+        )
+
+    if rerisk_pipeline:
+        bits: list[str] = []
+        if vol_ctrl_alloc is not None:
+            bits.append(f"Vol-Control {vol_ctrl_alloc:.0f}%")
+        if vol_ctrl_delta_21d is not None:
+            bits.append(f"21D pipeline {vol_ctrl_delta_21d:+.1f}pp")
+        if flush_exhausted:
+            bits.append("VIX/VIX3M unclenched <0.98 post-backwardation")
+        detail = f" ({', '.join(bits)})" if bits else ""
+        return (
+            "SYSTEMATIC RE-RISKING",
+            f"Light positioning + contango vol curve{detail} creates mechanical re-leveraging and CTA short-covering tailwind. Stage adds into quality conviction longs (`NBIS`, `BE`, `RKT`) as breadth confirms.",
+        )
+
     if (
         (eff_vr is not None and eff_vr <= 0.93)
         and cta_score >= 10
@@ -2336,8 +2729,8 @@ def classify_positioning_regime(
     )
 
 
-SCORECARD_MIN_SCORE = -17
-SCORECARD_MAX_SCORE = 12
+SCORECARD_MIN_SCORE = -14
+SCORECARD_MAX_SCORE = 11
 
 
 def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
@@ -2380,48 +2773,52 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         "Steep contango funds carry; >1.0 or live VIX spike overrides stale EOD contango",
     )
 
-    # 2. Dispersion & Implied Correlation Pinch / Macro Correlation Stress [-2, +1] (U-shaped correlation physics)
+    # 2. Dispersion & Implied Correlation Pinch / Macro Correlation Stress [-2, +1] (percentile-gated U-shape)
     c1, dsp, vxns = ctx.get("cor1m"), ctx.get("disp_spread"), ctx.get("vxn_spread")
+    c1_pct, c1_n = ctx.get("cor1m_pct"), int(ctx.get("cor1m_n") or 0)
     corr_pinch = bool(ctx.get("corr_pinch"))
-    if corr_pinch or (c1 is not None and c1 >= 45.0):
+    corr_spike_flag = bool(ctx.get("corr_spike"))
+    use_c1_pct = c1_n >= THRESHOLDS.min_pct_obs and c1_pct is not None
+    if corr_pinch or (c1 is not None and c1 >= THRESHOLDS.cor1m_spike_abs):
         sc = -2
-    elif (c1 is not None and (c1 <= 16.0 or c1 >= 32.0)) or (vxns is not None and vxns >= 6.0):
+    elif corr_spike_flag or (not use_c1_pct and c1 is not None and (c1 <= 16.0 or c1 >= 32.0)) or (vxns is not None and vxns >= 6.0):
         sc = -1
-    elif c1 is not None and 18.0 <= c1 <= 28.0:
+    elif (use_c1_pct and 20.0 <= c1_pct <= 80.0) or (not use_c1_pct and c1 is not None and 18.0 <= c1 <= 28.0):  # type: ignore[operator]
         sc = 1
     else:
         sc = 0
         if c1 is None and vxns is None:
             missing_signals.append("Dispersion / Correlation Pinch")
+    c1_pct_s = f" ({_fmt_pct_rank(c1_pct)} 1Y)" if c1_pct is not None else ""
     add(
         "Dispersion / Correlation Pinch",
-        f"COR1M {_f(c1, '.1f', '%')} · DSPX−VIX {_f(dsp, '+.1f')} pts · VXN−VIX {_f(vxns, '+.1f')} pts",
+        f"COR1M {_f(c1, '.1f', '%')}{c1_pct_s} · DSPX−VIX {_f(dsp, '+.1f')} pts · VXN−VIX {_f(vxns, '+.1f')} pts",
         sc,
-        "U-shaped risk: <14% COR1M = dispersion pinch snapback; >=32% = macro correlation crisis",
+        "1Y-pct-gated U-shape: <=10th pct (<=20%) + DSPX−VIX>=15 = pinch; >=90th pct / >=45% = macro stress",
     )
 
-    # 3. Tail Skew & Vol-of-Vol [-2, +1]
+    # 3. Dealer Vol-of-Vol [-2, +1] (SKEW decoupled to hedge-cost expression only)
     sk, vv = ctx.get("skew"), ctx.get("vvix")
+    vv_pct, vv_n = ctx.get("vvix_pct_1y"), int(ctx.get("vvix_n") or 0)
+    use_vv_pct = vv_n >= THRESHOLDS.min_pct_obs and vv_pct is not None
     sc = 0
-    if sk is None and vv is None:
-        missing_signals.append("Dealer Vol-of-Vol & Tail Skew")
-    elif vv is not None and vv >= 125.0:
-        sc = -2  # acute vol-of-vol panic even when SKEW compresses during crash
-    else:
-        if sk is not None and sk >= 150.0:
-            sc -= 1
-        if vv is not None and vv >= 110.0:
-            sc -= 1
-        if sc == 0 and sk is not None and sk < 135.0 and (vv is None or vv < 92.0):
-            sc = 1
+    if vv is None and sk is None:
+        missing_signals.append("Dealer Vol-of-Vol (SKEW = Cost)")
+    elif vv is not None and vv >= THRESHOLDS.vvix_panic_abs:
+        sc = -2  # acute vol-of-vol panic
+    elif (use_vv_pct and vv_pct >= THRESHOLDS.vvix_elev_pct) or (not use_vv_pct and vv is not None and vv >= THRESHOLDS.vvix_elev_fallback):  # type: ignore[operator]
+        sc = -1
+    elif vv is not None and ((use_vv_pct and vv_pct <= 40.0) or (not use_vv_pct and vv < 92.0)):  # type: ignore[operator]
+        sc = 1
+    vv_pct_s = f" ({_fmt_pct_rank(vv_pct)} 1Y)" if vv_pct is not None else ""
     add(
-        "Dealer Vol-of-Vol & Tail Skew",
-        f"VVIX {_f(vv, '.1f')} · SKEW {_f(sk, '.1f')}",
+        "Dealer Vol-of-Vol (SKEW = Cost)",
+        f"VVIX {_f(vv, '.1f')}{vv_pct_s} · SKEW {_f(sk, '.1f')} _(hedge-cost only)_",
         sc,
-        "High SKEW + low VIX = rich crash tails (use put spreads); VVIX >=125 = acute vol-of-vol stress",
+        "Vol-cluster member (capped w/ #1 & #6); VVIX >=85th pct (-1) / >=125 (-2); SKEW guides option wing choice",
     )
 
-    # 4. Options Put/Call & OI Split [-1, +2] (prefers 5D smoothed ratios for low-frequency pod)
+    # 4. Options Put/Call & OI Split [-1, +2] (prefers 5D smoothed ratios; SPX P/C recalibrated to 1.35)
     eq_pc, spx_pc, vix_cp = ctx.get("equity_pc"), ctx.get("spx_pc"), ctx.get("vix_oi_cp")
     eq_5d, spx_5d = ctx.get("equity_pc_5d"), ctx.get("spx_pc_5d")
     eq_eval = eq_5d if eq_5d is not None else eq_pc
@@ -2430,12 +2827,12 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         sc, live = 0, "CBOE daily options stats unavailable"
         missing_signals.append("Options Sentiment Split")
     else:
-        if eq_eval <= 0.48 and spx_eval is not None and spx_eval >= 0.78:
+        if eq_eval <= 0.48 and spx_eval is not None and spx_eval >= 0.90:
             sc = -1
         elif eq_eval >= 0.80:
             sc = 2  # contrarian retail fear washout
-        elif spx_eval is not None and spx_eval >= 1.10:
-            sc = -1  # heavy institutional index put buying active
+        elif spx_eval is not None and spx_eval >= THRESHOLDS.spx_pc_hedged_abs:
+            sc = 0  # structurally >1.0; heavy hedging = hedged book, not automatic panic
         elif 0.55 <= eq_eval <= 0.72:
             sc = 1
         else:
@@ -2448,57 +2845,77 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         "Options Sentiment Split",
         live,
         sc,
-        "5D smoothed: Eq P/C <0.48 = call froth; SPX P/C >=1.10 = inst hedging; Eq >=0.80 = capitulation",
+        f"5D smoothed: Eq P/C <0.48 = call froth; SPX P/C >={THRESHOLDS.spx_pc_hedged_abs:.2f} = hedged (neutral); Eq >=0.80 = capitulation",
     )
 
-    # 5. CTA Level vs Cliff Convexity [-2, +1] (monotonic across sell cliffs & fresh DMA breaches)
+    # 5. CTA Trend & Symmetric Convexity [-2, +2] (TSMOM primary when available; upside cover symmetry)
     w_cta = ctx.get("weighted_cta")
+    tsmom_wt = ctx.get("cta_tsmom_weighted")
     eq_cta = ctx.get("eq_cta")
     d_down15 = ctx.get("shock_down15_delta")
+    d_up20 = ctx.get("shock_up20_delta")
+    primary_cta = tsmom_wt if tsmom_wt is not None else w_cta
+    primary_lbl = "TSMOM" if tsmom_wt is not None else "DMA"
     cliff = bool(ctx.get("has_cliff"))
     fresh_breach = bool(ctx.get("has_fresh_breach"))
-    if w_cta is None:
+    upside_asym = bool(
+        d_up20 is not None
+        and d_down15 is not None
+        and d_up20 >= abs(d_down15) + 10
+    )
+    if primary_cta is None:
         sc = 0
-        missing_signals.append("CTA Trend vs. Cliff Convexity")
-    elif w_cta <= -40 or ((cliff or fresh_breach) and d_down15 is not None and d_down15 <= -20):
+        missing_signals.append("CTA Trend & Convexity")
+    elif primary_cta <= -40 or ((cliff or fresh_breach) and d_down15 is not None and d_down15 <= -20 and not upside_asym):
         sc = -2
-    elif cliff or fresh_breach or w_cta <= -15:
+    elif (cliff or fresh_breach) and upside_asym:
+        sc = -1 if primary_cta < -20 else 0  # downside breach offset by asymmetric upside short-covering
+    elif primary_cta < 0 and upside_asym:
+        sc = 1  # light/short CTAs with asymmetric upside short-covering convexity
+    elif cliff or fresh_breach or primary_cta <= -15:
         sc = -1
-    elif 15 <= w_cta <= 65 and not cliff and not fresh_breach:
-        sc = 1
+    elif 15 <= primary_cta <= 65 and not cliff and not fresh_breach:
+        sc = 2 if upside_asym else 1
     else:
         sc = 0
     w_cta_s = f"{w_cta:+d}" if isinstance(w_cta, int) else _f(w_cta, "+.0f")
-    eq_cta_s = f"{eq_cta:+d}" if isinstance(eq_cta, int) else _f(eq_cta, "+.0f")
+    ts_s = f" · TSMOM {tsmom_wt:+d}" if isinstance(tsmom_wt, int) else ""
     d15_s = f"{d_down15:+d}" if isinstance(d_down15, int) else _f(d_down15, "+.0f")
+    u20_s = f"{d_up20:+d}" if isinstance(d_up20, int) else _f(d_up20, "+.0f")
     breach_tag = " · Fresh 50D/200D breach" if fresh_breach else ""
     add(
-        "CTA Trend vs. Cliff Convexity",
-        f"Notional-Wt CTA {w_cta_s} (Eq-Wt {eq_cta_s}) · -1.5% tape Δ {d15_s}{breach_tag}",
+        "CTA Trend & Convexity",
+        f"{primary_lbl} Wt {primary_cta:+d} (DMA Wt {w_cta_s}, Eq {eq_cta:+d}{ts_s}) · -1.5% Δ {d15_s} / +2% Δ {u20_s}{breach_tag}"
+        if isinstance(primary_cta, int) and isinstance(eq_cta, int)
+        else f"Notional-Wt CTA {w_cta_s} · -1.5% Δ {d15_s} / +2% Δ {u20_s}{breach_tag}",
         sc,
-        "Negative convexity at <1.5% sell cliffs or active 50D/200D breaches",
+        "Symmetric convexity: downside sell cliffs (-1/-2) vs short-covering asymmetry (+1/+2); vol-scaled TSMOM primary",
     )
 
-    # 6. Vol-Control Marginal Flow [-2, +2]
+    # 6. Vol-Control Marginal Flow & 21D Pipeline [-2, +2]
     vcf, d5 = ctx.get("vol_ctrl_flow"), ctx.get("vol_ctrl_delta_5d")
+    d21 = ctx.get("vol_ctrl_delta_21d")
     vc_alloc = ctx.get("vol_ctrl_alloc")
     if not vcf:
         sc = 0
         missing_signals.append("Vol-Control Marginal Flow")
     elif vcf == "FORCED SELLING":
         sc = -2
+    elif vcf == "MECHANICAL BUYING":
+        sc = 2 if (((d5 is not None and d5 >= 4.0) or (d21 is not None and d21 >= THRESHOLDS.vc_pipe_strong_buy_pp)) and (vc_alloc is None or vc_alloc < 125.0)) else 1
+    elif d21 is not None and d21 >= THRESHOLDS.vc_pipe_buy_pp and vcf != "MILD TRIMMING":
+        sc = 1  # conditional 21D re-leveraging pipeline capped at +1 until 5D buying confirms
     elif vcf == "MILD TRIMMING":
         sc = -1
-    elif vcf == "MECHANICAL BUYING":
-        sc = 2 if (d5 is not None and d5 >= 4.0 and (vc_alloc is None or vc_alloc < 125.0)) else 1
     else:
         sc = 0
+    d21_s = f" · 21D {_f(d21, '+.1f', 'pp')}" if d21 is not None else ""
     add(
         "Vol-Control Marginal Flow",
         f"`{vcf or 'UNAVAILABLE'}` · Alloc {_f(vc_alloc, '.0f', '%')} "
-        f"(5D proj {_f(d5, '+.1f', 'pp')} · BE ±{_f(ctx.get('vol_ctrl_be'), '.2f', '%/d')})",
+        f"(5D {_f(d5, '+.1f', 'pp')}{d21_s} · BE ±{_f(ctx.get('vol_ctrl_be'), '.2f', '%/d')})",
         sc,
-        "Exact 21D shock roll-offs (or 1W<<1M RV) govern true 5-day mechanical re-leveraging",
+        "Vol-cluster member (capped w/ #1 & #3); conditional 21D pipeline >=+10pp (+1), confirmed 5D buying (+2)",
     )
 
     # 7. Factor, Breadth & Pod-Shop Tape [-2, +2] (1M-confirmed standalone high-beta override)
@@ -2565,7 +2982,7 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
     cot_live = (
         "CFTC COT stale (>14d) — omitted from scoring"
         if cot_stale
-        else f"ES {_f(es_pct, '.0f')}th · RTY {_f(rty_pct, '.0f')}th · VIX {_f(vix_pct, '.0f')}th · JPY Net {jpy_s}"
+        else f"ES {_fmt_pct_rank(es_pct)} · RTY {_fmt_pct_rank(rty_pct)} · VIX {_fmt_pct_rank(vix_pct)} · JPY Net {jpy_s}"
         + (" (SQUEEZE)" if (jpy_pct is not None and jpy_pct <= 15.0 and fxy_1w is not None and fxy_1w >= 1.5) else " _(ctx)_")
     )
     add(
@@ -2575,16 +2992,27 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         "Crowded short VIX (≤20th), unhedged RTY (≥85th w/ IWM<200D or ≥90th), or JPY carry squeeze; washed-out ES ≤25th +1",
     )
 
-    # 9. Real-Rate, Bond-Vol, Risk-Parity & Credit Veto [-2, 0] (SPY RelVol decoupled to execution_flags)
+    # 9. Real-Rate, Bond-Vol, Risk-Parity & Credit Veto [-2, 0] (MOVE/VXTLT percentile-aware)
     relv, r10, orcl, crwv = ctx.get("spy_rel_vol"), ctx.get("real_10y"), ctx.get("orcl_cds"), ctx.get("crwv_cds")
     move_spot, ccc_oas = ctx.get("move_spot"), ctx.get("ccc_oas_bp")
-    vxtlt = ctx.get("vxtlt")
+    move_pct_60d = ctx.get("move_pct_60d")
+    vxtlt, vxtlt_pct, vxtlt_n = ctx.get("vxtlt"), ctx.get("vxtlt_pct"), int(ctx.get("vxtlt_n") or 0)
     rp_stress = bool(ctx.get("rp_stress"))
+    move_elev = (
+        (move_pct_60d is not None and move_pct_60d >= THRESHOLDS.move_elev_pct and (move_spot is None or move_spot >= 95.0))
+        if move_spot is not None and move_pct_60d is not None
+        else (move_spot is not None and move_spot >= THRESHOLDS.move_elev_fallback)
+    )
+    vxtlt_elev = (
+        (vxtlt_pct is not None and vxtlt_pct >= THRESHOLDS.vxtlt_elev_pct)
+        if (vxtlt_n >= THRESHOLDS.min_pct_obs and vxtlt_pct is not None)
+        else (vxtlt is not None and vxtlt >= THRESHOLDS.vxtlt_elev_fallback)
+    )
     sc = 0
     if (
         (r10 is not None and r10 >= 2.50)
-        or (move_spot is not None and move_spot >= 105.0)
-        or (move_spot is None and vxtlt is not None and vxtlt >= 15.5)
+        or move_elev
+        or (move_spot is None and vxtlt_elev)
         or rp_stress
     ):
         sc -= 1
@@ -2602,7 +3030,8 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         f"ORCL/CRWV CDS {_f(orcl, '.0f')}/{_f(crwv, '.0f')} bp",
     ]
     if move_spot is not None:
-        veto_parts.append(f"MOVE {move_spot:.1f}")
+        m_p_s = f" (P{move_pct_60d:.0f})" if move_pct_60d is not None else ""
+        veto_parts.append(f"MOVE {move_spot:.1f}{m_p_s}")
     elif vxtlt is not None:
         veto_parts.append(f"VXTLT {vxtlt:.1f}")
     if ccc_oas is not None:
@@ -2613,10 +3042,15 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         "Liquidity, Real-Rate & Credit Veto",
         " · ".join(veto_parts),
         sc,
-        "2.5%+ real rates / MOVE >=105 (or VXTLT >=15.5 / RP stress) + wide AI CDS / CCC OAS cap gross; RelVol = execution timing",
+        "2.5%+ real rates / MOVE >=P85 & >=95 (or >=105 fallback) + wide AI CDS / CCC OAS cap gross; RelVol = execution timing",
     )
 
-    total = sum(r[2] for r in rows)
+    # Cap correlated vol-cluster signals (1=Term Structure, 3=VVIX, 6=Vol-Control) to [-3, +3]
+    vol_cluster_raw = rows[0][2] + rows[2][2] + rows[5][2]
+    vol_cluster_capped = max(-THRESHOLDS.vol_cluster_cap, min(THRESHOLDS.vol_cluster_cap, vol_cluster_raw))
+    vol_cluster_adj = vol_cluster_capped - vol_cluster_raw
+    total = sum(r[2] for r in rows) + vol_cluster_adj
+
     forced_unwind_reasons: list[str] = []
     if vr_eff is not None and vr_eff >= 1.0:
         src_lbl = "Live VIX/VIX3M" if (vix_live_is_newer and vr_eod is not None and vr_eff > vr_eod) else "VIX/VIX3M"
@@ -2628,7 +3062,7 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
     active_signals = 9 - len(missing_signals)
     core_missing = (
         "Vol Term Structure" in missing_signals
-        and "CTA Trend vs. Cliff Convexity" in missing_signals
+        and "CTA Trend & Convexity" in missing_signals
         and "Vol-Control Marginal Flow" in missing_signals
     )
     data_unavailable = (not forced_unwind) and (active_signals < 4 or core_missing)
@@ -2648,6 +3082,9 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
     return {
         "rows": rows,
         "total": total,
+        "vol_cluster_raw": vol_cluster_raw,
+        "vol_cluster_capped": vol_cluster_capped,
+        "vol_cluster_adj": vol_cluster_adj,
         "min_score": SCORECARD_MIN_SCORE,
         "max_score": SCORECARD_MAX_SCORE,
         "max": SCORECARD_MAX_SCORE,
@@ -2919,7 +3356,10 @@ def _build_positioning_history_row(ctx: PositioningReportContext) -> dict[str, A
     spy_ohlcv, rp, tauric_options = ctx.spy_ohlcv, ctx.rp, ctx.tauric_options
     spy_opt = tauric_options.get("SPY") or {}
     rv_21d_c2c = spy_ohlcv.get("rv_21d") if spy_ohlcv else None
+    rv_ewma = spy_ohlcv.get("rv_ewma") if spy_ohlcv else None
     vrp_c2c = round(vix - rv_21d_c2c, 1) if (vix is not None and rv_21d_c2c is not None) else None
+    vrp_fwd = round(vix - rv_ewma, 1) if (vix is not None and rv_ewma is not None) else None
+    tsmom_5d_chg = spy_ohlcv.get("tsmom_5d_chg") if spy_ohlcv else None
     return {
         "date": session_date or vix_date,
         "vix": f"{vix:.2f}" if vix is not None else "",
@@ -2972,6 +3412,12 @@ def _build_positioning_history_row(ctx: PositioningReportContext) -> dict[str, A
         "spy_tlt_corr63": _f(rp["corr_63d"], ".2f", dash=""),
         "spy_call_wall": _f(spy_opt.get("call_wall"), ".0f", dash=""),
         "spy_put_wall": _f(spy_opt.get("put_wall"), ".0f", dash=""),
+        # v5 logic v2 history fields
+        "vol_ctrl_delta_21d_pp": _f(ctx.vc_details.get("delta_21d_pp"), ".1f", dash=""),
+        "rv_ewma": _f(rv_ewma, ".2f", dash=""),
+        "vrp_fwd": _f(vrp_fwd, ".1f", dash=""),
+        "cta_tsmom_weighted": str(ctx.weighted_tsmom) if ctx.weighted_tsmom is not None else "",
+        "tsmom_5d_chg": str(tsmom_5d_chg) if tsmom_5d_chg is not None else "",
     }
 
 
@@ -3177,23 +3623,58 @@ def build_markdown(
     cot_stale = bool(cot_rows and all(c.get("stale") for c in cot_rows))
     es_pct = None if (es_cot is None or es_cot.get("stale")) else es_cot["lev_52w_pct"]
 
-    shock_rows = compute_cta_shock_matrix(cta_rows, spy_rv_1m=spy_rv1m, vix=vix, spy_ohlcv=spy_ohlcv)
+    # Precompute prior 10-session max VIX/VIX3M for flush-exhaustion detection (works without history CSV)
+    v3_lookup = dict(vix3m_series)
+    aligned_vrs = [v / v3_lookup[d] for d, v in vix_series if d in v3_lookup and v3_lookup[d] > 0]
+    prior_10d_max_vr = max(aligned_vrs[-11:-1]) if len(aligned_vrs) >= 2 else None
+
+    # Weighted TSMOM score across SPY (50%), QQQ (35%), IWM (15%) when OHLCV history exists
+    tsmom_pairs: list[tuple[str, int]] = []
+    for tk in ("SPY", "QQQ", "IWM"):
+        oh = tauric_ohlcv.get(tk)
+        if isinstance(oh, dict) and oh.get("tsmom_score") is not None:
+            tsmom_pairs.append((tk, int(oh["tsmom_score"])))
+    weighted_tsmom: int | None = None
+    if tsmom_pairs:
+        tw = sum(CTA_EQUITY_WEIGHTS.get(tk, 0.0) for tk, _ in tsmom_pairs)
+        if tw > 0:
+            weighted_tsmom = int(round(sum(s * CTA_EQUITY_WEIGHTS.get(tk, 0.0) for tk, s in tsmom_pairs) / tw))
+    tsmom_5d_chg = spy_ohlcv.get("tsmom_5d_chg") if spy_ohlcv else None
+    spy_rv_ewma = spy_ohlcv.get("rv_ewma") if spy_ohlcv else None
+    vrp_fwd = round(vix - spy_rv_ewma, 1) if (vix is not None and spy_rv_ewma is not None) else None
+    vrp_5d = round(vix - spy_rv1w, 1) if (vix is not None and spy_rv1w is not None) else None
+
+    shock_rows = compute_cta_shock_matrix(
+        cta_rows,
+        spy_rv_1m=spy_rv1m,
+        vix=vix,
+        spy_ohlcv=spy_ohlcv,
+        ohlcv_map=tauric_ohlcv,
+    )
     down15_delta = next((sr["weighted_delta"] for sr in shock_rows if "-1.5%" in sr["scenario"]), 0)
+    up20_delta = next((sr["weighted_delta"] for sr in shock_rows if "+2.0%" in sr["scenario"]), 0)
 
     regime, stance = classify_positioning_regime(
         vix,
         vix_ratio,
-        weighted_cta,
+        weighted_tsmom if weighted_tsmom is not None else weighted_cta,
         vol_ctrl_alloc,
         es_pct,
         vix9d_ratio=vix9d_ratio,
         vvix=vvix,
+        vvix_pct_1y=vvix_pct_1y,
+        vvix_n=len(vvix_series),
         skew=skew,
         has_trigger_cliff=has_trigger_cliff,
         has_fresh_breach=has_fresh_breach,
         factor_stress=factor_stress,
         correlation_pinch=disp["pinch"],
         vol_ctrl_flow=vol_ctrl_flow,
+        vol_ctrl_delta_21d=vc_details.get("delta_21d_pp"),
+        tsmom_5d_chg=tsmom_5d_chg,
+        rv_5d=spy_rv1w,
+        rv_21d=spy_rv1m,
+        prior_10d_max_vr=prior_10d_max_vr,
         vix_live=vts["vix_live"] if vts["vix_live_is_newer"] else None,
         vix_live_ratio=vts["vix_live_ratio"] if vts["vix_live_is_newer"] else None,
     )
@@ -3204,6 +3685,9 @@ def build_markdown(
         skew=skew,
         cor1m=disp["cor1m"],
         vrp=vrp,
+        vrp_fwd=vrp_fwd,
+        vrp_5d=vrp_5d,
+        cor1m_pinch=disp["pinch"],
     )
     pm_score = build_pm_positioning_scorecard(
         {
@@ -3214,24 +3698,32 @@ def build_markdown(
             "vix_live": vts["vix_live"],
             "vix_live_is_newer": vts["vix_live_is_newer"],
             "cor1m": disp["cor1m"],
+            "cor1m_pct": disp.get("cor1m_pct"),
+            "cor1m_n": disp.get("cor1m_n", 0),
             "disp_spread": disp["disp_spread"],
             "vxn_spread": disp["vxn_spread"],
             "corr_pinch": disp["pinch"],
+            "corr_spike": disp["corr_spike"],
             "skew": skew,
             "vvix": vvix,
+            "vvix_pct_1y": vvix_pct_1y,
+            "vvix_n": len(vvix_series),
             "equity_pc": options_stats.get("equity_pc"),
             "equity_pc_5d": options_stats.get("equity_pc_5d"),
             "spx_pc": options_stats.get("spx_pc"),
             "spx_pc_5d": options_stats.get("spx_pc_5d"),
             "vix_oi_cp": options_stats.get("vix_oi_cp"),
             "weighted_cta": weighted_cta,
+            "cta_tsmom_weighted": weighted_tsmom,
             "eq_cta": composite_cta,
             "shock_down15_delta": down15_delta,
+            "shock_up20_delta": up20_delta,
             "has_cliff": has_trigger_cliff,
             "has_fresh_breach": has_fresh_breach,
             "vol_ctrl_flow": vol_ctrl_flow,
             "vol_ctrl_alloc": vol_ctrl_alloc,
             "vol_ctrl_delta_5d": vc_details["delta_5d_pp"],
+            "vol_ctrl_delta_21d": vc_details.get("delta_21d_pp"),
             "vol_ctrl_be": vc_details["breakeven_daily_pct"],
             "smh_sma200": smh_sma200,
             "mtum_sma200": mtum_sma200,
@@ -3251,7 +3743,10 @@ def build_markdown(
             "orcl_cds": cross_context.get("orcl_cds"),
             "crwv_cds": cross_context.get("crwv_cds"),
             "move_spot": tauric_move["spot"] if tauric_move else None,
+            "move_pct_60d": tauric_move.get("pct_60d") if tauric_move else None,
             "vxtlt": disp["vxtlt"],
+            "vxtlt_pct": disp.get("vxtlt_pct"),
+            "vxtlt_n": disp.get("vxtlt_n", 0),
             "ccc_oas_bp": tauric_credit["ccc_bp"] if tauric_credit else None,
             "rp_stress": rp["stress"],
         }
@@ -3324,6 +3819,7 @@ def build_markdown(
         cot_rows=cot_rows, es_cot=es_cot, nq_cot=nq_cot, vix_cot=vix_cot, jpy_cot=jpy_cot,
         cross_context=cross_context, tauric_move=tauric_move, tauric_credit=tauric_credit,
         tauric_vts=tauric_vts, chart_url=chart_url, hysteresis_note=hysteresis_note,
+        weighted_tsmom=weighted_tsmom, vrp_fwd=vrp_fwd, vrp_5d=vrp_5d,
     )
 
     md = render_positioning_markdown(

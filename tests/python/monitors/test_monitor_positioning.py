@@ -310,7 +310,7 @@ class TestMonitorPositioning(unittest.TestCase):
             "cor1m": 22.0, "disp_spread": 10.0, "vxn_spread": 2.0, "corr_pinch": False,
             "skew": 128.0, "vvix": 82.0,
             "equity_pc": 0.85, "equity_pc_5d": 0.82, "spx_pc": 0.70, "vix_oi_cp": 1.4,
-            "weighted_cta": 40, "eq_cta": 35, "shock_down15_delta": -5, "has_cliff": False,
+            "weighted_cta": 40, "eq_cta": 35, "shock_down15_delta": -5, "shock_up20_delta": 18, "has_cliff": False,
             "vol_ctrl_flow": "MECHANICAL BUYING", "vol_ctrl_alloc": 85.0, "vol_ctrl_delta_5d": 5.5, "vol_ctrl_be": 0.90,
             "smh_sma200": 8.0, "mtum_sma200": 6.0, "sphb_splv_1w": 1.2, "rsp_spy_1m": 0.4,
             "es_cot_pct": 10.0, "rty_cot_pct": 40.0, "vix_cot_pct": 55.0, "jpy_lev_net": -15000,
@@ -319,8 +319,8 @@ class TestMonitorPositioning(unittest.TestCase):
         }
         res_bull = mp.build_pm_positioning_scorecard(max_bull)
         self.assertEqual(res_bull["total"], mp.SCORECARD_MAX_SCORE)
-        self.assertEqual(res_bull["max_score"], 12)
-        self.assertEqual(res_bull["min_score"], -17)
+        self.assertEqual(res_bull["max_score"], 11)
+        self.assertEqual(res_bull["min_score"], -14)
         self.assertFalse(res_bull["forced_unwind"])
         self.assertEqual(res_bull["missing_signals"], [])
         self.assertIn("EXPAND GROSS", res_bull["call"])
@@ -329,7 +329,7 @@ class TestMonitorPositioning(unittest.TestCase):
             "vix_ratio": 1.05, "vix9d_ratio": 1.12, "vix1d": 32.0,
             "cor1m": 8.5, "disp_spread": 22.0, "vxn_spread": 8.0, "corr_pinch": True,
             "skew": 155.0, "vvix": 118.0,
-            "equity_pc": 0.42, "equity_pc_5d": 0.45, "spx_pc": 0.85, "vix_oi_cp": 2.6,
+            "equity_pc": 0.42, "equity_pc_5d": 0.45, "spx_pc": 0.95, "vix_oi_cp": 2.6,
             "weighted_cta": -45, "eq_cta": -50, "shock_down15_delta": -25, "has_cliff": True,
             "vol_ctrl_flow": "FORCED SELLING", "vol_ctrl_alloc": 40.0, "vol_ctrl_delta_5d": -8.0, "vol_ctrl_be": 0.45,
             "smh_sma200": -14.0, "mtum_sma200": -8.0, "sphb_splv_1w": -2.5, "rsp_spy_1m": -2.0,
@@ -394,12 +394,12 @@ class TestMonitorPositioning(unittest.TestCase):
         self.assertIn("EXPAND", mp.build_pm_positioning_scorecard({**base_zero, "vix_ratio": 0.80, "equity_pc": 0.85, "cor1m": 22.0})["call"])
         # -2 -> NEUTRAL; -3 -> DEFENSIVE; -9 -> DEFENSIVE; -10 -> MAX DEFENSIVE (even without forced_unwind)
         self.assertIn("NEUTRAL", mp.build_pm_positioning_scorecard({**base_zero, "corr_pinch": True})["call"])
-        self.assertIn("DEFENSIVE / HEDGED", mp.build_pm_positioning_scorecard({**base_zero, "corr_pinch": True, "skew": 152.0})["call"])
+        self.assertIn("DEFENSIVE / HEDGED", mp.build_pm_positioning_scorecard({**base_zero, "corr_pinch": True, "vvix": 112.0})["call"])
         bear_minus_9 = {
             **base_zero,
             "vix_ratio": 0.96,           # -1 (no forced_unwind)
             "corr_pinch": True,          # -2
-            "skew": 155.0, "vvix": 115.0,  # -2
+            "vvix": 130.0,               # -2 (vol cluster = -1 + -2 + 0 = -3, within cap)
             "has_cliff": True, "shock_down15_delta": -25,  # -2
             "real_10y": 2.70, "orcl_cds": 300.0,  # -2
         }
@@ -445,10 +445,11 @@ class TestMonitorPositioning(unittest.TestCase):
         r_vc, _ = mp.classify_positioning_regime(14.0, 0.85, 40, 90.0, 20.0, vol_ctrl_flow="FORCED SELLING")
         self.assertEqual(r_vc, "MECHANICAL FLUSH")
 
-        # No false CROWDED / AIR-POCKET when CFTC COT es_pct is missing
-        r_no_cot, _ = mp.classify_positioning_regime(12.0, 0.82, 75, 120.0, None)
-        self.assertNotEqual(r_no_cot, "CROWDED / AIR-POCKET")
-        self.assertEqual(r_no_cot, "STOCK-PICKER GRIND")
+        # 3-of-4 crowding gauges fire CROWDED / AIR-POCKET even when ES COT is missing; 2-of-4 stays GRIND
+        r_3of4, _ = mp.classify_positioning_regime(12.0, 0.82, 75, 120.0, None)
+        self.assertEqual(r_3of4, "CROWDED / AIR-POCKET")
+        r_2of4, _ = mp.classify_positioning_regime(16.0, 0.82, 75, 120.0, None)
+        self.assertEqual(r_2of4, "STOCK-PICKER GRIND")
 
         # Zero-percentile fidelity: es_pct = 0.0 qualifies for ASYMMETRIC LONG
         r_zero_es, _ = mp.classify_positioning_regime(15.0, 0.85, 25, 80.0, 0.0)
@@ -891,7 +892,7 @@ class TestMonitorPositioning(unittest.TestCase):
         down15 = next(r for r in matrix if "-1.5%" in r["scenario"])
         self.assertLessEqual(abs(down15["weighted_delta"]), 4)
         self.assertIn("QQQ breaks 50D", down15["flips"])
-        self.assertEqual(down15["flow"], "Broad CTA Selling / Cliff De-risking")
+        self.assertEqual(down15["flow"], "Moderate CTA Supply (50D/200D break)")
 
         # Combined Vol-Control vc_delta_pp: populated everywhere, positive on +2%/Flat calm tape,
         # and strictly monotonically worsening across downside shocks (Flat >= -1.5% >= -3.0% >= -5.0%)
@@ -931,18 +932,19 @@ class TestMonitorPositioning(unittest.TestCase):
         self.assertEqual(_sig_scores({"cor1m": 35.0})[0]["Dispersion / Correlation Pinch"], -1)
         self.assertEqual(_sig_scores({"cor1m": 48.0})[0]["Dispersion / Correlation Pinch"], -2)
 
-        # Signal 3: VVIX >= 125 direct -2 even when SKEW compresses during crash
-        self.assertEqual(_sig_scores({"vvix": 130.0, "skew": 122.0})[0]["Dealer Vol-of-Vol & Tail Skew"], -2)
+        # Signal 3: VVIX >= 125 direct -2 even when SKEW compresses; SKEW decoupled from score
+        self.assertEqual(_sig_scores({"vvix": 130.0, "skew": 122.0})[0]["Dealer Vol-of-Vol (SKEW = Cost)"], -2)
+        self.assertEqual(_sig_scores({"vvix": 88.0, "skew": 155.0})[0]["Dealer Vol-of-Vol (SKEW = Cost)"], 1)
 
-        # Signal 4: Heavy institutional SPX put buying (spx_pc >= 1.10) scores -1 even when equity_pc is neutral
-        self.assertEqual(_sig_scores({"equity_pc": 0.60, "spx_pc": 1.25})[0]["Options Sentiment Split"], -1)
+        # Signal 4: SPX P/C >= 1.35 treated as hedged/neutral (0), not panic (-1)
+        self.assertEqual(_sig_scores({"equity_pc": 0.60, "spx_pc": 1.40})[0]["Options Sentiment Split"], 0)
 
         # Signal 5: Monotonicity across sell cliff -> fresh breach -> deep downtrend (no upward jump on DMA break!)
-        sc_cliff = _sig_scores({"weighted_cta": 6, "has_cliff": True, "has_fresh_breach": False, "shock_down15_delta": -25})[0]["CTA Trend vs. Cliff Convexity"]
-        sc_breach_hi = _sig_scores({"weighted_cta": -5, "has_cliff": False, "has_fresh_breach": True, "shock_down15_delta": -25})[0]["CTA Trend vs. Cliff Convexity"]
-        sc_breach_lo = _sig_scores({"weighted_cta": -5, "has_cliff": False, "has_fresh_breach": True, "shock_down15_delta": -10})[0]["CTA Trend vs. Cliff Convexity"]
-        sc_mid_short = _sig_scores({"weighted_cta": -20, "has_cliff": False, "has_fresh_breach": False})[0]["CTA Trend vs. Cliff Convexity"]
-        sc_deep_short = _sig_scores({"weighted_cta": -42, "has_cliff": False, "has_fresh_breach": False})[0]["CTA Trend vs. Cliff Convexity"]
+        sc_cliff = _sig_scores({"weighted_cta": 6, "has_cliff": True, "has_fresh_breach": False, "shock_down15_delta": -25})[0]["CTA Trend & Convexity"]
+        sc_breach_hi = _sig_scores({"weighted_cta": -5, "has_cliff": False, "has_fresh_breach": True, "shock_down15_delta": -25})[0]["CTA Trend & Convexity"]
+        sc_breach_lo = _sig_scores({"weighted_cta": -5, "has_cliff": False, "has_fresh_breach": True, "shock_down15_delta": -10})[0]["CTA Trend & Convexity"]
+        sc_mid_short = _sig_scores({"weighted_cta": -20, "has_cliff": False, "has_fresh_breach": False})[0]["CTA Trend & Convexity"]
+        sc_deep_short = _sig_scores({"weighted_cta": -42, "has_cliff": False, "has_fresh_breach": False})[0]["CTA Trend & Convexity"]
         self.assertEqual((sc_cliff, sc_breach_hi, sc_breach_lo, sc_mid_short, sc_deep_short), (-2, -2, -1, -1, -2))
 
         # Signal 6: Allocation saturation cap (>= 125% caps MECHANICAL BUYING at +1)
@@ -1304,6 +1306,140 @@ class TestMonitorPositioning(unittest.TestCase):
         self.assertEqual(len(seen), 4)
         self.assertTrue(any(p.endswith("/options/breakdown") for p in seen))
         self.assertEqual(res_pag["SPY"]["total_vol"], 10000)
+
+    def test_v2_regime_level_vs_flow_and_rerisking(self):
+        # Today-like calm contango with short CTA level (-38) MUST NOT call MECHANICAL FLUSH
+        r_calm, _ = mp.classify_positioning_regime(
+            17.69, 0.893, -10, 52.3, 17.0,
+            vix9d_ratio=0.86, vvix=88.2, skew=148.2, vol_ctrl_flow="NEUTRAL",
+            vol_ctrl_delta_21d=25.3, tsmom_5d_chg=-9, rv_5d=10.8, rv_21d=19.8,
+        )
+        self.assertEqual(r_calm, "SYSTEMATIC RE-RISKING")
+
+        # Active flow-based flush (TSMOM 5D plunge <= -30 while RV expanding) DOES call MECHANICAL FLUSH
+        r_flow, _ = mp.classify_positioning_regime(
+            19.0, 0.92, -10, 60.0, 30.0,
+            vol_ctrl_flow="NEUTRAL", tsmom_5d_chg=-32, rv_5d=22.0, rv_21d=16.0,
+        )
+        self.assertEqual(r_flow, "MECHANICAL FLUSH")
+
+        # Flush exhaustion (prior 10D backwardation >=1.00, now 0.96 <0.98) triggers SYSTEMATIC RE-RISKING even above 0.95
+        r_exh, _ = mp.classify_positioning_regime(
+            18.5, 0.96, 10, 80.0, 50.0, prior_10d_max_vr=1.04,
+        )
+        self.assertEqual(r_exh, "SYSTEMATIC RE-RISKING")
+
+        # Signal 6: conditional 21D pipeline with NEUTRAL 5D flow caps at +1; confirmed MECHANICAL BUYING gets +2
+        s6_neut = {r[0]: r[2] for r in mp.build_pm_positioning_scorecard(
+            {"vol_ctrl_flow": "NEUTRAL", "vol_ctrl_delta_5d": 0.7, "vol_ctrl_delta_21d": 25.4, "vol_ctrl_alloc": 52.0}
+        )["rows"]}["Vol-Control Marginal Flow"]
+        s6_conf = {r[0]: r[2] for r in mp.build_pm_positioning_scorecard(
+            {"vol_ctrl_flow": "MECHANICAL BUYING", "vol_ctrl_delta_5d": 2.0, "vol_ctrl_delta_21d": 25.4, "vol_ctrl_alloc": 52.0}
+        )["rows"]}["Vol-Control Marginal Flow"]
+        self.assertEqual((s6_neut, s6_conf), (1, 2))
+
+        # FRAGILE outranks SYSTEMATIC RE-RISKING and appends Flow tailwind note
+        r_frag, stance_frag = mp.classify_positioning_regime(
+            17.69, 0.893, -10, 52.3, 17.0,
+            has_fresh_breach=True, factor_stress=True, vol_ctrl_flow="NEUTRAL",
+            vol_ctrl_delta_21d=25.3, prior_10d_max_vr=0.97,
+        )
+        self.assertEqual(r_frag, "FRAGILE / TRIGGER CLIFF")
+        self.assertIn("Flow tailwind:", stance_frag)
+
+    def test_v2_vol_control_21d_pipeline_and_forward_vrp(self):
+        import math
+
+        # Synthetic 22-bar series with quiet first 5d, shocks at T+7 and T+12, quiet last 5d
+        rets = [0.002, -0.002, 0.001, -0.001, 0.002]  # T+1..T+5 roll-off
+        rets += [0.002, -0.030, 0.003, -0.002, 0.001]  # T+7 shock
+        rets += [0.002, 0.032, -0.002, 0.001, -0.002]  # T+12 shock
+        rets += [0.001, 0.003, -0.003, 0.002, -0.002, 0.002]  # calm recent 5d
+        px = 500.0
+        start = dt.date(2026, 11, 2)
+        bars = [{"date": start.isoformat(), "open": px, "high": px * 1.005, "low": px * 0.995, "close": px, "volume": 1000}]
+        for i, r in enumerate(rets, 1):
+            px *= math.exp(r)
+            bars.append({"date": (start + dt.timedelta(days=i)).isoformat(), "open": px, "high": px * 1.005, "low": px * 0.995, "close": px, "volume": 1000})
+        oh = mp.compute_ohlcv_analytics(bars)
+        self.assertIsNotNone(oh["rv_ewma"])
+        vc = mp.compute_vol_control_details(17.5, None, None, ohlcv_rolloff=oh)
+        self.assertLess(abs(vc["delta_5d_pp"]), 2.0)
+        self.assertGreaterEqual(vc["delta_21d_pp"], 10.0)
+        self.assertEqual(vc["pipeline_flow"], "RE-LEVERAGING PIPELINE")
+        self.assertIsNotNone(vc["flow_b_range_21d"])
+
+        # Forward VRP hedge gate: decaying RV (vrp_c2c=-2.1, vrp_fwd=-3.7, vrp_5d=+6.9) MUST NOT buy outright gamma
+        h_trans = mp.recommend_hedge_structure(
+            vix=17.7, vix_ratio=0.893, vvix=88.2, skew=148.2, vrp=-2.1, vrp_fwd=-3.7, vrp_5d=6.9,
+        )
+        self.assertIn("Transitioning VRP", h_trans)
+        self.assertNotIn("Negative VRP", h_trans)
+
+        # Rich forward VRP recommends financed spreads / collars
+        h_rich = mp.recommend_hedge_structure(
+            vix=18.0, vix_ratio=0.88, vvix=90.0, skew=140.0, vrp=4.5, vrp_fwd=5.2, vrp_5d=6.0,
+        )
+        self.assertIn("Rich forward VRP", h_rich)
+
+    def test_v2_percentile_cor1m_and_vol_cluster_cap(self):
+        # 150-day series where 10.2 is ~50th pct -> NOT a pinch despite <= 14%
+        vix_s = [(f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}", 17.0) for i in range(150)]
+        dspx_s = [(d, 38.0) for d, _ in vix_s]
+        cor_mid = [(d, 5.0 + (i / 149.0) * 10.0) for i, (d, _) in enumerate(vix_s)]
+        cor_mid[-1] = (vix_s[-1][0], 10.2)
+        d_mid = mp.analyze_dispersion_correlation(vix_s, cor_mid, [], dspx_s)
+        self.assertFalse(d_mid["pinch"])
+
+        # Same history but last observation at 5.2 (~1st pct) -> IS a pinch
+        cor_low = list(cor_mid)
+        cor_low[-1] = (vix_s[-1][0], 5.2)
+        d_low = mp.analyze_dispersion_correlation(vix_s, cor_low, [], dspx_s)
+        self.assertTrue(d_low["pinch"])
+
+        # Vol-cluster cap clamps Signals 1+3+6 from +5 -> +3 and from -6 -> -3
+        bull_vc = mp.build_pm_positioning_scorecard({
+            "vix_ratio": 0.80, "vix9d_ratio": 0.85,
+            "vvix": 82.0,
+            "vol_ctrl_flow": "MECHANICAL BUYING", "vol_ctrl_delta_5d": 5.0, "vol_ctrl_alloc": 70.0,
+        })
+        self.assertEqual(bull_vc["vol_cluster_raw"], 5)
+        self.assertEqual(bull_vc["vol_cluster_capped"], 3)
+        self.assertEqual(bull_vc["vol_cluster_adj"], -2)
+
+        bear_vc = mp.build_pm_positioning_scorecard({
+            "vix_ratio": 1.05, "vvix": 130.0, "vol_ctrl_flow": "FORCED SELLING",
+        })
+        self.assertEqual(bear_vc["vol_cluster_raw"], -6)
+        self.assertEqual(bear_vc["vol_cluster_capped"], -3)
+        self.assertEqual(bear_vc["vol_cluster_adj"], 3)
+
+        # Symmetric CTA Signal 5: short CTA with asymmetric upside short-covering scores +1
+        sym_cta = mp.build_pm_positioning_scorecard({
+            "cta_tsmom_weighted": -10, "weighted_cta": -30, "eq_cta": -40,
+            "shock_down15_delta": -10, "shock_up20_delta": 35,
+            "has_cliff": False, "has_fresh_breach": False,
+        })
+        cta_row = next(r for r in sym_cta["rows"] if r[0] == "CTA Trend & Convexity")
+        self.assertEqual(cta_row[2], 1)
+
+    def test_v2_calendar_holidays_blackout_and_qtd_rebalance(self):
+        # 2025-04-18 was Good Friday -> OpEx shifts to Thursday 2025-04-17
+        flags_gf = mp.compute_mechanical_calendar(dt.date(2025, 4, 16))
+        titles_gf = dict(flags_gf)
+        self.assertIn("Monthly OpEx", titles_gf)
+        self.assertIn("2025-04-17", titles_gf["Monthly OpEx"])
+        self.assertIn("holiday-adjusted", titles_gf["Monthly OpEx"])
+
+        # Extended buyback blackout includes late April
+        flags_bb = mp.compute_mechanical_calendar(dt.date(2026, 4, 28))
+        self.assertIn("Buyback Blackout Window", dict(flags_bb))
+
+        # QTD SPY vs TLT rebalance direction
+        flags_qe_sell = mp.compute_mechanical_calendar(dt.date(2026, 12, 29), spy_qtd_pct=6.0, tlt_qtd_pct=-2.0)
+        self.assertIn("equity selling / bond buying", dict(flags_qe_sell)["Quarter/Year-End Rebalance"])
+        flags_qe_buy = mp.compute_mechanical_calendar(dt.date(2026, 12, 29), spy_qtd_pct=-5.0, tlt_qtd_pct=3.0)
+        self.assertIn("equity buying / bond selling", dict(flags_qe_buy)["Quarter/Year-End Rebalance"])
 
 
 if __name__ == "__main__":
