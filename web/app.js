@@ -165,6 +165,11 @@
         continue;
       }
 
+      if (line === '>') {
+        i++;
+        continue;
+      }
+
       if (line.startsWith('> ')) {
         out.push(`<blockquote>${formatInline(line.slice(2))}</blockquote>`);
         i++;
@@ -298,7 +303,6 @@
       card.innerHTML = `
         <div class="card-top">
           <span class="card-ticker">${escapeHtml(m.label)}</span>
-          <span class="card-time">${escapeHtml(m.scheduleHkt)}</span>
         </div>
         <div class="card-sub">${escapeHtml(m.subtitle)}</div>
         <div class="card-primary">${primaryHtml}</div>

@@ -267,7 +267,6 @@ def _render_pos_exec_and_scorecard(
         "",
         f"**Positioning Regime: `{regime}`**",
         f"> **Desk Stance:** {stance}",
-        ">",
         f"> **PM Book Directive: `{pm_score['call']}`** (Scorecard **{pm_score['total']:+d}**, range {pm_score['min_score']:+d}..{pm_score['max_score']:+d}{unwind_suffix})",
         f"> **Optimal Hedge Expression:** {hedge_expr}",
     ]
