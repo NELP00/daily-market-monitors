@@ -1495,7 +1495,7 @@
       const entry = data.entry;
       const runMsg = data.triggeredRun
         ? 'First briefing job triggered — click Refresh in ~20s to view it.'
-        : `Saved to watchlist (manual trigger note: ${data.triggerWarning || 'runs at 06:00 HKT'}).`;
+        : `Saved to watchlist (manual trigger note: ${data.triggerWarning || 'runs at 06:20 HKT'}).`;
       setModalStatus(`Added ${entry.ticker} (${entry.companyName}). ${runMsg}`, 'ok');
       state.selectedMonitorId = entry.ticker.toLowerCase();
       await fetchMonitors(true);

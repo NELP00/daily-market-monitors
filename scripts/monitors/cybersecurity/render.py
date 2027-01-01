@@ -204,7 +204,6 @@ def _render_cyber_executive_and_scorecard(ctx: CyberReportContext) -> list[str]:
         "",
         f"**Theme Regime: `{regime}`**",
         f"> **Desk Stance:** {stance}",
-        ">",
         f"> **PM Sizing Call: `{score['call']}`** (Scorecard **{score['total']:+d}** of ±{score['max']}){trigger_txt}",
     ]
     if hysteresis_note:
