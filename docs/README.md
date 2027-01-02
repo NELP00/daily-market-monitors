@@ -19,13 +19,13 @@ Normative architecture docs and domain-level institutional specifications for **
 
 ## Domain Specifications (`docs/specs/`)
 
-### AI Credit Stress (`v4.1`) — [`scripts/monitors/monitor_ai_credit.py`](../scripts/monitors/monitor_ai_credit.py)
-- [`architecture-provenance.md`](./specs/ai-credit/architecture-provenance.md) — `AiCreditConfig`, DST-aware US clock, shared `scripts/common/` delegation, 46-col CSV, 12-feed provenance & dual/compact SVG
-- [`cross-monitor.md`](./specs/ai-credit/cross-monitor.md) — Row-coherent `<=7d` FedWatch rates & GPU collateral CSV ingestion (`gpu-market-index.csv` fallback)
+### AI Credit Stress — [`scripts/monitors/monitor_ai_credit.py`](../scripts/monitors/monitor_ai_credit.py)
+- [`architecture-provenance.md`](./specs/ai-credit/architecture-provenance.md) — `AiCreditConfig`, DST-aware US clock, `scripts/common/` + `ai_credit/render.py`, 47-col CSV (`transmission_stage`), 12-feed provenance & dual/compact SVG
+- [`cross-monitor.md`](./specs/ai-credit/cross-monitor.md) — Unified Wave 2 DAG, row-coherent `<=7d` FedWatch/GPU CSV ingestion (`gpu-market-index.csv` fallback), downstream consumers & 7 web regexes (9 fields)
 - [`cds-hygiene.md`](./specs/ai-credit/cds-hygiene.md) — Deterministic `1D`/`1W`/`1M`/`60D Pctl [Nd]`, extended JSON-LD issuers, `>5d` staleness, live-rate ISDA `500c` upfront (`40%r`/`20%r`) & `ORCL − Ford` / `OBDC − ARCC`
 - [`trace-bonds.md`](./specs/ai-credit/trace-bonds.md) — All-tenor FINRA TRACE odd-lot Winsorization, matched-intersection `<=2d` CDS–bond basis, 8 ecosystem bonds & `CRWV` Conv straight-bond floor
-- [`equity-spv-filings.md`](./specs/ai-credit/equity-spv-filings.md) — 12-stock Finviz tape (`52W DD` guard), SEC EDGAR XBRL 12M maturity wall, T+0 debt radar (`is_distress`), Tauric OAS history/`MOVE` & hardened RSS
-- [`regime-scorecard.md`](./specs/ai-credit/regime-scorecard.md) — Fail-closed regime, recalibrated 8-signal `-10..+5` scorecard, transmission matrix, 5 `PM Directives` & `web/` contract
+- [`equity-spv-filings.md`](./specs/ai-credit/equity-spv-filings.md) — 12-stock / 5-ETF Finviz tape (`52W DD` guard & `IGV`→BDC spillover), SEC XBRL 12M maturity wall, T+0 debt radar (`is_distress`), backfill-only Tauric OAS/`MOVE` & hardened RSS
+- [`regime-scorecard.md`](./specs/ai-credit/regime-scorecard.md) — Fail-closed regime, 8-signal `-10..+5` scorecard, 3-tier transmission matrix, hysteresis, 5 `PM Directives` & `web/` contract
 - [`data-audit-and-paid-roadmap.md`](./specs/ai-credit/data-audit-and-paid-roadmap.md) — 12-feed audit, mode-aware Coverage Boundary & paid-data ROI roadmap
 
 ### Systematic Positioning (`v4.3`) — [`scripts/monitors/monitor_positioning.py`](../scripts/monitors/monitor_positioning.py)
@@ -64,7 +64,7 @@ Normative architecture docs and domain-level institutional specifications for **
 | :--- | :---: | :--- | :--- | :---: | :---: | :--- |
 | **`gpu-rent`** | `v2.3` | `22:20` / `06:20` (Wave 1) | 19-col + 6-col index | `920×640` / `880×390` + OTPI `920×560` | 3 regexes | [`test_monitor_gpu_rent.py`](../tests/python/monitors/test_monitor_gpu_rent.py) |
 | **`fedwatch`** | `v2.2` | `22:20` / `06:20` (Wave 1) | 25-col | `840×440` | 4 regexes (6 fields) | [`test_monitor_fedwatch.py`](../tests/python/monitors/test_monitor_fedwatch.py) |
-| **`ai-credit`** | `v4.1` | `22:20` / `06:20` (Wave 2) | 46-col | dual/compact | summary contract | [`test_monitor_ai_credit.py`](../tests/python/monitors/test_monitor_ai_credit.py) |
+| **`ai-credit`** | `v4.1` | `22:20` / `06:20` (Wave 2) | 47-col | dual/compact | 7 regexes (9 fields) | [`test_monitor_ai_credit.py`](../tests/python/monitors/test_monitor_ai_credit.py) |
 | **`positioning`** | `v4.3` | `22:20` / `06:20` (Wave 3) | 78-col | `820×460` / `300` | 7 regexes | [`test_monitor_positioning.py`](../tests/python/monitors/test_monitor_positioning.py) |
 | **`cybersecurity`** | `v2.0` | `22:20` / `06:20` (Wave 4) | 33-col + 10-col + 4-col | `840×440` | 7 regexes | [`test_monitor_cybersecurity.py`](../tests/python/monitors/test_monitor_cybersecurity.py) |
 | **`stocks`** | `v4.4` | `22:20` / `06:20` (Wave 5) | 40-col | — | 9 regexes (11 fields) | [`test_monitor_stock_institutional.py`](../tests/python/monitors/test_monitor_stock_institutional.py) |
