@@ -96,7 +96,7 @@ class TestMonitorPositioning(unittest.TestCase):
                 {"name": "TOTAL PUT/CALL RATIO", "value": "0.61"},
                 {"name": "EQUITY PUT/CALL RATIO", "value": "0.44"},
                 {"name": "INDEX PUT/CALL RATIO", "value": "0.74"},
-                {"name": "SPX + SPXW + SPXO PUT/CALL RATIO", "value": "0.82"},
+                {"name": "SPX + SPXW + SPXO PUT/CALL RATIO", "value": "0.95"},
                 {"name": "CBOE VOLATILITY INDEX (VIX) PUT/CALL RATIO", "value": "0.38"},
             ],
             "SUM OF ALL PRODUCTS": [
@@ -612,18 +612,47 @@ class TestMonitorPositioning(unittest.TestCase):
 
         # All 4 summarize_cboe_options read states + empty safety + chronological sorting
         self.assertEqual(mp.summarize_cboe_options([]), {})
-        s_froth = mp.summarize_cboe_options([{"date": "2026-12-24", "equity_pc": 0.45, "spx_pc": 0.80}])
+        s_froth = mp.summarize_cboe_options([{"date": "2026-12-24", "equity_pc": 0.45, "spx_pc": 0.95}])
         self.assertIn("call froth", s_froth["read"])
         s_cap = mp.summarize_cboe_options([{"date": "2026-12-24", "equity_pc": 0.85, "spx_pc": 0.70}])
         self.assertIn("capitulation", s_cap["read"])
-        s_inst = mp.summarize_cboe_options([{"date": "2026-12-24", "equity_pc": 0.60, "spx_pc": 1.15}])
-        self.assertIn("Heavy institutional", s_inst["read"])
+        s_inst = mp.summarize_cboe_options([{"date": "2026-12-24", "equity_pc": 0.60, "spx_pc": 1.40}])
+        self.assertIn("Heavy institutional index hedging (hedged book, not panic)", s_inst["read"])
         s_bal = mp.summarize_cboe_options([
             {"date": "2026-12-24", "equity_pc": 0.60, "spx_pc": 0.90},
             {"date": "2026-12-23", "equity_pc": 0.85, "spx_pc": 1.20},
         ])
         self.assertEqual(s_bal["date"], "2026-12-24")
         self.assertIn("Balanced", s_bal["read"])
+
+        # Regression: former 0.78/1.10 dead-zone contradiction cases now stay Balanced
+        self.assertIn(
+            "Balanced",
+            mp.summarize_cboe_options([{"date": "2026-12-24", "equity_pc": 0.45, "spx_pc": 0.85}])["read"],
+        )
+        self.assertIn(
+            "Balanced",
+            mp.summarize_cboe_options([{"date": "2026-12-24", "equity_pc": 0.60, "spx_pc": 1.20}])["read"],
+        )
+
+        # Parity between summarize_cboe_options read states and Scorecard Signal 4
+        for eq_v in (0.45, 0.48, 0.52, 0.60, 0.80, 0.85):
+            for spx_v in (0.70, 0.85, 0.90, 1.20, 1.35, 1.45):
+                read_txt = mp.summarize_cboe_options(
+                    [{"date": "2026-12-24", "equity_pc": eq_v, "spx_pc": spx_v}]
+                )["read"]
+                sc_res = mp.build_pm_positioning_scorecard({"equity_pc": eq_v, "spx_pc": spx_v})
+                sig4 = dict((r[0], r[2]) for r in sc_res["rows"])["Options Sentiment Split"]
+                self.assertEqual("call froth" in read_txt, sig4 == -1, (eq_v, spx_v, read_txt, sig4))
+                self.assertEqual("capitulation" in read_txt, sig4 == 2, (eq_v, spx_v, read_txt, sig4))
+                is_heavy_hedged = (
+                    spx_v >= mp.THRESHOLDS.spx_pc_hedged_abs
+                    and not (eq_v <= mp.THRESHOLDS.eq_pc_froth_max and spx_v >= mp.THRESHOLDS.spx_pc_froth_min)
+                    and eq_v < mp.THRESHOLDS.eq_pc_capitulation_min
+                )
+                self.assertEqual("Heavy institutional" in read_txt, is_heavy_hedged, (eq_v, spx_v, read_txt))
+                if is_heavy_hedged:
+                    self.assertEqual(sig4, 0, (eq_v, spx_v, sig4))
 
     def test_cot_calendar_and_cross_csv_staleness_spec(self):
         # 1. Pure COT parser: out-of-order rows, duplicate date dedup, WoW/4W math, and caveat rules

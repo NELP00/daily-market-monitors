@@ -196,6 +196,9 @@ class PositioningThresholds:
     vxtlt_elev_pct: float = 85.0
     vxtlt_elev_fallback: float = 15.5
     # Options P/C (SPX P/C structurally runs >1.0; recalibrated until >=60d repo history exists)
+    eq_pc_froth_max: float = 0.48
+    spx_pc_froth_min: float = 0.90
+    eq_pc_capitulation_min: float = 0.80
     spx_pc_hedged_abs: float = 1.35
     # Vol-Control 21D pipeline thresholds
     vc_pipe_buy_pp: float = 10.0
@@ -482,12 +485,17 @@ def summarize_cboe_options(daily_snapshots: list[dict[str, Any]]) -> dict[str, A
 
     eq_read = eq_5d if (len(ordered) >= 3 and eq_5d is not None) else eq_spot
     spx_read = spx_5d if (len(ordered) >= 3 and spx_5d is not None) else spx_spot
-    if eq_read is not None and eq_read <= 0.48 and spx_read is not None and spx_read >= 0.78:
+    if (
+        eq_read is not None
+        and eq_read <= THRESHOLDS.eq_pc_froth_max
+        and spx_read is not None
+        and spx_read >= THRESHOLDS.spx_pc_froth_min
+    ):
         read = "**Retail single-stock call froth vs. institutional SPX/VIX hedging**"
-    elif eq_read is not None and eq_read >= 0.80:
+    elif eq_read is not None and eq_read >= THRESHOLDS.eq_pc_capitulation_min:
         read = "**Broad retail put capitulation / fear (contrarian support)**"
-    elif spx_read is not None and spx_read >= 1.10:
-        read = "**Heavy institutional index put buying active**"
+    elif spx_read is not None and spx_read >= THRESHOLDS.spx_pc_hedged_abs:
+        read = "**Heavy institutional index hedging (hedged book, not panic)**"
     else:
         read = "Balanced options put/call flow"
 
@@ -2989,9 +2997,13 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
         sc, live = 0, "CBOE daily options stats unavailable"
         missing_signals.append("Options Sentiment Split")
     else:
-        if eq_eval <= 0.48 and spx_eval is not None and spx_eval >= 0.90:
+        if (
+            eq_eval <= THRESHOLDS.eq_pc_froth_max
+            and spx_eval is not None
+            and spx_eval >= THRESHOLDS.spx_pc_froth_min
+        ):
             sc = -1
-        elif eq_eval >= 0.80:
+        elif eq_eval >= THRESHOLDS.eq_pc_capitulation_min:
             sc = 2  # contrarian retail fear washout
         elif spx_eval is not None and spx_eval >= THRESHOLDS.spx_pc_hedged_abs:
             sc = 0  # structurally >1.0; heavy hedging = hedged book, not automatic panic

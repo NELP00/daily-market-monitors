@@ -29,7 +29,7 @@ Normative architecture docs and domain-level institutional specifications for **
 - [`data-audit-and-paid-roadmap.md`](./specs/ai-credit/data-audit-and-paid-roadmap.md) — 12-feed audit, mode-aware Coverage Boundary & paid-data ROI roadmap
 
 ### Systematic Positioning (`v4.3`) — [`scripts/monitors/monitor_positioning.py`](../scripts/monitors/monitor_positioning.py)
-- [`architecture-provenance.md`](./specs/positioning/architecture-provenance.md) — System architecture, `uv` allowlist & modular renderers, 78-col CSV schema, 12-feed provenance, FMEA & worked trace
+- [`architecture-provenance.md`](./specs/positioning/architecture-provenance.md) — System architecture, `uv` allowlist & modular renderers, 78-col CSV schema, 12-feed provenance & FMEA
 - [`scorecard.md`](./specs/positioning/scorecard.md) — 9-signal `[-14, +11]` PM Gross/Net sizing scorecard, MECE 5-pillar breakdown, 7-item healing checklist & circuit breaker
 - [`regime.md`](./specs/positioning/regime.md) — Headline regime classification, dynamic drivers & parity
 - [`cta-shock.md`](./specs/positioning/cta-shock.md) — CTA trend, directional cliffs, TSMOM & 5-scenario shock matrix
