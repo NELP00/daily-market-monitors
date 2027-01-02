@@ -1,66 +1,20 @@
 # Portfolio-Level PM & Trader Decision Specification
 
-**Document Version:** `1.3`  
-**Effective Date:** `2026-12-29`  
-**Status:** Normative cross-monitor decision, capital-allocation, trade-lifecycle, and client-side IBKR reconciliation specification  
-**Companion Domain Specs:**
-- Systematic Positioning: [`scorecard.md`](./positioning/scorecard.md), [`regime.md`](./positioning/regime.md), [`vol-options.md`](./positioning/vol-options.md)
-- AI Credit Stress: [`regime-scorecard.md`](./ai-credit/regime-scorecard.md)
-- FedWatch & US Rates: [`architecture-and-methodology.md`](./fedwatch/architecture-and-methodology.md)
-- Cloud GPU Rental Pricing: [`architecture-and-methodology.md`](./gpu-rent/architecture-and-methodology.md)
-- Cybersecurity Theme: [`architecture-and-methodology.md`](./cybersecurity/architecture-and-methodology.md)
-- Stocks Watchlist: [`scorecard.md`](./stock/scorecard.md), [`execution-vol-options.md`](./stock/execution-vol-options.md), [`cross-monitor.md`](./stock/cross-monitor.md)
-- System Architecture & CI Gates: [`workflow-loops-and-architecture-spec.md`](../architecture/workflow-loops-and-architecture-spec.md), [`verify_gates.py`](../../scripts/ops/verify_gates.py)
+Normative cross-monitor decision, sizing, trade-lifecycle, and client-side IBKR reconciliation contract (`MUST`/`MUST NOT`/`SHOULD`/`MAY` per RFC 2119). Domain specs: positioning ([`scorecard.md`](./positioning/scorecard.md), [`regime.md`](./positioning/regime.md), [`vol-options.md`](./positioning/vol-options.md)), [`ai-credit/regime-scorecard.md`](./ai-credit/regime-scorecard.md), [`fedwatch`](./fedwatch/architecture-and-methodology.md), [`gpu-rent`](./gpu-rent/architecture-and-methodology.md), [`cybersecurity`](./cybersecurity/architecture-and-methodology.md), stock ([`scorecard.md`](./stock/scorecard.md), [`execution-vol-options.md`](./stock/execution-vol-options.md), [`cross-monitor.md`](./stock/cross-monitor.md)), [`workflow-loops-and-architecture-spec.md`](../architecture/workflow-loops-and-architecture-spec.md). Surfaces: [`web/app.js`](../../web/app.js), [`04-gemini-notebooks-and-thesis-hubs.md`](../../playbooks/04-gemini-notebooks-and-thesis-hubs.md), [`socratic-ic-grill`](../../.agents/skills/socratic-ic-grill/SKILL.md).
 
-**Consumer & Reconciliation Surface:**
-- Client-side web dashboard: [`web/app.js`](../../web/app.js)
-- Manual research & debrief workflows: [`04-gemini-notebooks-and-thesis-hubs.md`](../../playbooks/04-gemini-notebooks-and-thesis-hubs.md)
+## 1. Mandate, Model Tiers, Privacy & Non-Goals
 
-> **Normative Language:** The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHOULD**, **SHOULD NOT**, and **MAY** in this document are to be interpreted as described in RFC 2119.
+- **Mandate:** Low-frequency discretionary **long-biased thematic equity pod** on a settled EOD cadence (`06:20 HKT` DAG; multi-week to multi-quarter holding horizon). Operates inside a dynamic `40%–140%` Gross / `10%–115%` Net envelope using cash buffers, index options (`SPX`/`QQQ`/`VIX`), and selective OLS ETF pair hedges (`SMH`/`GRID`/`XLF`/`IGV`) — **not** a tight-stop market-neutral multi-manager pod (`200%–350%` gross, active borrow book).
+- **Model Tiers:**
+  - **Tier A (Exact Identities):** NAV, Gross/Net, `HHI`/`Top-N` math, verbatim monitor labels, DMA trigger prices, `<= 7d` CSV freshness TTL.
+  - **Tier B (Street-Standard Scaling):** Weekly `1σ` risk cap (`1.0% NAV`), 60D OLS pair-hedge notional (`R² >= 0.25`), `ATR(14)` stop/extension bands.
+  - **Tier C (Discretionary PM Guardrails — not backtested):** `% NAV` envelopes, cluster caps, `W_max_entry`/`W_max_single`, hysteresis streaks, drift deadband, 20D drawdown circuit breakers. Mandates **MAY** tighten Tier C caps in writing while preserving `min()` precedence, fail-closed gates, and privacy.
+- **Hard Client-Side Privacy (`INV-PM-1`):** Raw IBKR CSVs, account IDs, trades, and dollar NAV **MUST** stay 100% client-side in [`web/app.js`](../../web/app.js) — never transmitted to Cloud Run, committed to Git, logged in `data/`, or pasted into LLMs. Prompts receive anonymized `% NAV` weights only.
+- **Non-Goals:** No automated order routing; no intraday/0DTE market-making; no substitute for paid PB/stock-loan/signed-GEX feeds (§10.2).
 
----
+## 2. 5-Level Decision Waterfall & Conflict Precedence
 
-## 1. Purpose, Mandate Profile, Model Tiers, Non-Goals & Privacy Invariant
-
-This specification unifies the 6 individual daily market monitors into a single deterministic **portfolio-level decision contract**. Where monitor specs emit isolated labels and relative multipliers (e.g., `0.25x`, `0.5x`, `MAX DEFENSIVE`, `CAUTIOUS`), this document defines **how those signals compose** into:
-1. Binding **Gross, Net, and Cash `% NAV` book envelopes**.
-2. **Correlated theme and sector risk caps** across overlapping AI, Power, Cyber, and Rates exposures.
-3. **Volatility-normalized single-name `% NAV` targets** and options/pair-hedge accounting rules.
-4. **Asymmetric hysteresis**, **entry tranching**, **profit-taking**, and **3-trigger invalidation stops**.
-5. **100% client-side IBKR portfolio reconciliation** rules using exact fields from [`web/app.js`](../../web/app.js).
-
-### 1.1 Target Desk & Mandate Profile (Low-Frequency Long-Biased Thematic Pod)
-
-- **Trading Frequency & Holding Horizon:** Low-frequency discretionary (`06:20–06:45 HKT` settled EOD batch cadence; multi-week to multi-quarter core thesis holding period; weekly/tactical sizing adjustments; low portfolio turnover).
-- **Pod Archetype:** **Long-biased thematic pod** — concentrated high-conviction core equity themes (AI Infra/Neocloud, AI Power Grid, Cybersecurity, US Rates/Mortgage Beta) managed inside a dynamic `40%–140%` Gross / `10%–115%` Net envelope using cash buffers, vol-surface index hedges (`SPX`/`QQQ`/`VIX`), and selective OLS theme ETF pair hedges (`SMH`/`GRID`/`XLF`/`IGV`) rather than a high-turnover single-name short book.
-- **Signal-to-Horizon Alignment:** Settled EOD macro, credit (`5Y CDS` / TRACE), GPU clearing settles, SEC XBRL cash quality, Treasury nominal/real curves, and 21D Vol-Control roll-offs act as an intentional **noise filter** for multi-week/multi-quarter decisions where intraday ticks add churn rather than fundamental edge.
-- **Distinction vs. Market-Neutral Multi-Manager Pods:** This mandate is **not** a tight-stop market-neutral pod (`200%–350%` gross, `±5%–10%` net, `-3%` to `-5%` stop-out, active single-name borrow book). Adapting this framework to a market-neutral pod would require tightening Tier C Gross/Net/drawdown budgets (Sections 3, 5, 7.4) and adding paid stock-loan (`CTB`) and prime-brokerage feeds.
-
-### 1.2 Model-Tier Classification & Calibration Disclosure
-
-| Tier | Definition | Examples in This Specification |
-| :--- | :--- | :--- |
-| **Tier A — Exact Identities** | Zero-parameter mathematical, accounting, or canonical contract rules | IBKR NAV, Gross/Net, `HHI`, `Top-N` concentration arithmetic; exact monitor regime/directive strings; exact DMA trigger prices; `<= 7d` cross-CSV freshness TTL checks. |
-| **Tier B — Street-Standard Quantitative Rules** | Established institutional risk-scaling conventions | Volatility-targeted single-name scaling (`sigma_target / sigma_eff`); `1σ` weekly NAV risk cap (`1.0% NAV`); 60D OLS pair-hedge notional (`hedge_per_100`, gated on `R² >= 0.25`); `ATR(14)`-anchored stop and extension bands. |
-| **Tier C — Discretionary PM Risk Guardrails** | Auditable, mandate-configurable risk limits (not fitted via ML/regression) | `% NAV` Gross/Net envelopes; base conviction weights (`W_base`); correlated theme caps; asymmetric hysteresis confirmation periods; rebalance drift deadband; trailing 20-session drawdown circuit breakers. |
-
-> **Validation Status Disclosure:** All Tier C parameters in this specification are transparent, auditable **discretionary PM risk guardrails**, **not** historically backtested or statistically optimized alphas. Desk mandates **MAY** tighten or override numeric caps explicitly in writing before trading, provided the conflict precedence (`min()`), fail-closed hygiene gates, and privacy rules remain intact.
-
-### 1.3 Hard Client-Side Privacy Invariant (`INV-PM-1`)
-
-Raw IBKR brokerage CSV exports, account numbers, trade confirmations, and dollar NAV figures **MUST** remain 100% client-side inside [`web/app.js`](../../web/app.js). They **MUST NOT** be transmitted to Cloud Run, committed to GitHub, logged in `data/`, or pasted into external LLMs. Manual Gemini prompts in [`04-gemini-notebooks-and-thesis-hubs.md`](../../playbooks/04-gemini-notebooks-and-thesis-hubs.md) **MUST** receive anonymized `% NAV` weights only (no dollar totals or account identifiers).
-
-### 1.4 Non-Goals
-
-- **No automated order routing:** This spec governs human-reviewed PM sizing and trader execution; it does **not** authorize live TWS/IBKR API order placement.
-- **No intraday HFT / 0DTE market-making:** Signal cadence is daily (`06:20–06:45 HKT`) anchored to settled EOD data, not tick-level execution algorithms.
-- **No substitute for paid institutional risk feeds:** Free/public and optional Tauric feeds cannot observe prime-brokerage Gross/Net leverage, live stock-borrow `CTB`/utilization, or signed customer-origin dealer `GEX` (see Section 11.2).
-
----
-
-## 2. 5-Level Decision Waterfall & Cross-Monitor Conflict Precedence
-
-Every sizing or trade decision **MUST** pass top-to-bottom through Levels 0–4.
+Every sizing or trade decision **MUST** pass top-to-bottom through Levels 0–4:
 
 ```mermaid
 flowchart TD
@@ -74,29 +28,23 @@ flowchart TD
     L0 -. "FAIL-CLOSED: Freeze New Adds" .-> HALT["Hold / Reduce / Verify Feeds Only"]
 ```
 
-### 2.1 Binding Precedence Rule (`Most-Restrictive-Wins` / `min()` Composition)
-
-Tighter upstream caps **ALWAYS** override constructive downstream signals. No single-stock setup, options cheapness metric, or theme breakout **MAY** expand exposure above a binding Level 0–2 constraint:
+**Binding `Most-Restrictive-Wins` (`min()`) Rule:** Tighter upstream caps **ALWAYS** override constructive downstream signals:
 
 `W_target(i) = min(W_vol(i) * m_stock(i), W_theme_rem(i), W_book_rem)`
 
-### 2.2 Cross-Monitor Conflict Resolution Table
-
 | # | Conflict Scenario | Winning Rule & Mandatory Action |
 | :-: | :--- | :--- |
-| **1** | Single-stock `UPTREND` (`0.5x`–`1.0x`) vs. `positioning` `MAX DEFENSIVE / DE-GROSS — FORCED LIQUIDATION GUARD` or `MECHANICAL FLUSH` | **Level 1 book envelope wins:** Freeze net-new gross long adds; cap or hedge existing core positions so aggregate portfolio Gross/Net stays inside the `MAX DEFENSIVE` envelope. |
-| **2** | `stock` `BE`/`EROC` constructive setup vs. `ai-credit` `DEFENSIVE / CUT LEVERAGED AI BETA` or `transmission_stage == SYSTEMIC HYPERSCALER CONTAGION` | **Level 2 credit cap wins:** Cut `AI Datacenter & Power Super-Cluster` to `0.25×` (`<= 7.5% NAV` unhedged net) or neutralize factor exposure via OLS `GRID` pair-hedge (`R² >= 0.25`). |
-| **3** | `cybersecurity` `PARABOLIC / CROWDED BREAKOUT` (`NEUTRAL / NO NEW GROSS — TRIM EXTENDED`) vs. `positioning` `CONSTRUCTIVE` | **Level 2 theme cap wins:** Cap Cyber exposure at `<= 10% NAV`; trim extended longs above 20-DMA or pair `Long Cyber Leaders / Short IGV`. |
-| **4** | `gpu-rent` clearing settle drops `<= -8%` (30D/MoM) vs. `NBIS` price bounce | **Level 2 collateral modifier wins:** Apply `0.75×` haircut to `ai_neocloud` sub-cap and require an explicit thesis check before any add. |
-| **5** | `stock` cheap VRP (`<= -5%`) vs. illiquid options (`< 1,000` daily contracts or front ATM bid-ask `>= 12%`) | **Level 0 / Priority 1 liquidity veto wins:** Execute **Cash delta only**; multi-leg options structures are prohibited due to slippage. |
-| **6** | Core feed `DATA UNAVAILABLE` / `HOLD / VERIFY CREDIT FEEDS` or upstream CSV `> 7d` stale | **Level 0 fail-closed gate wins:** Freeze new adds in the affected scope until feeds recover and freshness returns to `<= 7d`. |
-| **7** | Pure `$0` zero-key mode (`TAURIC_API_KEY` unset) vs. full mode | **Conservative degradation:** Apply a `0.85×` confidence cap on single-stock sizing where options Greeks/chain liquidity or C2C RV are unavailable, suppress unverified option-Greeks expressions, and rely on `$0` Yahoo/CBOE/Finviz/FINRA fallbacks. |
+| **1** | Stock `UPTREND` (`0.5x–1.0x`) vs. `positioning` `MAX DEFENSIVE` or `MECHANICAL FLUSH` | **L1 wins:** Freeze net-new gross long adds; cap/hedge core within `MAX DEFENSIVE` Gross/Net. |
+| **2** | `BE`/`EROC`/`NVDA`/`AVGO` constructive vs. `ai-credit` `DEFENSIVE / CUT LEVERAGED AI BETA` or `SYSTEMIC HYPERSCALER CONTAGION` | **L2 wins:** Cut AI/Power cluster to `0.25×` (`<= 7.5% NAV` unhedged net) or pair-hedge via OLS `SMH`/`GRID` (`R² >= 0.25`). |
+| **3** | `cybersecurity` `PARABOLIC / CROWDED BREAKOUT` (`NEUTRAL / NO NEW GROSS — TRIM EXTENDED`) vs. `positioning` `CONSTRUCTIVE` | **L2 wins:** Cap Cyber at `<= 10% NAV`; trim extended longs or pair `Long Cyber / Short IGV`. |
+| **4** | `gpu-rent` `IMPAIRED` (`<= -8%` 30D settle or `<= -30%` List→Settle) vs. `NBIS` bounce | **L2 wins:** Apply `0.75×` haircut to `ai_neocloud` sub-cap (`15% → 11.25%`) and cap `NBIS` at `HALF WEIGHT` (`-1` pt). |
+| **5** | Cheap VRP (`<= -5%`) vs. illiquid/unverified options (`< 1,000` contracts, ATM spread `>= 12%`, or `opt_unverified`/`iv_stale`) | **L0 / Priority 1 veto wins:** Execute **Cash delta only**; multi-leg options prohibited. |
+| **6** | `DATA UNAVAILABLE` / `HOLD / VERIFY ... FEEDS` or upstream CSV `> 7d` stale | **L0 fail-closed gate wins:** Freeze new adds in affected scope until feeds recover (`<= 7d`). |
+| **7** | `$0` zero-key mode (`TAURIC_API_KEY` unset) | **Conservative degradation:** Apply `0.85×` single-name sizing cap where options Greeks/chain liquidity or C2C RV are missing; suppress unverified options structures. |
 
----
+## 3. Portfolio Book Envelope (`positioning` & `fedwatch`)
 
-## 3. Portfolio Book Envelope (Mapping `positioning` & `fedwatch`)
-
-**Reference Mandate Profile:** Low-Frequency Long-Biased Thematic Pod (concentrated core longs with tactical cash, ETF pair-hedge, and index-options overlays). Bracketed values indicate a strict **Long-Only Cash-Buffered** variant where different.
+Bracketed values indicate a strict **Long-Only Cash-Buffered (LO)** variant where different.
 
 ### 3.1 Five Canonical `positioning` PM Book Directives
 
@@ -104,10 +52,10 @@ Synced verbatim with [`docs/specs/positioning/scorecard.md`](./positioning/score
 
 | `positioning` PM Book Directive | Score / Breaker | Gross `% NAV` | Net `% NAV` | Min Cash | Index Hedge Policy (`vol-options.md`) | New Long Adds |
 | :--- | :--- | :---: | :---: | :---: | :--- | :--- |
-| `HOLD / VERIFY POSITIONING FEEDS` *(or `DATA UNAVAILABLE`)* | Core feeds missing | Hold prior cap | Hold prior cap | Preserve cash | Maintain existing hedges | **Freeze net-new gross long adds** *(fail-closed, `INV-PM-2`)* |
+| `HOLD / VERIFY POSITIONING FEEDS` *(or `DATA UNAVAILABLE`)* | Core feeds missing | Hold prior cap *(UI: `<= 65%`)* | Hold prior cap *(UI: `<= 35%`)* | Preserve cash *(UI: `>= 35%`)* | Maintain existing hedges | **Freeze net-new gross long adds** *(fail-closed, `INV-PM-2`)* |
 | `MAX DEFENSIVE / DE-GROSS — FORCED LIQUIDATION GUARD` | `forced_unwind` or `<= -10` | `40%–65%` *(LO `<= 50%`)* | `10%–35%` *(beta-adj `<= 0.35`)* | `>= 35%` | Mandatory per `recommend_hedge_structure` | **Freeze net-new gross long adds** |
-| `DEFENSIVE / HEDGED — TRIM HIGH-BETA GROSS, TIGHT NET, OWN CHEAP INDEX PUTS` | `-9..-3` | `65%–90%` | `35%–55%` | `>= 20%` | Index hedges covering `25%–50%` of high-beta net | Tactical `<= 0.5x` at support only |
-| `NEUTRAL / SELECTIVE — CAP GROSS, TIGHT NET, OWN INDEX HEDGES` | `-2..+1` | `85%–110%` | `55%–75%` | `>= 10%` | Opportunistic hedges on rich skew / cheap VRP | Standard `<= 0.85x–1.0x` on clean setups |
+| `DEFENSIVE / HEDGED — TRIM HIGH-BETA GROSS, TIGHT NET, OWN CHEAP INDEX PUTS` | `-9..-3` | `65%–90%` | `35%–55%` | `>= 20%` | Cover `25%–50%` of high-beta net | Tactical `<= 0.5x` at support only |
+| `NEUTRAL / SELECTIVE — CAP GROSS, TIGHT NET, OWN INDEX HEDGES` | `-2..+1` | `85%–110%` | `55%–75%` | `>= 10%` | Opportunistic on rich skew / cheap VRP | Standard `<= 0.85x–1.0x` on clean setups |
 | `CONSTRUCTIVE — HOLD CORE GROSS, ADD ON 20D PULLBACKS` | `+2..+4` | `100%–125%` *(LO `85%–95%`)* | `75%–95%` | `>= 5%` | Light tail carry only if `VIX <= 16` & flat skew | Stage core adds on 20D pullbacks |
 | `EXPAND GROSS & NET (+15-25% BETA) — PRESS BREAKOUTS` | `>= +5` | `115%–140%` *(LO `95%–100%`)* | `90%–115%` *(LO `95%–100%`)* | `0%–5%` | Optional cheap OTM puts if flat skew | Press breakouts on `1.0x` names |
 
@@ -115,251 +63,182 @@ Synced verbatim with [`docs/specs/positioning/scorecard.md`](./positioning/score
 
 Synced verbatim with `classify_rates_regime` in [`docs/specs/fedwatch/architecture-and-methodology.md`](./fedwatch/architecture-and-methodology.md):
 
-| `fedwatch` Rates Regime | Net Ceiling Adjustment | Duration / Rate-Sensitive (`mortgage_fintech` / `RKT`) Overlay |
+| `fedwatch` Rates Regime | Net Ceiling Adj. | Duration / Rate-Sensitive (`mortgage_fintech` / `RKT`) Overlay |
 | :--- | :---: | :--- |
-| `DATA UNAVAILABLE` | `0 pp` *(freeze adds)* | Fail-closed: freeze new rate-sensitive adds until curve/Fed feeds recover (`INV-PM-2`). |
-| `INFLATION UNANCHORING` | **`-10 pp`** | Hard cap `mortgage_fintech` (`RKT`) at `<= 0.5x` until `10Y UST < 4.75%` or `10Y Real < 2.50%` (and inflation breakevens re-anchor). |
-| `REAL-RATE SHOCK (5%+ UST)` | **`-10 pp`** | Hard cap `mortgage_fintech` (`RKT`) at `<= 0.5x` until `10Y UST < 4.75%` or `10Y Real < 2.50%`. |
-| `HAWKISH REPRICING` | `0 pp` | Freeze gross/leverage expansion in rate-sensitive and housing names. |
-| `EASING / RECESSIONARY FLIGHT-TO-SAFETY` | **`-10 pp`** | Cuts paired with falling breakevens or bond/credit stress: cap cyclical/high-beta adds (`RKT`, `NBIS`, `BE`). |
-| `RESTRICTIVE / HIGHER-FOR-LONGER` | `0 pp` | Neutral overlay; require positive fundamental/earnings execution for adds. |
-| `EASING / CUT CYCLE` *(disinflationary)* | `0 pp` | Full duration/rate-sensitive budget unlocked (unless credit-recession driven). |
-| `GOLDILOCKS / CONSTRUCTIVE` | `0 pp` | Full duration/rate-sensitive budget unlocked *(requires `real10y < 2.00%` known, no credit stress, `MOVE < 110`)*. |
-
----
+| `DATA UNAVAILABLE` | `0 pp` *(freeze adds)* | Fail-closed: freeze rate-sensitive adds (`INV-PM-2`). |
+| `INFLATION UNANCHORING` | **`-10 pp`** | Hard cap `RKT` at `<= 0.5x` until `10Y < 4.75%` or `10Y Real < 2.50%` and breakevens re-anchor. |
+| `REAL-RATE SHOCK (5%+ UST)` | **`-10 pp`** | Hard cap `RKT` at `<= 0.5x` until `10Y < 4.75%` or `10Y Real < 2.50%`. |
+| `HAWKISH REPRICING` | `0 pp` | Freeze gross/leverage expansion in rate-sensitive/housing names. |
+| `EASING / RECESSIONARY FLIGHT-TO-SAFETY` | **`-10 pp`** | Cap cyclical/high-beta adds (`RKT`, `NBIS`, `BE`) during stress-driven cuts. |
+| `RESTRICTIVE / HIGHER-FOR-LONGER` | `0 pp` | Neutral; require fundamental/earnings execution for adds. |
+| `EASING / CUT CYCLE` *(disinflationary)* | `0 pp` | Full duration/rate-sensitive budget unlocked. |
+| `GOLDILOCKS / CONSTRUCTIVE` | `0 pp` | Full budget unlocked *(requires `real10y < 2.00%` known, no credit stress, `MOVE < 110`)*. |
 
 ## 4. Correlated Theme & Sector Risk Caps
 
-To prevent hidden factor concentration across superficially distinct tickers, active exposures mapped via `TICKER_PROFILES` ([`docs/specs/stock/cross-monitor.md`](./stock/cross-monitor.md)) and [`cybersecurity`](./cybersecurity/architecture-and-methodology.md) **MUST** roll up into 3 explicit risk clusters:
+Exposures mapped via `TICKER_PROFILES` ([`cross-monitor.md`](./stock/cross-monitor.md)) and [`cybersecurity`](./cybersecurity/architecture-and-methodology.md) **MUST** roll up into 3 risk clusters (evaluated on **net signed** delta exposure so OLS pair hedges offset gross legs):
 
-### 4.1 `AI Datacenter & Power Super-Cluster` (`NBIS`, `BE`, `EROC`)
+### 4.1 `AI Datacenter & Power Super-Cluster` (`NBIS`, `BE`, `EROC`, `NVDA`, `AVGO`)
 
-- **Base Cap:** `30.0% NAV` (hard ceiling `35.0% NAV`).
-- **Sub-Caps:** `ai_neocloud` (`NBIS`) `<= 15.0% NAV`; `ai_power_grid` (`BE`, `EROC`) `<= 20.0% NAV`.
-- **Scaling via `ai-credit` Directives & `transmission_stage`** (verbatim from [`docs/specs/ai-credit/regime-scorecard.md`](./ai-credit/regime-scorecard.md)):
+- **Base Cap:** `30.0% NAV` (hard ceiling `35.0%`; [`web/app.js`](../../web/app.js) also includes `CRWV`, `ORCL`, `SMH`, `GRID`).
+- **Sub-Caps (before `creditMult` scaling):** `ai_neocloud` (`NBIS`, `CRWV`) `<= 15.0% NAV`; `ai_power_grid` (`BE`, `EROC`, `GRID`) `<= 20.0% NAV`; `ai_semis` (`NVDA`, `AVGO`) count inside the cluster total.
+- **Scaling via `ai-credit` Directives & `transmission_stage`** (verbatim from [`regime-scorecard.md`](./ai-credit/regime-scorecard.md)):
 
-| `ai-credit` Directive / `transmission_stage` | Cluster Multiplier | Effective Cluster Cap | Operational Rule |
+| `ai-credit` Directive / `transmission_stage` | Multiplier | Effective Cap | Operational Rule |
 | :--- | :---: | :---: | :--- |
-| `RISK-ON / FUNDING NORMALIZING` or `CONSTRUCTIVE / QUALITY AI INFRA ONLY` | `1.00×` | `30.0% NAV` | Full budget available (subject to sub-caps & L1). |
-| `SELECTIVE / HEDGE SPV & DURATION` | `0.75×` | `22.5% NAV` | Favor pair-hedges / collars on leveraged or duration-heavy names. |
-| `CAUTIOUS / NO NEW NEOCLOUD ADDS` | `0.50×` | `15.0% NAV` | **`0%` new adds in `ai_neocloud` (`NBIS`)**; `ai_power_grid` adds permitted only if `transmission_stage == CONTAINED TO NEOCLOUD / SPV`. |
-| `DEFENSIVE / CUT LEVERAGED AI BETA` or `transmission_stage == SYSTEMIC HYPERSCALER CONTAGION` | `0.25×` | `<= 7.5% NAV` *(unhedged net)* | Mandatory trim or OLS beta pair-hedge (`SMH` / `GRID`). |
-| `HOLD / VERIFY CREDIT FEEDS` *(or missing v4.1 scorecard block)* | Fail-closed | Freeze adds | No new adds in cluster; apply conservative `0.50×` fallback if live CDS/bonds confirm `ELEVATED`. |
+| `RISK-ON / FUNDING NORMALIZING` or `CONSTRUCTIVE / QUALITY AI INFRA ONLY` | `1.00×` | `30.0% NAV` | Full budget (subject to sub-caps & L1). |
+| `SELECTIVE / HEDGE SPV & DURATION` | `0.75×` | `22.5% NAV` | Favor pair-hedges/collars on leveraged/duration names. |
+| `CAUTIOUS / NO NEW NEOCLOUD ADDS` | `0.50×` | `15.0% NAV` | **`0%` new `ai_neocloud` adds**; `ai_power_grid` adds only if `transmission_stage == CONTAINED TO NEOCLOUD / SPV`. |
+| `DEFENSIVE / CUT LEVERAGED AI BETA` or `transmission_stage == SYSTEMIC HYPERSCALER CONTAGION` | `0.25×` | `<= 7.5% NAV` *(unhedged net)* | Mandatory trim or OLS pair-hedge (`SMH`/`GRID`). |
+| `HOLD / VERIFY CREDIT FEEDS` | Fail-closed (`0.50×` UI cap) | Freeze adds | No new adds in cluster (`15.0%` conservative ceiling in `web/app.js`). |
 
-- **`gpu-rent` Collateral Modifier:** Enforced in **both** [`monitor_ai_credit.py`](../../scripts/monitors/monitor_ai_credit.py) and [`monitor_stock.py`](../../scripts/monitors/monitor_stock.py): if `B300`, `B200`, or `H100` clearing settle declines `<= -8.0%` (30D/MoM) **OR** any `List→Settle` discount breaches `<= -30.0%` (evaluated even when `<5d` settle drift history exists), apply an additional **`0.75×`** multiplier to the `ai_neocloud` sub-cap (`15.0% -> 11.25%` before credit scaling) and cap `NBIS` at `HALF WEIGHT` (`-1` pt).
+- **`gpu-rent` Collateral Modifier (`evaluate_gpu_collateral_regime`):** Enforced across [`monitor_gpu_rent.py`](../../scripts/monitors/monitor_gpu_rent.py), [`monitor_ai_credit.py`](../../scripts/monitors/monitor_ai_credit.py), and [`monitor_stock.py`](../../scripts/monitors/monitor_stock.py). Prioritizes Ornn OCPI 5D-median 30D clearing drift (CSV settle fallback): if `B300`, `B200`, or `H100` declines `<= -8.0%` (30D/MoM) **OR** any `List→Settle` discount breaches `<= -30.0%` (`Collateral Regime: IMPAIRED`), apply an extra **`0.75×`** to `ai_neocloud` (`15.0% → 11.25%` before credit scaling) and cap `NBIS` at `HALF WEIGHT` (`-1` pt).
 
 ### 4.2 `Cybersecurity Theme` (`CIBR` / 14-Stock Universe)
 
-- **Base Cap:** `20.0% NAV`, scaled verbatim by `cybersecurity` **PM Sizing Calls** ([`docs/specs/cybersecurity/architecture-and-methodology.md`](./cybersecurity/architecture-and-methodology.md)):
-  - `OVERWEIGHT / PRESS` → `1.00×` (`20.0% NAV`)
-  - `CONSTRUCTIVE / HOLD CORE, ADD ON DIPS` → `0.75×` (`15.0% NAV`)
-  - `NEUTRAL / NO NEW GROSS — TRIM EXTENDED` → `0.50×` (`10.0% NAV`; prefer `Long Cyber Leaders / Short IGV` pair)
-  - `UNDERWEIGHT / DE-GROSS` → `0.25×` (`5.0% NAV`)
+Base Cap **`20.0% NAV`**, scaled verbatim by `cybersecurity` **PM Sizing Calls** ([`cybersecurity`](./cybersecurity/architecture-and-methodology.md)):
+- `OVERWEIGHT / PRESS` → `1.00×` (`20.0%`)
+- `CONSTRUCTIVE / HOLD CORE, ADD ON DIPS` → `0.75×` (`15.0%`)
+- `NEUTRAL / NO NEW GROSS — TRIM EXTENDED` or `NEUTRAL / NO NEW GROSS — STALE MACRO CSV` → `0.50×` (`10.0%`; prefer `Long Cyber / Short IGV`)
+- `UNDERWEIGHT / DE-GROSS` → `0.25×` (`5.0%`)
+- `HOLD / VERIFY CYBER FEEDS` → Fail-closed: freeze new adds (`10.0%` default ceiling in `web/app.js`)
 
-### 4.3 `Rates & Mortgage/Housing Beta` (`mortgage_fintech`: `RKT`)
+### 4.3 `Rates & Mortgage/Housing Beta` (`mortgage_fintech`: `RKT`; `web/app.js`: `RKT`, `UWMC`, `COOP`, `PFSI`, `ITB`, `XHB`, `MBB`)
 
-- **Base Cap:** `15.0% NAV`, scaled by `fedwatch` regime:
-  - `GOLDILOCKS / CONSTRUCTIVE` or disinflationary `EASING / CUT CYCLE` → `1.00×` (`15.0% NAV`)
-  - `RESTRICTIVE / HIGHER-FOR-LONGER` or `HAWKISH REPRICING` → `0.75×` (`11.25% NAV`; no leverage expansion on `HAWKISH REPRICING`)
-  - `REAL-RATE SHOCK (5%+ UST)` or `INFLATION UNANCHORING` → `0.50×` (`7.5% NAV`, subject to `<= 0.5x` per-name cap)
+Base Cap **`15.0% NAV`**, scaled by `fedwatch` regime:
+- `GOLDILOCKS / CONSTRUCTIVE` or disinflationary `EASING / CUT CYCLE` → `1.00×` (`15.0%`)
+- `RESTRICTIVE / HIGHER-FOR-LONGER` or `HAWKISH REPRICING` → `0.75×` (`11.25%`; no leverage expansion on `HAWKISH REPRICING`)
+- `REAL-RATE SHOCK (5%+ UST)`, `INFLATION UNANCHORING`, `EASING / RECESSIONARY FLIGHT-TO-SAFETY`, or `DATA UNAVAILABLE` → `0.50×` (`7.5%`; freeze adds on `DATA UNAVAILABLE`)
 
----
+## 5. Single-Name Position Sizing & Instrument Accounting
 
-## 5. Single-Name Position Sizing Formula & Instrument Accounting
+### 5.1 Core Sizing Parameters & Volatility-Normalized Formula
 
-### 5.1 Core Sizing Parameters
+- `W_max_entry = 10.0% NAV` *(starter/speculative `5.0%`)* · `W_max_single = 12.0% NAV` *(hard MTM trim ceiling, common + delta-adjusted options)* · `sigma_floor = 25%` · `R_1sigma_wk_max = 1.0% NAV` *(starter `0.5%`)*.
+- `wk_move_1sigma = max(rv_21d_c2c, iv_30d, 25%) / sqrt(52)` *(Finviz Parkinson `rv_1m` fallback if C2C RV unavailable)*.
+- `W_vol(i) = min(R_1sigma_wk_max / wk_move_1sigma, W_max_entry)` and `W_target(i) = min(W_vol(i) * m_stock(i), W_theme_rem(i), W_book_rem)`.
+  - *Example:* At `65%` effective vol (`wk_move_1sigma = 9.0%`), `1.0% / 9.0% = 11.1%` → capped at `W_vol = 10.0% NAV`; at `108%` vol (`15.0%` 1W `1σ`), `W_vol = 6.7%`, so `QUARTER WEIGHT (0.25x)` yields `W_target = 1.7% NAV` (clamped further by any tighter L1/L2 headroom). Remaining Net/Gross capacity may hold index ETFs or discretionary names inside L1 limits.
 
-| Parameter | Default Value | Description |
-| :--- | :---: | :--- |
-| `W_max_entry` | `10.0% NAV` *(starter/speculative: `5.0% NAV`)* | Maximum initial entry weight for a single underlying (before MTM appreciation) |
-| `W_max_single` | `12.0% NAV` | Hard MTM trim ceiling per underlying (common stock + delta-adjusted options) |
-| `sigma_floor` | `25%` annualized | Volatility floor inside `wk_move_1sigma` |
-| `R_1sigma_wk_max` | `1.0% NAV` *(starter/speculative: `0.5% NAV`)* | Hard `1σ` weekly NAV risk budget per position (`W * wk_move_1sigma <= R_1sigma_wk_max`) |
+### 5.2 Verbatim `stock` PM Sizing Directive Multipliers ([`stock/scorecard.md`](./stock/scorecard.md))
 
-*(Reconciliation note: Single-name watchlist targets sit inside the Section 3 book envelope; remaining Net/Gross capacity may be allocated to core index ETFs or unmonitored discretionary holdings subject to the same Level 1 envelope and cash floors.)*
-
-### 5.2 Volatility-Normalized Weight (`W_vol`) & Directive Multipliers
-
-- **Weekly `1σ` effective move:** `wk_move_1sigma = max(rv_21d_c2c, iv_30d, 25%) / sqrt(52)` *(falling back to Finviz Parkinson `rv_1m` if C2C RV is unavailable)*.
-- **Unified non-redundant vol-normalized base weight:**
-
-  `W_vol(i) = min(R_1sigma_wk_max / wk_move_1sigma, W_max_entry)`
-
-  *(Replaces the redundant `W_base * sigma_target / sigma_eff` dual cap from `v1.1` so risk budgeting binds cleanly via one weekly `1σ` NAV loss limit and one entry ceiling; MTM appreciation above `W_max_single = 12.0% NAV` triggers Section 7.3 trims.)*
-
-- **Verbatim `stock` PM Sizing Directive Multipliers** ([`docs/specs/stock/scorecard.md`](./stock/scorecard.md)):
-
-| `stock` PM Sizing Directive | `m_stock` Multiplier | New Adds? | Existing-Core Hold Policy |
+| `stock` PM Sizing Directive | `m_stock` | New Adds? | Existing-Core Hold Policy |
 | :--- | :---: | :---: | :--- |
 | `FULL WEIGHT / CORE ADD (1.0x)` | `1.00` | Yes | Hold up to `W_target(i)` |
-| `STANDARD WEIGHT (0.75x–1.0x)` | `0.85` *(`0.75` if `PULLBACK IN UPTREND` or `UNCLASSIFIED TREND`)* | Yes | Hold up to `W_target(i)` |
+| `STANDARD WEIGHT (0.75x–1.0x)` | `0.85` *(`0.75` if `PULLBACK IN UPTREND` / `UNCLASSIFIED TREND`)* | Yes | Hold up to `W_target(i)` |
 | `HALF WEIGHT / TACTICAL ONLY (0.5x)` | `0.50` | Yes *(within L1/L2)* | Hold up to `W_target(i)` |
 | `QUARTER WEIGHT / DEFENSIVE (0.25x)` | `0.25` | Defensive only | Trim excess toward `W_target(i)` |
-| `NO NEW ADDS / MACRO & EVENT VETO` *(or `DATA UNAVAILABLE`)* | `m_add = 0.00` | **No (`0%`)** | **Existing-Core Hold Ceiling:** `<= 0.25 * W_vol(i)` unhedged *(or hedged via OLS pair-hedge / protective put spreads so net factor-adjusted weight meets the cap, avoiding forced bottom-tick liquidation of intact long-term theses)* |
+| `NO NEW ADDS / MACRO & EVENT VETO` or `NO NEW ADDS / DATA UNAVAILABLE` | `m_add = 0.00` | **No (`0%`)** | Hold `<= 0.25 * W_vol(i)` unhedged (or OLS pair-hedged / put-spread protected so net factor weight meets the cap) |
 
-- **Binding Target Weight:** `W_target(i) = min(W_vol(i) * m_stock(i), W_theme_rem(i), W_book_rem)`.
+### 5.3 Instrument Selection, Options Caps & OLS Pair-Hedge Credit
 
-### 5.3 Instrument Selection, Options Risk Caps & Pair-Hedge Credit
+- **Expression Selection (`recommend_stock_trade_expression`, [`execution-vol-options.md`](./stock/execution-vol-options.md)):** Priority 1 liquidity/verification veto (`< 1,000` daily contracts, `~30D` `exec_atm_ba_pct >= 12.0%` preferring `g_next`, **or** `opt_unverified`/`iv_stale`) forces **Cash delta only**.
+- **Unhedged Long Option Premium Caps (`INV-PM-7`):** **`<= 2.0% NAV`** per underlying, **`<= 10.0% NAV`** book-wide; sum delta-adjusted option notional with stock equity for `W_target(i)` and `W_max_single` (`12.0%`).
+- **OLS Pair-Hedge Credit:** When `hedge_per_100` is active (`R² >= 0.25`, capped at **`1.50×`** / `$150` per `$100` notional, raw ratio in `hedge_per_100_raw`), shorting `50%–100%` of the prescribed theme ETF (`SMH`, `GRID`, `XLF`, `QQQ`) offsets net beta-adjusted L1 Net and L2 Theme caps while still counting toward L1 Gross.
 
-- **Expression Selection:** Traders **MUST** obey `recommend_stock_trade_expression` ([`docs/specs/stock/execution-vol-options.md`](./stock/execution-vol-options.md)). Priority 1 liquidity/verification veto (`< 1,000` daily option contracts, `~30D` `exec_atm_ba_pct >= 12.0%` preferring `g_next` over `g_front`, **or** `opt_unverified` / `iv_stale` with no verified spread) unconditionally restricts execution to **Cash delta only**.
-- **Unhedged Long Option Premium Caps:**
-  - Single-name unhedged long option premium-at-risk: **`<= 2.0% NAV`**.
-  - Aggregate book unhedged long option premium-at-risk: **`<= 10.0% NAV`**.
-  - Delta-adjusted option notional **MUST** be summed with underlying stock equity when checking `W_target(i)` and `W_max_single` (`12.0% NAV`).
-- **OLS Pair-Hedge Offset Credit:** When `hedge_per_100` is non-null (`R² >= 0.25` per [`execution-vol-options.md`](./stock/execution-vol-options.md), capped at **`1.50×`** / `$150` per `$100` stock notional with raw ratio preserved in `hedge_per_100_raw`), shorting `50%–100%` of the prescribed theme ETF hedge (`SMH`, `GRID`, `XLF`, or `QQQ`) **MAY** offset net beta-adjusted exposure toward Level 1 Net and Level 2 Theme caps. Gross notional of the pair leg **MUST** still fit inside the Level 1 Gross `% NAV` ceiling.
+## 6. Asymmetric Hysteresis, Confirmation & Anti-Whipsaw
 
----
+Risk reduction **MUST** be faster than risk expansion (enforced live by [`evaluate_hysteresis`](../../scripts/common/core_analysis/hysteresis.py) across `positioning`, `ai-credit`, `cybersecurity`, and `stock`, with `sizing_score` persisted in `stocks-history.csv`):
 
-## 6. Asymmetric Hysteresis, Confirmation & Anti-Whipsaw Rules
-
-Daily scores oscillate around discrete band boundaries (e.g., `-3` vs. `-2`). Risk reduction **MUST** be faster than risk expansion:
-
-| Transition Type | Trigger Examples | Confirmation & Execution Timing |
+| Transition | Trigger | Confirmation & Timing |
 | :--- | :--- | :--- |
-| **Fast De-Risk (`T+0`, immediate)** | `forced_unwind`, `MECHANICAL FLUSH`, `DATA UNAVAILABLE`, `SYSTEMIC HYPERSCALER CONTAGION`, `8-K Item 2.04`, `MATERIAL DILUTION`, `BINARY EARNINGS <= 14d`, `30d IV >= 100%`, stop-loss breach | **Apply immediately (`T+0`).** Freeze adds and execute required hedge/trim without waiting for a second close. |
-| **Standard Downgrade** | Single-day score slip into a lower band without a hard breaker | **Freeze new adds at `T+0`**. Execute forced trims after **`2` consecutive sessions** in the lower band — or at `T+0` if `W_current > 1.5 * W_target` or an invalidation stop triggers. |
-| **Slow Re-Risk (Upgrade)** | Moving up to a higher book, theme, or single-name sizing band | Require **`2` consecutive daily runs** in the higher band **AND** either a **`>= 1`-point score buffer** past the cutoff (deadband) or explicit clearance of the triggering event/cap (e.g., post-earnings `delta == -1`, `VIX/VIX3M < 0.95` for 2 consecutive sessions). |
-| **Rebalance Drift Deadband** | Small mark-to-market drift around `W_target(i)` | **Skip rebalance trade** when `|W_current - W_target| < max(1.0% NAV, 20% of W_target)` to suppress churn and thin-tape slippage. |
+| **Fast De-Risk (`T+0`)** | `forced_unwind`, `MECHANICAL FLUSH`, `DATA UNAVAILABLE`, `SYSTEMIC HYPERSCALER CONTAGION`, `8-K Item 2.04`, `MATERIAL DILUTION`, `BINARY EARNINGS <= 14d`, `30d IV >= 100%`, stop breach | **Immediate (`T+0`):** Freeze adds and execute required trim/hedge without waiting for a second close. |
+| **Standard Downgrade** | Single-day score slip without hard breaker | **Freeze adds at `T+0`**; force trims after **`2` consecutive sessions** (or `T+0` if `W_current > 1.5 * W_target` or stop hits). |
+| **Slow Re-Risk (Upgrade)** | Move to higher book/theme/name band | Require **`2` consecutive runs** in higher band **AND** `>= 1`-pt score buffer past cutoff (or explicit clearance, e.g., post-earnings `delta == -1`, `VIX/VIX3M < 0.95` × 2 sessions). |
+| **Drift Deadband** | Minor MTM drift around `W_target(i)` | **Skip rebalance** when `|W_current - W_target| < max(1.0% NAV, 20% of W_target)`. |
 
-*(Live enforcement: [`evaluate_hysteresis`](../../scripts/common/core_analysis/hysteresis.py) executes across prior dated CSV rows in [`monitor_positioning.py`](../../scripts/monitors/monitor_positioning.py), [`monitor_ai_credit.py`](../../scripts/monitors/monitor_ai_credit.py), [`monitor_cybersecurity.py`](../../scripts/monitors/monitor_cybersecurity.py), and [`monitor_stock.py`](../../scripts/monitors/monitor_stock.py) — with `sizing_score` persisted in `stocks-history.csv` — emitting `> **Hysteresis / Confirmation:**` banners directly in published briefings.)*
-
----
-
-## 7. Trade Lifecycle: Pre-Trade Checklist, Entry Tranching, Profit-Taking & Invalidation Stops
+## 7. Trade Lifecycle: Pre-Trade Gate, Tranching, Trims & Stops
 
 ### 7.1 Mandatory 5-Point Pre-Trade Gate
-
-Before submitting any live order, the trader **MUST** verify:
-1. **Provenance & Boundary:** Check `Feed Provenance & Health` and `Coverage Boundary` in every monitor feeding the trade; confirm no `DEGRADED`/`UNAVAILABLE` blocker or `> 7d` stale CSV.
-2. **Multi-Level Cap Check:** Confirm post-trade portfolio satisfies Level 1 Book, Level 2 Theme, and Level 3 `W_target(i)` / `W_max_single` via `min()` composition.
-3. **Event & Filing Check:** Verify earnings countdown (`0–14d` binary cap), recent Form 4 discretionary cluster selling, `10b5-1` context, `13D`, and 30d material dilution (`S-3`/`F-3`/`424B4`/`424B5`).
-4. **Liquidity & Slippage Check:** If `Rel Vol < 0.65x`, use **limit orders only** (no market orders); obey options liquidity veto (`< 1,000` contracts or ATM bid-ask `>= 12%`).
-5. **Thesis & Invalidation Log:** Record entry price, `% NAV`, exact invalidation trigger, and thesis rationale. For any new add **`>= 5.0% NAV`**, complete the Adversarial Thesis Pre-Mortem in [`04-gemini-notebooks-and-thesis-hubs.md`](../../playbooks/04-gemini-notebooks-and-thesis-hubs.md) (§C).
+1. **Provenance & Freshness:** No `DEGRADED`/`UNAVAILABLE` blocker or `> 7d` stale CSV across feeding monitors.
+2. **Multi-Level Caps:** Post-trade book satisfies L1, L2, and L3 (`W_target`, `W_max_single`) via `min()`.
+3. **Events & Filings:** Verify earnings countdown (`0–14d`), Form 4 discretionary cluster selling / `10b5-1`, `13D`, and 30d dilution (`S-3`/`F-3`/`424B4`/`424B5`).
+4. **Liquidity:** `Rel Vol < 0.65x` → **limit orders only**; obey Priority 1 options liquidity veto.
+5. **Log & Pre-Mortem:** Record entry price, `% NAV`, invalidation trigger, and rationale; for any new add **`>= 5.0% NAV`**, run the Adversarial Thesis Pre-Mortem ([`Playbook 04 §C`](../../playbooks/04-gemini-notebooks-and-thesis-hubs.md)) or [`socratic-ic-grill`](../../.agents/skills/socratic-ic-grill/SKILL.md).
 
 ### 7.2 3-Tranche Entry Staging
 
-| Tranche | Share of `W_target(i)` | Entry Gate |
+| Tranche | Share of `W_target` | Entry Gate |
 | :---: | :---: | :--- |
-| **Tranche 1** | `33%` | Near `20D` / `50D` support or confirmed reclaim close (within active L1–L3 limits). |
-| **Tranche 2** | `33%` | After **`>= 2` sessions** holding support with `Rel Vol >= 0.80x` and unrealized loss **not worse than `-1.0 × ATR(14)`**. |
-| **Tranche 3** | `34%` | Only when `Setup Trend == UPTREND (>50D & >200D)` **AND** `positioning >= NEUTRAL` **AND** `stock >= STANDARD WEIGHT (0.75x–1.0x)`. |
+| **1** | `33%` | Near `20D`/`50D` support or confirmed reclaim close (within L1–L3 limits). |
+| **2** | `33%` | `>= 2` sessions holding support, `Rel Vol >= 0.80x`, unrealized loss `>= -1.0 × ATR(14)`. |
+| **3** | `34%` | `Setup Trend == UPTREND (>50D & >200D)` AND `positioning >= NEUTRAL` AND `stock >= STANDARD WEIGHT (0.75x–1.0x)`. |
 
-> **Hard No-Averaging-Down Prohibition (`INV-PM-8`):** Traders **MUST NOT** average down into a losing position when `Setup Trend == DOWNTREND (<50D & <200D)` **AND** `PM Sizing Directive` is `QUARTER WEIGHT / DEFENSIVE (0.25x)` or `NO NEW ADDS / MACRO & EVENT VETO`.
+> **No Averaging Down (`INV-PM-8`):** **MUST NOT** add to a losing position when `Setup Trend == DOWNTREND (<50D & <200D)` AND directive is `QUARTER WEIGHT / DEFENSIVE (0.25x)` or `NO NEW ADDS`.
 
 ### 7.3 Extension & Profit-Taking Trims
-
-Trim **`25%–33%`** of position size (or overwrite OTM calls when `VRP >= +10.0%` and options pass the liquidity gate) when any of the following triggers:
-- Price closes above **`50-DMA + 2.5 × ATR(14)`** with **`RSI >= 72`**.
-- Underlying weight breaches **`W_max_single` (`12.0% NAV`)** on mark-to-market appreciation.
-- Theme regime enters **`PARABOLIC / CROWDED BREAKOUT`** (e.g., `cybersecurity` `CIBR` stretch).
+Trim **`25%–33%`** (or overwrite OTM calls when `VRP >= +10.0%` and options pass liquidity) if:
+- Close `> 50-DMA + 2.5 × ATR(14)` with `RSI >= 72`;
+- Underlying MTM weight exceeds **`W_max_single` (`12.0% NAV`)**; or
+- Theme enters **`PARABOLIC / CROWDED BREAKOUT`**.
 
 ### 7.4 3-Trigger Invalidation & Stop Matrix (First Hit Wins)
 
-| Trigger Type | Condition | Mandatory Action |
+| Trigger | Condition | Mandatory Action |
 | :--- | :--- | :--- |
-| **1. Technical Stop** | Closing break below invalidation DMA (`50-DMA` tactical / `200-DMA` core) by `>= 1.0 × ATR(14)` on `Rel Vol >= 0.80x`, **OR** trade loss hits **`-1.5% NAV`** (hard intraday emergency cap **`-2.0% NAV`**) | Exit or trim immediately to `<= 0.25 * W_vol` hedged; log post-mortem before re-entry. |
-| **2. Fundamental / Credit / Filing Invalidation** | Audited XBRL cash runway `< 6Q` without financing; `8-K Item 2.04` default/acceleration; surprise dilutive `424B5`/`S-3`; `CRWV 5Y CDS >= 1,300 bp` + impaired GPU settle (`NBIS`); or `ORCL 5Y CDS >= 400 bp` + `SYSTEMIC HYPERSCALER CONTAGION` (`BE`/`EROC`) | Immediate `T+0` risk-off (`m_add = 0.00`, trim or hedge per Section 5.2). |
-| **3. Portfolio Equity-Curve Circuit Breaker** *(Trailing 20-Session Peak-to-Trough NAV Drawdown)* | **`-5.0%`:** Cut target Net ceiling by **`-15 pp`**; freeze tactical `0.5x` entries.<br>**`-8.0%`:** Force `DEFENSIVE / HEDGED` envelope regardless of `positioning` score; run mandatory Weekly Thesis-Drift Audit ([`Playbook 04 §B`](../../playbooks/04-gemini-notebooks-and-thesis-hubs.md)).<br>**`-12.0%`:** Force `MAX DEFENSIVE / DE-GROSS` envelope (`<= 35%` net) + **`5`-session gross-expansion cooldown**. | Mandatory book-level override until drawdown recovers or cooldown completes + audit signed off. |
-
----
+| **1. Technical Stop** | Close below invalidation DMA (`50D` tactical / `200D` core) by `>= 1.0 × ATR(14)` on `Rel Vol >= 0.80x`, **OR** trade loss hits **`-1.5% NAV`** (intraday emergency cap **`-2.0% NAV`**) | Exit or trim to `<= 0.25 * W_vol` hedged; log post-mortem before re-entry. |
+| **2. Fundamental / Credit / Filing** | XBRL cash runway `< 6Q` without financing; `8-K Item 2.04` default/acceleration; surprise dilutive `424B5`/`S-3`; `CRWV 5Y CDS >= 1,300 bp` + impaired GPU settle (`NBIS`); or `ORCL 5Y CDS >= 400 bp` + `SYSTEMIC HYPERSCALER CONTAGION` (`BE`/`EROC`) | Immediate `T+0` risk-off (`m_add = 0.00`, trim/hedge per §5.2). |
+| **3. Portfolio Drawdown Breaker** *(Trailing 20D Peak-to-Trough NAV)* | **`-5.0%`:** Net ceiling **`-15 pp`**; freeze `0.5x` tactical entries.<br>**`-8.0%`:** Force `DEFENSIVE / HEDGED` envelope (`<= 90%` gross / `<= 55%` net / `>= 20%` cash) + Weekly Thesis-Drift Audit (`Playbook 04 §B`).<br>**`-12.0%`:** Force `MAX DEFENSIVE` (`<= 65%` gross / `<= 35%` net / `>= 35%` cash) + **`5`-session gross-expansion cooldown**. | Mandatory book override until recovered or cooldown + audit complete. |
 
 ## 8. Client-Side IBKR Portfolio Reconciliation Contract
 
-Reconciliation runs **100% locally** inside the browser IBKR CSV analyzer in [`web/app.js`](../../web/app.js). *(The legacy C#/.NET IBKR TWS project `src/IbkrPortfolioAnalyzer/` has been removed to keep the repository focused on the daily monitors and browser dashboard.)*
+Runs **100% locally** in [`web/app.js`](../../web/app.js) (`#pmComplianceBox`, `#cashUsdInput`, in-memory `#peakNavUsdInput`, `#portfolioWarnings`), joining Firestore-backed **`/api/monitors`** summaries with browser-parsed IBKR Flex or non-Flex USD CSVs (zero server upload; dollar NAV/cash/`peakNavUsd` never persisted in `localStorage`).
 
-| Risk Dimension | `web/app.js` Local Variable | Target Limit | Hard Cap |
+| Risk Dimension | `web/app.js` Variables | Target Limit | Hard Cap |
 | :--- | :--- | :---: | :---: |
-| **Single Underlying Weight** | `underlyings[].pct`, `deltaExposure` *(delta-adjusted % NAV)* | `<= W_target(i)` | `<= 12.0% NAV` |
-| **Concentration (`HHI` / `Eff N`)** | `hhi` *(`0..10,000`, grouped by underlying)* / `effN` | `<= 1,800` *(`Eff N >= 5.5`)* | `<= 2,500` *(`Eff N >= 4.0`)* |
-| **Top-N Concentration** | `top3Pct` (`Top 3 Underlyings`) | Top-3 `<= 40%` | Top-3 `<= 50%` |
-| **Gross / Net / Cash `% NAV`** | `grossPctNav`, `netPctNav`, `deltaGrossPctNav`, `deltaNetPctNav`, `cashPctNav`, `freeCashPctNav` *(unencumbered cash net of short proceeds)* | Per Section 3 envelope | Envelope upper/lower bound |
-| **Options Mix & Pin Risk** | `optVal`, `longOptPrem`, `curBe`, `notionalShares`, short-aware `retPct`, `precomputedDeltaExp` | Unhedged prem `<= 10%` book / `<= 2%` name | Review any `<= 14 DTE` pin risk |
-| **Non-Base Currency FX** | `FXRateToBase` / `FxRateToUSD` normalization (non-Flex USD rows never double-converted) + missing-FX `warnings` banner | `<= 15% NAV` unhedged non-base | Review against `positioning` `JPY` carry alert |
+| **Single Underlying** | `underlyings[].pct`, `deltaExposure` | `<= W_target(i)` | `<= 12.0% NAV` |
+| **Concentration** | `hhi` (`0..10,000`, grouped by underlying) / `effN` | `<= 1,800` (`Eff N >= 5.5`) | `<= 2,500` (`Eff N >= 4.0`) |
+| **Top-N** | `top3Pct` | `<= 40%` | `<= 50%` |
+| **Gross / Net / Cash** | `grossPctNav`, `netPctNav`, `deltaGrossPctNav`, `deltaNetPctNav`, `cashPctNav`, `freeCashPctNav` *(net of short proceeds)* | Per §3 envelope | Envelope bounds |
+| **Options & Pin Risk** | `optVal`, `longOptPrem`, `curBe`, `notionalShares`, `retPct`, `precomputedDeltaExp` | Prem `<= 10%` book / `<= 2%` name | Flag `<= 14 DTE` pin risk |
+| **Non-USD FX** | `FXRateToBase` / `FxRateToUSD` *(no double-conversion on USD exports)* + `warnings` | `<= 15% NAV` unhedged | Check vs. `JPY` carry alert |
 
-> **Client-Side Reconciliation Note (`INV-PM-9`):** [`web/app.js`](../../web/app.js) reports `hhi` on the **`0..10,000`** scale, parses both IBKR Flex exports and non-Flex USD CSV exports (`ValueUSD`/`MarketValueUSD`/`DeltaAdjustedExposureUSD` without FX double-conversion), checks Level 1 cash floors against **unencumbered free cash** (`freeCashPctNav`, subtracting short-sale proceeds when shorts are held), evaluates Level 3 clusters on **net signed** delta exposure (so OLS pair hedges offset gross legs), scales AI sub-caps (`15%`/`11.25%`, `20%`) by `creditMult`, flags missing-`Delta` options fallback legs in `#portfolioWarnings`, and runs live client-side Level 1 / Level 2 / Level 3 / `INV-PM-7` / `INV-PM-3/8` compliance checks (`#pmComplianceBox`). Always confirm Cash reflects any cash balances omitted from a positions-only CSV export.
+**Live overlay rules (`INV-PM-9`):** Checks L1 cash floors against `freeCashPctNav` when shorts are held; clamps `HOLD / VERIFY POSITIONING FEEDS` to `65%` gross / `35%` net / `35%` cash; evaluates L2/L3 cluster caps on **net signed** delta exposure (`neocloudCap`/`powerCap` scaled by `creditMult` + GPU-impaired `11.25%` base); warns on missing-`Delta` options legs and held `NO NEW ADDS` vetoes; applies in-memory §7.4 drawdown clamps (`-5%/-8%/-12%`) and verifies cash balances omitted from positions-only CSVs.
 
----
+## 9. Operational Daily & Weekly Cadence (HKT ↔ US Eastern)
 
-## 9. Operational Daily & Weekly Decision Cadence (HKT ↔ US Eastern)
-
-| Window (HKT) | Window (US Eastern) | Mandatory Action / Artifact |
+| Window (HKT) | Window (US ET) | Action / Artifact |
 | :--- | :--- | :--- |
-| **`06:20–06:45 HKT`** | `18:20–18:45 ET` *(prev evening EDT/EST)* | Automated 5-wave DAG (`daily-monitors-dag.yml`) updates `gpu-rent`, `fedwatch`, `ai-credit`, `positioning`, `cybersecurity`, and watchlist stocks. |
-| **`06:50 HKT`** | Morning review | Click **`📋 Full Desk`** (or `/brief/<hub>`) on the dashboard; check Level 0 freshness, Level 1–3 caps, and hysteresis streaks. |
-| **`20:00–21:30 HKT` *(EDT)* / `21:00–22:30 HKT` *(EST)*** | `08:00–09:30 ET` *(Pre-Market)* | Review overnight gaps, breaking `8-K`s, `CRWV`/`ORCL` credit headlines, and final limit order levels. |
-| **`21:30–21:45 HKT` *(EDT)* / `22:30–22:45 HKT` *(EST)*** | `09:30–09:45 ET` *(Open Auction)* | **Avoid execution** during opening auctions on gap or thin-tape (`Rel Vol < 0.65x`) sessions unless firing a hard emergency stop (`-2.0% NAV`). |
-| **`03:30–04:00 HKT` *(EDT)* / `04:30–05:00 HKT` *(EST)*** | `15:30–16:00 ET` *(Close Window)* | Confirm DMA holds/breaks, execute staged tranches and end-of-day rebalances using limit orders. |
-| **Post-Market (5 min)** | After close | Log entry/trim/no-trade debrief in Gemini Live / Playbook 04 §A ([`04-gemini-notebooks-and-thesis-hubs.md`](../../playbooks/04-gemini-notebooks-and-thesis-hubs.md)). |
-| **Sunday (HKT)** | Weekly audit | Run Weekly Thesis-Drift Audit (`Playbook 04 §B`) and verify trailing 20-session drawdown vs. Section 7.4 circuit breakers. |
+| **`06:20 HKT`** | `18:20 ET` *(prev evening)* | 5-wave DAG (`daily-monitors-dag.yml`) runs all monitors and syncs CSVs/SVGs/reports to Firestore. |
+| **`06:50 HKT`** | Morning review | Open **`📋 Full Desk`** (`/brief/<hub>`); check L0 freshness, L1–L3 caps, and hysteresis streaks. |
+| **`20:00–21:30` (EDT) / `21:00–22:30` (EST)** | `08:00–09:30 ET` *(Pre-Market)* | Review overnight gaps, `8-K`s, `CRWV`/`ORCL` credit news, and limit prices. |
+| **`21:30–21:45` (EDT) / `22:30–22:45` (EST)** | `09:30–09:45 ET` *(Open Auction)* | Avoid execution on gap or thin-tape (`Rel Vol < 0.65x`) sessions except `-2.0% NAV` emergency stop. |
+| **`03:30–04:00` (EDT) / `04:30–05:00` (EST)** | `15:30–16:00 ET` *(Close Window)* | Confirm DMA holds/breaks; execute staged tranches and rebalances with limit orders. |
+| **Post-Market / Sunday (HKT)** | Debrief & Audit | 5-min post-market debrief (`Playbook 04 §A`); Sunday Thesis-Drift Audit (`§B` / `socratic-ic-grill`) and 20D drawdown check. |
 
----
+## 10. FMEA, Coverage Boundary & Normative Invariants
 
-## 10. Worked Live End-to-End Portfolio Trace (`2026-12-29 HKT` / `2026-12-28` US Close)
+### 10.1 Failure Modes & Mitigations
 
-All figures below are quoted verbatim from the live published reports in `data/reports/` as of `2026-12-29 HKT` (`W_base = 8.0%`, `sigma_target = 45%`, `R_1sigma_wk_max = 1.0% NAV`).
+| Failure Mode | Mitigation / Guard |
+| :--- | :--- |
+| Upstream CSV `> 7d` stale or feed `DATA UNAVAILABLE` | L0 fail-closed gate freezes new adds (`INV-PM-2`). |
+| Thin-tape stop-hunt (`Rel Vol < 0.65x`) | Limit orders only; DMA stop requires `Rel Vol >= 0.80x` close (`-2.0% NAV` cap still binds). |
+| Single-day threshold whipsaw | Asymmetric hysteresis (§6): `T+0` de-risk, 2-session + 1-pt deadband upgrade, drift deadband. |
+| Hidden AI-factor correlation | §4.1 AI/Power cluster cap (`30%` base, scaled by `ai-credit` + `gpu-rent`). |
+| Options slippage | Priority 1 veto (`< 1,000` vol or `>= 12%` spread) forces cash delta (`INV-PM-7`). |
+| Positions-only CSV missing Cash | `#cashUsdInput` + `freeCashPctNav` warning (`INV-PM-9`). |
+| Paid-data blind spots (PB / CTB / signed GEX) | §10.2 Coverage Boundary + `1.0%` weekly `1σ` cap + §7.4 drawdown breakers. |
 
-> **Note (`v4.3 / v1.2` Code Refinements):** This worked trace reflects the published **`v4.1`** reports in `data/reports/` (which predate the next scheduled DAG run). Under **`v4.2`**, `Rel Vol < 0.65x` moves to execution-only flags (`0` pt sizing penalty), Signal 7/8 macro deductions are de-duplicated in `monitor_stock.py`, `monitor_positioning.py` smooths Options P/C to `5D` and requires broader stress corroboration on `VIX9D`, and `monitor_stock.py` adds multi-quarter XBRL trajectories, `1M`/`3M` revisions, own-history valuation percentiles, and 90D cumulative Form 4 stats. Under **`v4.3 / v1.2`**, fail-closed `DATA UNAVAILABLE` / `PARTIAL DATA / VERIFY CDS` guards, `MILD TRIMMING` low-vol floor, `evaluate_hysteresis` banners (`sizing_score` persisted), `B300` + `List→Settle <= -30%` checks, `8-K Item 2.04` / material dilution / `<6Q` runway / stale-CSV `cap_veto`, `1.50×` pair-hedge cap, ~30D `exec_atm_ba_pct` + unverified-options fail-closed rule, and the client-side `web/app.js` Cash/FX/delta-adjusted compliance overlay are all enforced in code and tests.
+### 10.2 Coverage Boundary — What Free Public Data Cannot Observe
 
-### 10.1 Upstream Level 0–2 Gates
+Even when all 6 monitors are `OK`, this framework cannot observe:
+- **Live stock-borrow utilization, `CTB` fee spikes, and recall squeezes** (public SI lags 10–18d; critical for `EROC`, `NBIS`).
+- **Signed customer-origin 0DTE/1DTE dealer gamma (`GEX`), Vanna, and Charm** (Tauric supplies unsigned OI-convention proxies only).
+- **Prime-brokerage Gross/Net leverage percentiles and multi-manager VIP crowding alerts**.
+- **Corporate `10b5-1` buyback desk execution, dark-pool block direction, and `15:50 ET` MOC imbalances**.
+- **Intraday order-book depth, private GPU-SPV covenants, and exact IBKR tax-lot/margin liquidation thresholds**.
 
-- **`gpu-rent` (`2026-12-29 06:58 HKT`):** `B300` settle `$8.06` (`-0.2%`, `-24.6%` List→Settle), `B200` `$6.54` (`-0.5%`), `H200` `$4.23` (`+0.2%`). **No `-8%` collateral impairment** — `ai_neocloud` modifier = `1.00×`.
-- **`fedwatch` (`2026-12-29 06:58 HKT`):** **`REAL-RATE SHOCK (5%+ UST)`** — `10Y UST 5.04%`, `10Y Real 2.87%`, `BE 2.17%`, `EFFR 4.14%`, Kalshi peak `4.61%` (`+47 bp`). Triggers **`-10 pp` Net ceiling overlay** and hard cap `RKT <= 0.5x`.
-- **`ai-credit` (`2026-12-29 06:30 HKT`):** **`ELEVATED`** — `ORCL 5Y CDS 356.6 bp` (`+183.6 bp` vs. `Ford`, `0 trd 5D`), `CRWV 5Y CDS 1,155.4 bp` (`0 trd 5D`), `CRWV 5Y bond 82.01` (`1,031.7 bp`), `OWL -36.01% YTD`, `Hyperscaler Avg 54.5 bp` (`CONTAINED TO NEOCLOUD / SPV`). *Note:* Published `data/reports/ai-credit.md` predates the `v4.1` scorecard block; under Level 0 fail-closed rules, apply conservative **`CAUTIOUS / NO NEW NEOCLOUD ADDS`** (`0.50×` = **`15.0% NAV` AI cluster cap**, **`0%` new `NBIS` adds**).
-- **`positioning` (`2026-12-29 07:08 HKT`):** **`FRAGILE / TRIGGER CLIFF`** · **`MAX DEFENSIVE / DE-GROSS — FORCED LIQUIDATION GUARD`** (`Scorecard -10`). Optimal Hedge: ATM/25Δ `SPX`/`QQQ` put spreads + `VIX` call spreads (`VRP -5.5 pts`, `SKEW 152.4`). **Locks Level 1 book envelope: Gross `40%–65%`, Net `10%–35%`, Cash `>= 35%`, freeze net-new gross long adds.**
-- **`cybersecurity` (`2026-12-29 07:22 HKT`):** **`PARABOLIC / CROWDED BREAKOUT`** (`CIBR +25.5% 1M`, `100% > 50-DMA`, median `-8.0%` vs. target) · **`NEUTRAL / NO NEW GROSS — TRIM EXTENDED`** (`Scorecard +0`), add zone `CIBR <= $110.43`, risk-off `< $103.06`. **Level 2 Cyber cap = `<= 10.0% NAV`; trim extended longs or pair `Long Cyber / Short IGV`.**
+### 10.3 Normative Invariants (`INV-PM-1` through `INV-PM-10`)
 
-### 10.2 Level 3–4 Watchlist Single-Name Synthesis
-
-| Ticker | Setup Trend & Directive (Score) | Vol / `1σ` 1W / Liq | `W_vol` (`% NAV`) | Raw Dir. Cap | Binding Live Decision (After L1/L2/L0) | Expression / Pair Hedge |
-| :--- | :--- | :--- | :---: | :---: | :--- | :--- |
-| **`NBIS`** (`$93.86`) | `DOWNTREND` · `NO NEW ADDS` (`-7`) | `RV 108.2%` · `1σ 12.6%` · `Rel Vol 0.51x` | `3.3%` | `0%` adds / `<= 0.8%` core | **`0%` new adds**; unhedged existing core cap `<= 0.8% NAV` (credit + L1 veto; no averaging down). | Put spreads cheap (`VRP -17.4%`) or `~$160 SMH` per `$100` (`β=1.60`, `R²=72%`). |
-| **`BE`** (`$214.14`) | `COUNTER-TREND BOUNCE` · `QUARTER WEIGHT (0.25x)` (`-6`) | `RV 108.7%` · `1σ 10.4%` · `Rel Vol 0.37x` | `3.3%` | `0.8%` | **L1 freezes new gross adds**; hold existing `<= 0.8% NAV` (cluster insider selling, `OCF/NI 52%`, thin tape). | Call spreads / protective puts cheap (`VRP -33.7%`, `IVR 4`) or `~$292 GRID` per `$100` (`β=2.92`, `R²=77%`). |
-| **`EROC`** (`$8.41`) | `COUNTER-TREND BOUNCE` · `NO NEW ADDS` (`-9`) | `IV 130%` / `RV 121.0%` · `1σ 18.0%` · `56.7% SI` · `Rel Vol 0.58x` | `2.8%` | `0%` adds / `<= 0.7%` core | **`0%` new adds**; unhedged existing core cap `<= 0.7% NAV` (extreme vol + SI + L1 veto). | **Cash delta only** (`<1k` options veto) or `~$280 GRID` per `$100` (`β=2.80`, `R²=62%`). |
-| **`RKT`** (`$15.63`) | `UPTREND` · `HALF WEIGHT (0.5x)` (`-3`) | `RV 38.0%` / `IV ~44.5%` · `1σ 6.2%` · `Rel Vol 0.47x` · `ATM spread 92%` | `8.0%` | `4.0%` | **L1 `MAX DEFENSIVE` + `REAL-RATE SHOCK` (`10Y 5.04%`)** → Hold existing `<= 4.0% NAV`, **no net-new gross long adds** until `positioning` exits `MAX DEFENSIVE` for 2 consecutive sessions. | **Cash delta only** (`92%` ATM bid-ask veto; limit orders only). |
-
-*Aggregate Watchlist Unhedged Long Ceiling (existing core, zero new adds):* `<= 6.3% NAV` (`0.8 + 0.8 + 0.7 + 4.0`), well inside the `10%–35%` `MAX DEFENSIVE` Net envelope and `15.0%` AI cluster cap.
-
----
-
-## 11. FMEA, Coverage Boundary, Normative Invariants & Roadmap
-
-### 11.1 Failure Mode & Effects Analysis (FMEA)
-
-| Failure Mode | Impact | Mitigation / Contract Guard |
+| ID | Requirement | Enforcement |
 | :--- | :--- | :--- |
-| Upstream CSV `> 7d` stale | Phantom calm or stale macro veto | Level 0 fail-closed gate freezes new adds in affected scope until CSV refreshes (`<= 7d`). |
-| Feed outage / `DATA UNAVAILABLE` | Misleading sizing directive | `HOLD / VERIFY CREDIT FEEDS` & `ai-credit` fallback keep sizing conservative (`INV-PM-2`). |
-| Thin-tape stop-hunt (`Rel Vol < 0.65x`) | Adverse fill slippage / false break | Pre-trade gate mandates limit orders only; technical DMA stop requires `Rel Vol >= 0.80x` close (emergency `-2.0% NAV` cap still applies). |
-| Single-day threshold whipsaw | Excessive turnover / costs | Asymmetric hysteresis (Section 6): fast `T+0` de-risk, slow 2-session + 1-pt deadband re-risk, drift deadband. |
-| Hidden AI-factor correlation (`NBIS`/`BE`/`EROC`) | Simultaneous drawdown > sum of parts | Section 4.1 `AI Datacenter & Power Super-Cluster` cap (`30%` base, scaled by `ai-credit` + `gpu-rent`). |
-| Options liquidity slippage | Multi-leg spread losses erode VRP edge | Priority 1 veto (`< 1,000` vol or `>= 12%` ATM spread) forces cash delta only (`INV-PM-7`). |
-| Positions-only CSV missing Cash balance | Overstated invested weight / false cash floor failure | `INV-PM-9` enforces manual IBKR Cash `% NAV` check (`#cashUsdInput`) on browser uploads. |
-| Paid-data blind spots (PB / CTB / signed GEX) | Surprise short squeeze or intraday dealer flush | Section 11.2 Coverage Boundary + `1.0%` weekly `1σ` risk cap + drawdown circuit breakers. |
-
-### 11.2 Coverage Boundary — What Free Public Data Cannot Observe
-
-Even when all 6 daily monitors are green (`OK`), this decision framework **cannot** observe:
-- **Live stock-borrow utilization, `CTB` fee spikes, and recall squeezes** (public Short Interest lags 10–18 days; critical for high-SI names like `EROC` and `NBIS`).
-- **Signed customer-origin 0DTE/1DTE dealer gamma (`GEX`), Vanna, and Charm** (Tauric provides unsigned OI-convention proxies only).
-- **Prime-brokerage L/S Gross/Net leverage percentiles and multi-manager VIP crowding alerts** (earliest warning before `MTUM`/`SMH` factor breaks).
-- **Corporate 10b5-1 buyback desk execution, dark-pool block direction, and NYSE/Nasdaq 15:50 ET MOC imbalances**.
-- **Intraday order-book depth, bilateral private GPU-SPV covenants, and exact IBKR tax-lot / margin maintenance liquidation thresholds**.
-
-### 11.3 Normative Invariants (`INV-PM-1` through `INV-PM-10`)
-
-| ID | Invariant Statement | Enforcement Mechanism |
-| :--- | :--- | :--- |
-| **`INV-PM-1`** | **Client-Side Privacy:** Raw IBKR CSVs, account IDs, and dollar NAV never leave the user's device; LLM prompts receive `% NAV` weights only. | `web/app.js` zero-upload design + `AGENTS.md` + Playbook 04 privacy gate. |
-| **`INV-PM-2`** | **Fail-Closed Level 0 Gate:** `DATA UNAVAILABLE`, `PARTIAL DATA / VERIFY CDS`, `HOLD / VERIFY POSITIONING FEEDS`, `HOLD / VERIFY CREDIT FEEDS`, missing v4.1 scorecard block, or `> 7d` stale upstream CSV freezes new adds in affected scope. | Enforced in `positioning`, `ai-credit`, `fedwatch`, `cybersecurity`, and `stock` monitors (Section 2.2 Row 6 & Section 4.1). |
-| **`INV-PM-3`** | **Most-Restrictive-Wins (`min()`):** Tighter upstream Level 0–2 caps always override constructive downstream Level 3–4 signals. | Section 2.1 formula & Section 2.2 table. |
-| **`INV-PM-4`** | **Volatility-Normalized Risk Budget:** Single-name weight obeys `W_vol(i) = min(R_1sigma_wk_max / wk_move_1sigma, W_max_entry)` (`1.0% NAV` core / `0.5%` starter; `W_max_entry = 10.0% NAV`), with `1σ` weekly move floored via `max(rv_21d_c2c, iv_30d, 25%) / sqrt(52)` and MTM trim ceiling `W_max_single = 12.0% NAV`. | Section 5.1–5.2 & `monitor_stock.py` `compute_execution_metrics`. |
-| **`INV-PM-5`** | **Asymmetric Hysteresis:** Hard breakers de-risk at `T+0`; upgrades require `2` consecutive runs + `>= 1`-pt score buffer (or explicit event clearance); drift deadband suppresses churn. | Section 6. |
-| **`INV-PM-6`** | **Correlated Theme Caps:** Overlapping AI/Power (`NBIS`/`BE`/`EROC`), Cyber (`CIBR`), and Rates/Housing (`RKT`) holdings roll up to Section 4 cluster limits scaled by `ai-credit`, `gpu-rent`, `cybersecurity`, and `fedwatch`. | Section 4.1–4.3. |
-| **`INV-PM-7`** | **Options Liquidity & Premium Caps:** `< 1,000` contracts or `>= 12%` ATM bid-ask forces cash delta only; unhedged long option premium capped at `<= 2.0% NAV` per name / `<= 10.0% NAV` book. | Section 5.3 & Section 7.1. |
-| **`INV-PM-8`** | **No Averaging Down into Downtrend + Veto:** Never add to a losing position with `Setup Trend == DOWNTREND` and directive in `{QUARTER WEIGHT, NO NEW ADDS}`. | Section 7.2. |
-| **`INV-PM-9`** | **Client-Side IBKR Reconciliation:** [`web/app.js`](../../web/app.js) (`hhi` `0..10,000`, CSV `CASH` + `#cashUsdInput` NAV, `FXRateToBase`, delta-adjusted Gross/Net, live compliance box) keeps underlying-grouped concentration and Cash `% NAV` aligned. | Section 8 & `tests/web/test_portfolio_reconciliation.js`. |
-| **`INV-PM-10`** | **Tier C Governance & Spec Indexing:** All discretionary parameters carry explicit Tier C disclosure (not backtested), and this spec remains indexed in `docs/README.md` with valid relative links. | `python3 scripts/ops/verify_gates.py` (`architecture-and-docs`). |
-
-### 11.4 Client-Side Compliance Overlay (Live as of `v1.3`)
-
-As of `v1.3`, [`web/app.js`](../../web/app.js) implements the full **100% client-side compliance overlay** (`#pmComplianceBox`, `#cashUsdInput`, in-memory `#peakNavUsdInput`, `#portfolioWarnings`), joining public `/api/reports` summary directives (`positioning`, `fedwatch`, `ai-credit`, `gpu-rent`, `cybersecurity`, and watchlist stocks) with browser-parsed IBKR Flex **or** non-Flex USD CSV holdings (without FX double-conversion) to display live Cash/FX-normalized `nav`, delta-adjusted Gross/Net/Cash/`freeCashPctNav` (unencumbered cash net of short-sale proceeds for Level 1 when shorts are held), net signed Level 3 cluster caps (so OLS pair hedges offset gross legs; AI/Power + credit-scaled `neocloudCap`/`powerCap` incl. GPU-impaired `11.25%` base, Cyber, Rates/Housing), non-USD FX exposure cap (`<= 15%`), missing-`Delta` options fallback warnings, `INV-PM-7` option premium caps + `<= 14 DTE` pin-risk warnings, `INV-PM-3/8` held-name veto flags, in-memory 20D Peak NAV drawdown circuit breakers (`-5% / -8% / -12%`), and per-ticker `W_target(i)` + drift deadband sizing guides — without ever transmitting brokerage data off-device or persisting dollar NAV/cash/`peakNavUsd` in `localStorage`. Remaining future enhancement: optional opt-in client-only historical NAV curve upload (never stored server-side).
+| **`INV-PM-1`** | **Client-Side Privacy:** Raw IBKR CSVs, account IDs, and dollar NAV stay on-device; LLM prompts use `% NAV` only. | `web/app.js` + `AGENTS.md` + Playbook 04 |
+| **`INV-PM-2`** | **Fail-Closed L0 Gate:** `DATA UNAVAILABLE`, `PARTIAL DATA / VERIFY CDS`, `HOLD / VERIFY {POSITIONING,CREDIT,CYBER} FEEDS`, or `> 7d` stale CSV freezes new adds in scope. | All 6 monitors (§2, §3, §4) |
+| **`INV-PM-3`** | **Most-Restrictive-Wins (`min()`):** Tighter L0–L2 caps always override constructive L3–L4 signals. | §2 formula & conflict table |
+| **`INV-PM-4`** | **Vol-Normalized Risk Budget:** `W_vol = min(R_1sigma_wk_max / wk_move_1sigma, W_max_entry)` (`1.0%` core / `0.5%` starter; `W_max_entry = 10%`, `W_max_single = 12%`, `sigma_floor = 25%`). | §5.1–5.2 & `monitor_stock.py` |
+| **`INV-PM-5`** | **Asymmetric Hysteresis:** Hard breakers de-risk at `T+0`; upgrades require `2` runs + `>= 1`-pt buffer (or event clearance); drift deadband suppresses churn. | §6 & `core_analysis/hysteresis.py` |
+| **`INV-PM-6`** | **Correlated Theme Caps:** AI/Power (`NBIS`/`BE`/`EROC`/`NVDA`/`AVGO`), Cyber (`CIBR`), and Rates/Housing (`RKT`) roll up to §4 scaled limits. | §4.1–4.3 & `web/app.js` |
+| **`INV-PM-7`** | **Options Liquidity & Premium Caps:** `< 1,000` contracts, `>= 12%` ATM spread, or unverified chain forces cash delta; long option premium `<= 2.0%` name / `<= 10.0%` book. | §5.3, §7.1 & `web/app.js` |
+| **`INV-PM-8`** | **No Averaging Down:** Never add to a losing `DOWNTREND` position with `QUARTER WEIGHT` or `NO NEW ADDS`. | §7.2 & `web/app.js` |
+| **`INV-PM-9`** | **Client-Side IBKR Reconciliation:** [`web/app.js`](../../web/app.js) (`hhi` `0..10,000`, `freeCashPctNav`, `FXRateToBase`, delta Gross/Net, `#pmComplianceBox`) enforces live compliance. | §8 & [`test_portfolio_reconciliation.js`](../../tests/web/test_portfolio_reconciliation.js) |
+| **`INV-PM-10`** | **Tier C Governance & Spec Indexing:** Discretionary parameters carry explicit Tier C disclosure; spec indexed in `docs/README.md` with valid relative links. | [`verify_gates.py`](../../scripts/ops/verify_gates.py) (`architecture-and-docs`) |
