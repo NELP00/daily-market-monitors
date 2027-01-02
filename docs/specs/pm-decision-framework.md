@@ -198,7 +198,7 @@ Runs **100% locally** in [`web/app.js`](../../web/app.js) (`#pmComplianceBox`, `
 
 | Window (HKT) | Window (US ET) | Action / Artifact |
 | :--- | :--- | :--- |
-| **`06:20 HKT`** | `18:20 ET` *(prev evening)* | 5-wave DAG (`daily-monitors-dag.yml`) runs all monitors and syncs CSVs/SVGs/reports to Firestore. |
+| **`06:20 HKT`** | `18:20 ET` *(prev evening)* | Daily DAG ([`workflow-loops-and-architecture-spec.md`](../architecture/workflow-loops-and-architecture-spec.md) §2.1) runs all monitors and syncs CSVs/SVGs/reports to Firestore. |
 | **`06:50 HKT`** | Morning review | Open **`📋 Full Desk`** (`/brief/<hub>`); check L0 freshness, L1–L3 caps, and hysteresis streaks. |
 | **`20:00–21:30` (EDT) / `21:00–22:30` (EST)** | `08:00–09:30 ET` *(Pre-Market)* | Review overnight gaps, `8-K`s, `CRWV`/`ORCL` credit news, and limit prices. |
 | **`21:30–21:45` (EDT) / `22:30–22:45` (EST)** | `09:30–09:45 ET` *(Open Auction)* | Avoid execution on gap or thin-tape (`Rel Vol < 0.65x`) sessions except `-2.0% NAV` emergency stop. |

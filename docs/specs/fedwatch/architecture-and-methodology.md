@@ -6,7 +6,7 @@ Normative for [`monitor_fedwatch.py`](../../../scripts/monitors/monitor_fedwatch
 
 ## 1. Runtime & Data Flow
 
-- **Schedule:** Wave 1 of [`daily-monitors-dag.yml`](../../../.github/workflows/daily-monitors-dag.yml) via [`run_daily_dag.py`](../../../scripts/ops/run_daily_dag.py) (`20 22 * * *` = 22:20 UTC / 06:20 HKT), alongside `gpu-rent` and before `ai-credit` → `positioning` → `cybersecurity` → `stocks`. [`fedwatch-daily-monitor.yml`](../../../.github/workflows/fedwatch-daily-monitor.yml) is `workflow_dispatch` only.
+- **Schedule:** Scheduled via [`daily-monitors-dag.yml`](../../../.github/workflows/daily-monitors-dag.yml) / [`run_daily_dag.py`](../../../scripts/ops/run_daily_dag.py) (see [`workflow-loops-and-architecture-spec.md`](../../architecture/workflow-loops-and-architecture-spec.md) §2.1 for wave order & cadence). [`fedwatch-daily-monitor.yml`](../../../.github/workflows/fedwatch-daily-monitor.yml) is `workflow_dispatch`-only.
 - **Persistence:** Prior CSV pulled from and pushed to Firestore (`sync-monitor-firestore`); the report is published via [`publish_report.py`](../../../scripts/ops/publish_report.py) to the rolling GitHub issue. Nothing generated is committed to Git.
 - **Fetch:** 9 feeds run concurrently (`collect_feeds_parallel`, `max_workers=9`). `read_prior_credit_stress` runs before the fetch.
 - **Render:** `build_markdown` → `render_fedwatch_markdown` → `_render_executive_snapshot`, `_render_fomc_section`, `_render_treasury_curve_section`, `_render_transmission_and_news_sections`, then the provenance and Coverage Boundary sections.

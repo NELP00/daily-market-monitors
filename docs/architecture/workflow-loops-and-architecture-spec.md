@@ -49,7 +49,7 @@ flowchart TB
 
 ### 2.1 Unified 5-Wave DAG (`20 22 * * *` / `06:20 HKT`)
 
-One scheduled runner eliminates free-tier cron jitter, cuts setup from 6× to 1×, and shares one open-issues lookup. The 6 individual `*-daily-monitor.yml` files stay **`workflow_dispatch`-only** (preserving `web/server.js` dispatch).
+**Single Source of Truth:** Executable wave order lives once in `DAG_WAVES` ([`run_daily_dag.py`](../../scripts/ops/run_daily_dag.py)) and is documented solely in this table (parity enforced by [`verify_gates.py`](../../scripts/ops/verify_gates.py) `architecture-and-docs`). One scheduled runner eliminates free-tier cron jitter, cuts setup from 6× to 1×, and shares one open-issues lookup; the 6 individual `*-daily-monitor.yml` files stay **`workflow_dispatch`-only** (preserving `web/server.js` dispatch).
 
 | Wave | Monitor | Manual Workflow | Upstream CSV Inputs | Synced Artifacts |
 | :---: | :--- | :--- | :--- | :--- |
@@ -208,7 +208,7 @@ Uniform `GateSpec(name, check)` entries over `GateContext(root, strict_reports)`
 | `skills-catalog` | Valid `.agents/skills/*/SKILL.md` frontmatter, listed in `AGENTS.md` + `README.md`, no dangling skill refs. | `parse_frontmatter` |
 | `brief-hubs` | Every `web/server.js` `hubDefs` ID ∈ `data/reports/*.md` ∪ `MACRO_MONITORS[].id` ∪ `data/watchlist.json`. | Regex + JSON check |
 | `agents-md` | Backtick repo paths in `AGENTS.md` exist; every Section 4 command runs in `ci.yml`. | Path + substring check |
-| `architecture-and-docs` | L0 purity & provider-neutrality (`INV-CA-9`), L1 inward-only (`INV-CA-1`), exhaustive `scripts/common/` layout (`INV-CA-10`), `docs/**/*.md` relative links (excl. fenced code), monitor → `docs/specs/<slug>/`, `docs/README.md` indexing, no stale stdlib-only claims in `docs/specs/`. | `ast.parse` + regexes |
+| `architecture-and-docs` | L0 purity & provider-neutrality (`INV-CA-9`), L1 inward-only (`INV-CA-1`), exhaustive `scripts/common/` layout (`INV-CA-10`), `docs/**/*.md` relative links (excl. fenced code), monitor → `docs/specs/<slug>/`, `docs/README.md` indexing, `DAG_WAVES` ↔ §2.1 parity, no stale stdlib-only claims in `docs/specs/`. | `ast.parse`/`literal_eval` + regexes |
 
 ### 4.3 Dependency Governance & Loop C Invariants
 
@@ -239,7 +239,7 @@ Uniform `GateSpec(name, check)` entries over `GateContext(root, strict_reports)`
 
 | Invariant(s) | Automated Verification |
 | :--- | :--- |
-| `INV-WF-1..4` | `gate_workflows` + `test_workflow_gate_dag_mode_accepts_good_and_flags_duplicate_cron_or_drift`, `test_workflow_gate_flags_missing_dag_slot_retry_and_skipci`, `test_workflow_gate_validates_composite_action`, `test_repo_workflows_pass_against_real_tree` ([`test_verify_gates.py`](../../tests/python/test_verify_gates.py)) + `test_run_daily_dag_orchestrator` ([`test_common.py`](../../tests/python/test_common.py)) + [`test_sync_firestore.py`](../../tests/python/test_sync_firestore.py) |
+| `INV-WF-1..4` | `gate_workflows`, `gate_architecture_and_docs` + `test_workflow_gate_dag_mode_accepts_good_and_flags_duplicate_cron_or_drift`, `test_workflow_gate_flags_missing_dag_slot_retry_and_skipci`, `test_workflow_gate_validates_composite_action`, `test_dag_waves_doc_parity_gate`, `test_repo_workflows_pass_against_real_tree` ([`test_verify_gates.py`](../../tests/python/test_verify_gates.py)) + `test_run_daily_dag_orchestrator` ([`test_common.py`](../../tests/python/test_common.py)) + [`test_sync_firestore.py`](../../tests/python/test_sync_firestore.py) |
 | `INV-WF-5`, `INV-WF-6` | `gate_gitignore_csv`, `gate_svg_chain` ([`verify_gates.py`](../../scripts/ops/verify_gates.py)) + `test_wave1_workflow_cron_and_gitignore_contract` ([`test_monitor_stock_institutional.py`](../../tests/python/monitors/test_monitor_stock_institutional.py)) |
 | `INV-RT-1`, `INV-RT-2` | `test_httpx_retry_and_max_bytes_and_webhook_with_respx`, `test_is_http_auth_or_blocked_and_run_parallel` ([`test_common.py`](../../tests/python/test_common.py)) + `test_finviz_403_short_circuit_and_etf_cache` ([`test_monitor_stock_institutional.py`](../../tests/python/monitors/test_monitor_stock_institutional.py)) |
 | `INV-RT-3` | `test_classify_fetch_error_urllib_and_httpx`, `test_parse_tauric_http_error_styles` ([`test_common.py`](../../tests/python/test_common.py)) |

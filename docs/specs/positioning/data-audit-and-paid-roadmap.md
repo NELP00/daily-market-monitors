@@ -8,7 +8,7 @@ Coverage estimates below are qualitative desk judgments versus prime-brokerage/Q
 
 | Decision | Cadence | Free | + `TAURIC_API_KEY` | Why |
 | :--- | :--- | :-: | :-: | :--- |
-| **Gross / Net beta sizing** | Daily (06:20 HKT) to multi-week | ~80–85% | ~85–90% | Date-aligned 6-point CBOE curve, COR1M/DSPX pinch, VXTLT, exact C2C Vol-Control roll-off, live-VIX guard, RP corr, CTA cliffs, macro/credit vetoes. |
+| **Gross / Net beta sizing** | Daily (DAG) to multi-week | ~80–85% | ~85–90% | Date-aligned 6-point CBOE curve, COR1M/DSPX pinch, VXTLT, exact C2C Vol-Control roll-off, live-VIX guard, RP corr, CTA cliffs, macro/credit vetoes. |
 | **Index tail-hedge expression** | Multi-day to multi-week | ~80% | ~85% | C2C VRP + SKEW + VVIX + COR1M choose spreads vs VIX calls vs outright puts. |
 | **Single-stock squeeze / pod-unwind defense** | T+1 / intraday | ~35–40% | ~40% | Short interest is 10–18d stale; ETF proxies see post-trade price only. |
 | **1–3 day execution & signed 0DTE GEX** | Intraday / daily | ~35% | ~50% | Tauric gives OI walls, max pain and an unsigned gamma proxy; signed flip strikes need paid OPRA data. |

@@ -1,6 +1,6 @@
 # Stock Monitor — PM Data Audit, Coverage Boundary & Paid Data Roadmap
 
-Normative for `build_coverage_boundary` in [`monitor_stock.py`](../../../scripts/monitors/monitor_stock.py) and source-by-source institutional data audit of all 18 feeds. Companion: [`architecture-provenance.md`](./architecture-provenance.md) (`StockConfig`, 40-col `stocks-history.csv`, 18-feed provenance, `06:20 HKT` DAG Wave 5). Tests: [`test_monitor_stock_institutional.py`](../../../tests/python/monitors/test_monitor_stock_institutional.py) (`test_wave4_coverage_boundary_modes_and_sectors`, `test_v4_coverage_boundary_fpi_and_yahoo_ohlcv`, `test_nvda_and_avgo_ai_semis_profiles_peers_boundary_and_credit`).
+Normative for `build_coverage_boundary` in [`monitor_stock.py`](../../../scripts/monitors/monitor_stock.py) and source-by-source institutional data audit of all 18 feeds. Companion: [`architecture-provenance.md`](./architecture-provenance.md) (`StockConfig`, 40-col `stocks-history.csv`, 18-feed provenance, Firestore DAG sync). Tests: [`test_monitor_stock_institutional.py`](../../../tests/python/monitors/test_monitor_stock_institutional.py) (`test_wave4_coverage_boundary_modes_and_sectors`, `test_v4_coverage_boundary_fpi_and_yahoo_ohlcv`, `test_nvda_and_avgo_ai_semis_profiles_peers_boundary_and_credit`).
 
 ## 1. Executive PM Coverage Verdict
 
@@ -8,7 +8,7 @@ Qualitative desk coverage vs. institutional prime-brokerage/terminal stacks (not
 
 | Decision Domain | Cadence | `$0` Mode | With Tauric | Summary |
 | :--- | :--- | :-: | :-: | :--- |
-| **Sizing, Event & Macro/Credit Vetoes** | Daily (`06:20 HKT`) | **~84%** | **~90%** | 8-signal `-12..+7` scorecard, fail-closed `cap_veto`/`DATA UNAVAILABLE`, `ORCL`/`CRWV`/`CCC` credit tiers, WoW deltas, and deterministic Trade Expression. |
+| **Sizing, Event & Macro/Credit Vetoes** | Daily (DAG) | **~84%** | **~90%** | 8-signal `-12..+7` scorecard, fail-closed `cap_veto`/`DATA UNAVAILABLE`, `ORCL`/`CRWV`/`CCC` credit tiers, WoW deltas, and deterministic Trade Expression. |
 | **Audited Cash Quality, Backlog & Filings** | Daily / T+1 | **~88%** | **~88%** | `$0` SEC EDGAR XBRL (Cash, Debt, RPO, Prepay, Leases, CapEx, `OCF/NI`, runway, multi-Q trajectories, `ai_semis` inventory) + Form 4 Up-C, `13D`, badged `8-K` (incl. `Item 2.04`). |
 | **Factor Risk, Hedge Ratio & Rel-Val** | Daily / Weekly | **~85%** | **~88%** | `$0` Yahoo Chart 260D OHLCV gives C2C `21D RV`, exact DMAs, and 60D OLS `β`/`R²`/`1.50×`-capped pair hedge; strict `EV/Sales` vs `P/S`, XBRL/Tauric fallbacks, Henry Hub NG/`UNG`. |
 | **Vol Pricing, Skew & Options Structure** | Daily | **~75%** | **~85%** | `$0` C2C RV + OptionCharts IV/OI; Tauric adds OI Walls, Max Pain, `25Δ` skew, unsigned `OI-GEX`, IV term ratio, ATM spread veto, and variance-stripped earnings straddles. |
@@ -29,7 +29,7 @@ Qualitative desk coverage vs. institutional prime-brokerage/terminal stacks (not
 | 8 | `sec_filings` | `$0`/Key | **A** | T+0 | Form 4 (Up-C, `10b5-1`, code `J`), `13D_X01`, badged `8-K`/`6-K`/`10-Q` (`Item 2.04`) | `0.15s` SEC pacing; cover-page boilerplate filtered. |
 | 9 | `finnhub_sentiment` | Key | **B−** | Monthly (`>60d` stale) | Fallback ratings + monthly MSPR | MSPR bundles gifts/10b5-1 (`>=1M` caveated); Form 4 XML authoritative. |
 | 10 | `peer_comps` | `$0` | **B+** | Session | Anti-429 peers (`v=152`) & ETFs (`v=141/171`), strict `EV/Sales`, medians, alpha, `NVDA`/`AVGO` spread | Stocks/ETFs kept separate; 401/403 short-circuit. |
-| 11 | `cross_monitor_csvs` | `$0` | **A** | Daily (`06:20 HKT` Firestore) | Row-coherent `<=7d` macro + WoW deltas (`gpu`, `credit`, `fedwatch`, `positioning`, Ornn OCPI/OTPI) | Stale (`>7d`) triggers fail-closed `cap_veto` & `DEGRADED`. |
+| 11 | `cross_monitor_csvs` | `$0` | **A** | Daily (Firestore DAG) | Row-coherent `<=7d` macro + WoW deltas (`gpu`, `credit`, `fedwatch`, `positioning`, Ornn OCPI/OTPI) | Stale (`>7d`) triggers fail-closed `cap_veto` & `DEGRADED`. |
 | 12 | `energy_fuel` | Key/`$0` | **A−** | Live/Session (`/tmp`) | Henry Hub `NG` futures + `$0 UNG` proxy (`BE`, `EROC`) | Zero-key runs never read cached Tauric `NG`. |
 | 13 | `tauric_analyst` | Key | **A−** | Live | Ratings, mean/median/range targets, Fwd/TTM EPS (`Fwd P/E` fallback) | Point-in-time; multi-horizon drift tracked via `stocks-history.csv`. |
 | 14 | `tauric_calendar` | Key | **A−** | Live | Next earnings date + consensus EPS/rev bar (`0–14d` binary cap) | Falls back to Finviz `Earnings`. |

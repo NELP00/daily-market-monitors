@@ -10,24 +10,24 @@ Automated institutional market briefings for a **low-frequency, long-biased them
 
 ## 1. Daily Monitors
 
-All 6 monitors run daily inside one 5-wave DAG ([`daily-monitors-dag.yml`](./.github/workflows/daily-monitors-dag.yml) at **06:20 HKT / 22:20 UTC**), updating rolling GitHub Issues and publishing Markdown reports, CSVs, and SVGs to [`data/reports/`](./data/reports). Individual workflows stay available for manual `workflow_dispatch` re-runs.
+All 6 monitors run daily inside one unified DAG ([`daily-monitors-dag.yml`](./.github/workflows/daily-monitors-dag.yml); wave order & schedule in [`workflow-loops-and-architecture-spec.md`](./docs/architecture/workflow-loops-and-architecture-spec.md) §2.1), updating rolling GitHub Issues and syncing Markdown reports, CSVs, and SVGs to **Firestore** ([`sync-monitor-firestore`](./.github/actions/sync-monitor-firestore/action.yml)). Individual workflows stay available for manual `workflow_dispatch` re-runs.
 
-| Wave | Monitor | Focus | Links |
-| :---: | :--- | :--- | :--- |
-| **W1** | **GPU Rental Pricing** | Ornn OCPI/OTPI GPU & token pricing, Gloom index vs. Nebius/CoreWeave | [script](./scripts/monitors/monitor_gpu_rent.py) · [manual](./.github/workflows/gpu-rent-daily-monitor.yml) · [spec](./docs/specs/gpu-rent/architecture-and-methodology.md) |
-| **W1** | **FedWatch & US Rates** | Kalshi/Polymarket FOMC odds, Treasury nominal + real yields, NY Fed plumbing, optional `MOVE` | [script](./scripts/monitors/monitor_fedwatch.py) · [manual](./.github/workflows/fedwatch-daily-monitor.yml) · [spec](./docs/specs/fedwatch/architecture-and-methodology.md) |
-| **W2** | **AI Credit Stress** | 5Y CDS, FINRA TRACE bonds, SEC `8-K`/`424B` debt radar, optional `AAA–CCC` OAS & 8-signal `PM Directive` | [script](./scripts/monitors/monitor_ai_credit.py) · [manual](./.github/workflows/ai-credit-daily-monitor.yml) · [spec](./docs/specs/ai-credit/architecture-provenance.md) |
-| **W3** | **Systematic Positioning** | CBOE vol curve & options skew, CTA/Vol-Control cliffs, CFTC COT, 9-signal Gross/Net scorecard | [script](./scripts/monitors/monitor_positioning.py) · [manual](./.github/workflows/positioning-daily-monitor.yml) · [spec](./docs/specs/positioning/architecture-provenance.md) |
-| **W4** | **Cybersecurity Theme** | Sector ETFs vs. `IGV`/`QQQ`, 14-stock comps, CISA KEV & ransomware velocity, SEC `8-K` Item 1.05 | [script](./scripts/monitors/monitor_cybersecurity.py) · [manual](./.github/workflows/cybersecurity-daily-monitor.yml) · [spec](./docs/specs/cybersecurity/architecture-and-methodology.md) |
-| **W5** | **Stocks Watchlist** (`NBIS`, `BE`, `EROC`, `RKT`, `NVDA`, `AVGO`, …) | Fundamentals, peer comps, DMA cliffs, Form 4/`13D`/`8-K`, optional Tauric vol/options/consensus & `PM Sizing Directive` | [script](./scripts/monitors/monitor_stock.py) · [manual](./.github/workflows/stocks-daily-monitor.yml) · [spec](./docs/specs/stock/architecture-provenance.md) |
+| Monitor | Focus | Links |
+| :--- | :--- | :--- |
+| **GPU Rental Pricing** | Ornn OCPI/OTPI GPU & token pricing, Gloom index vs. Nebius/CoreWeave | [script](./scripts/monitors/monitor_gpu_rent.py) · [manual](./.github/workflows/gpu-rent-daily-monitor.yml) · [spec](./docs/specs/gpu-rent/architecture-and-methodology.md) |
+| **FedWatch & US Rates** | Kalshi/Polymarket FOMC odds, Treasury nominal + real yields, NY Fed plumbing, optional `MOVE` | [script](./scripts/monitors/monitor_fedwatch.py) · [manual](./.github/workflows/fedwatch-daily-monitor.yml) · [spec](./docs/specs/fedwatch/architecture-and-methodology.md) |
+| **AI Credit Stress** | 5Y CDS, FINRA TRACE bonds, SEC `8-K`/`424B` debt radar, optional `AAA–CCC` OAS & 8-signal `PM Directive` | [script](./scripts/monitors/monitor_ai_credit.py) · [manual](./.github/workflows/ai-credit-daily-monitor.yml) · [spec](./docs/specs/ai-credit/architecture-provenance.md) |
+| **Systematic Positioning** | CBOE vol curve & options skew, CTA/Vol-Control cliffs, CFTC COT, 9-signal Gross/Net scorecard | [script](./scripts/monitors/monitor_positioning.py) · [manual](./.github/workflows/positioning-daily-monitor.yml) · [spec](./docs/specs/positioning/architecture-provenance.md) |
+| **Cybersecurity Theme** | Sector ETFs vs. `IGV`/`QQQ`, 14-stock comps, CISA KEV & ransomware velocity, SEC `8-K` Item 1.05 | [script](./scripts/monitors/monitor_cybersecurity.py) · [manual](./.github/workflows/cybersecurity-daily-monitor.yml) · [spec](./docs/specs/cybersecurity/architecture-and-methodology.md) |
+| **Stocks Watchlist** (`NBIS`, `BE`, `EROC`, `RKT`, `NVDA`, `AVGO`, …) | Fundamentals, peer comps, DMA cliffs, Form 4/`13D`/`8-K`, optional Tauric vol/options/consensus & `PM Sizing Directive` | [script](./scripts/monitors/monitor_stock.py) · [manual](./.github/workflows/stocks-daily-monitor.yml) · [spec](./docs/specs/stock/architecture-provenance.md) |
 
-**Secrets:** `FINNHUB_API_KEY` *(stock quotes, filings & consensus)* · `TAURIC_API_KEY` *(optional: `OHLCV`, options walls, enrichment, `MOVE`, `AAA–CCC` OAS, `VIX1Y`)* · `ALERT_WEBHOOK_URL` *(optional Discord/Slack)*.
+**Secrets:** `FINNHUB_API_KEY` *(stock quotes, filings & consensus)* · `TAURIC_API_KEY` *(optional: `OHLCV`, options walls, enrichment, `MOVE`, `AAA–CCC` OAS, `VIX1Y`)* · `MONITOR_INGEST_TOKEN` *(Firestore sync)* · `ALERT_WEBHOOK_URL` *(optional Discord/Slack)*.
 
 ---
 
 ## 2. Web Dashboard & Brief Hubs
 
-- **Dashboard:** **[daily-market-monitors.cloud.run](https://daily-market-monitors.cloud.run)** — zero-dependency Node.js 22 server reading GitHub raw artifacts ([`DEPLOY.md`](./DEPLOY.md)).
+- **Dashboard:** **[daily-market-monitors.cloud.run](https://daily-market-monitors.cloud.run)** — zero-dependency Node.js 22 server serving live reports, CSVs, and SVGs from **Firestore** ([`DEPLOY.md`](./DEPLOY.md)).
 - **Watchlist Editor:** Manage [`data/watchlist.json`](./data/watchlist.json) in-browser using a Fine-Grained GitHub PAT stored only in `localStorage`.
 - **IBKR Portfolio Analyzer:** Drag-and-drop CSV analysis runs **100% client-side**; brokerage files never leave your device.
 - **Gemini Brief Hubs:** [`/brief/ai-infra`](https://daily-market-monitors.cloud.run/brief/ai-infra) · [`/brief/power-grid`](https://daily-market-monitors.cloud.run/brief/power-grid) · [`/brief/rates-housing`](https://daily-market-monitors.cloud.run/brief/rates-housing) · [`/brief/positioning`](https://daily-market-monitors.cloud.run/brief/positioning) · [`/brief/cybersecurity`](https://daily-market-monitors.cloud.run/brief/cybersecurity) · [`/brief/all`](https://daily-market-monitors.cloud.run/brief/all)
@@ -55,7 +55,7 @@ scripts/
 tests/
   python/     # Shared helper, gate & monitor unit tests (pytest)
   web/        # check_summary_contract.js & test_portfolio_reconciliation.js
-data/         # Bot-owned CSV histories, SVG charts, watchlist.json & reports/
+data/         # Dynamic watchlist.json (generated CSVs, SVGs & reports live in Firestore)
 web/          # Zero-dep Node.js 22 dashboard (Cloud Run Starter Tier)
 docs/         # Full architecture & domain spec index (see docs/README.md)
 playbooks/    # Manual Gemini playbooks & Google Sheets comps template

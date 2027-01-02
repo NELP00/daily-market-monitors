@@ -286,6 +286,67 @@ class TestVerifyGates(unittest.TestCase):
         self.assertIn("stockMonitors scheduleHkt", msgs)
         self.assertIn("pip install", msgs)
 
+    def test_dag_waves_doc_parity_gate(self):
+        root = self._root({})
+        ops_dir = root / "scripts" / "ops"
+        arch_dir = root / "docs" / "architecture"
+        ops_dir.mkdir(parents=True)
+        arch_dir.mkdir(parents=True)
+        dag_py = ops_dir / "run_daily_dag.py"
+        spec_md = arch_dir / "workflow-loops-and-architecture-spec.md"
+        (root / "docs" / "README.md").write_text("[wf](./architecture/workflow-loops-and-architecture-spec.md)\n")
+
+        dag_py.write_text(
+            'DAG_WAVES: tuple[tuple[str, ...], ...] = (\n'
+            '    ("gpu-rent", "fedwatch"),\n'
+            '    ("ai-credit",),\n'
+            '    ("stocks",),\n'
+            ')\n'
+        )
+        spec_md.write_text(
+            "# Spec\n\n"
+            "### 2.1 Unified DAG\n\n"
+            "| Wave | Monitor |\n"
+            "| :---: | :--- |\n"
+            "| **W1** *(parallel)* | `gpu-rent` |\n"
+            "| **W1** *(parallel)* | `fedwatch` |\n"
+            "| **W2** | `ai-credit` |\n"
+            "| **W3** | `stocks` |\n\n"
+            "### 2.2 Next\n"
+        )
+        self.assertEqual(vg.gate_architecture_and_docs(root), [])
+
+        # Drift: swapped wave / missing monitor
+        spec_md.write_text(
+            "# Spec\n\n"
+            "### 2.1 Unified DAG\n\n"
+            "| Wave | Monitor |\n"
+            "| :---: | :--- |\n"
+            "| **W1** | `gpu-rent` |\n"
+            "| **W2** | `fedwatch` |\n"
+            "| **W3** | `stocks` |\n\n"
+            "### 2.2 Next\n"
+        )
+        msgs = " | ".join(m for _, m in vg.gate_architecture_and_docs(root))
+        self.assertIn("DAG wave SSoT mismatch", msgs)
+
+        # Non-sequential wave numbering
+        spec_md.write_text(
+            "# Spec\n\n"
+            "### 2.1 Unified DAG\n\n"
+            "| Wave | Monitor |\n"
+            "| :---: | :--- |\n"
+            "| **W1** | `gpu-rent` |\n"
+            "| **W3** | `stocks` |\n"
+        )
+        msgs = " | ".join(m for _, m in vg.gate_architecture_and_docs(root))
+        self.assertIn("non-sequential wave row W3 after W1", msgs)
+
+        # Missing §2.1 heading
+        spec_md.write_text("# Spec\n\n## 2. Overview\n")
+        msgs = " | ".join(m for _, m in vg.gate_architecture_and_docs(root))
+        self.assertIn("missing `### 2.1` DAG wave section", msgs)
+
     def test_repo_workflows_pass_against_real_tree(self):
         root = Path(__file__).resolve().parents[2]
         self.assertEqual(vg.gate_workflows(root), [])

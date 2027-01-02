@@ -2,7 +2,7 @@
 
 Normative for [`monitor_gpu_rent.py`](../../../scripts/monitors/monitor_gpu_rent.py), [`gpu_rent/{charts,ornn,report_context}.py`](../../../scripts/monitors/gpu_rent/__init__.py), [`gpu_rent_report.md.j2`](../../../scripts/templates/gpu_rent_report.md.j2), and [`gpu-rent-daily-monitor.yml`](../../../.github/workflows/gpu-rent-daily-monitor.yml). Tests: [`test_monitor_gpu_rent.py`](../../../tests/python/monitors/test_monitor_gpu_rent.py), [`test_common.py`](../../../tests/python/test_common.py) (`test_svg_and_gpu_rent_jinja2_templates`), [`check_summary_contract.js`](../../../tests/web/check_summary_contract.js), [`verify_gates.py`](../../../scripts/ops/verify_gates.py). Consumers: [`web/server.js`](../../../web/server.js) (`extractSummaryMetrics`, `scheduleHkt`, `/api/ornn-{ocpi,otpi}-trend`), [`web/app.js`](../../../web/app.js) (`IMPAIRED` → `11.25%` neocloud cap), [`monitor_ai_credit.py`](../../../scripts/monitors/monitor_ai_credit.py), [`monitor_stock.py`](../../../scripts/monitors/monitor_stock.py).
 
-**Scope:** Runs in DAG Wave 1 (`22:20 UTC` / `06:20 HKT`) across **5 curated `$0` public feeds** (Ornn OCPI, Ornn OTPI, Gloom Index/Settle, Nebius, CoreWeave), producing the GPU collateral regime, inference token pricing diagnostics, 2 CSVs, and 2 SVGs for downstream waves.
+**Scope:** Runs in the daily DAG ([`workflow-loops-and-architecture-spec.md`](../../architecture/workflow-loops-and-architecture-spec.md) §2.1) across **5 curated `$0` public feeds** (Ornn OCPI, Ornn OTPI, Gloom Index/Settle, Nebius, CoreWeave), producing the GPU collateral regime, inference token pricing diagnostics, 2 CSVs, and 2 SVGs for downstream monitors.
 
 ## 1. Model Tiers & Architecture
 
@@ -13,7 +13,7 @@ Normative for [`monitor_gpu_rent.py`](../../../scripts/monitors/monitor_gpu_rent
 | **C — Desk Heuristics** | `evaluate_gpu_collateral_regime` (`-8%`/`-30%` impaired, `-5%`/`-20%` softening), OTPI diagnostic callouts (`Frontier Warning`, `Bifurcated`, `Firm`, `Softening`), and `_build_pricing_signals` bullets (no empirical backtest; public rates/OpenRouter are proxies, not private multi-year cluster or enterprise API deals). |
 
 - **Runtime & Rendering:** Python 3.12 (`uv` 5-package allowlist), `GpuRentConfig` / `config_from_env`, concurrent 5-feed fetch (`collect_feeds_parallel`), view-model builders in [`gpu_rent/report_context.py`](../../../scripts/monitors/gpu_rent/report_context.py), rendered through [`gpu_rent_report.md.j2`](../../../scripts/templates/gpu_rent_report.md.j2) with `### Feed Provenance & Health` (`FEED_PROVENANCE_ORDER`: `ornn`, `ornn_otpi`, `gloom_index`, `nebius`, `coreweave`) placed directly before `### Coverage Boundary`.
-- **Schedule & Persistence:** Wave 1 of [`daily-monitors-dag.yml`](../../../.github/workflows/daily-monitors-dag.yml) (`20 22 * * *` / `06:20 HKT`); [`gpu-rent-daily-monitor.yml`](../../../.github/workflows/gpu-rent-daily-monitor.yml) is `workflow_dispatch`-only. Prior CSVs pull from and updated CSVs/SVGs/reports push to **Firestore** via `sync-monitor-firestore` ([`sync_firestore.py`](../../../scripts/ops/sync_firestore.py)); nothing generated is committed to Git.
+- **Schedule & Persistence:** Scheduled via [`daily-monitors-dag.yml`](../../../.github/workflows/daily-monitors-dag.yml) (see [`workflow-loops-and-architecture-spec.md`](../../architecture/workflow-loops-and-architecture-spec.md) §2.1 for wave order & cadence); [`gpu-rent-daily-monitor.yml`](../../../.github/workflows/gpu-rent-daily-monitor.yml) is `workflow_dispatch`-only. Prior CSVs pull from and updated CSVs/SVGs/reports push to **Firestore** via `sync-monitor-firestore` ([`sync_firestore.py`](../../../scripts/ops/sync_firestore.py)); nothing generated is committed to Git.
 
 ```mermaid
 flowchart LR
@@ -30,14 +30,14 @@ flowchart LR
         TPL["gpu_rent_report.md.j2"]
     end
 
-    subgraph Out["Firestore Artifacts & Downstream Waves"]
+    subgraph Out["Firestore Artifacts & Downstream Consumers"]
         MD["reports/gpu-rent.md"]
         CSV1["gpu-rent-history.csv (19 cols)"]
         CSV2["gpu-market-index.csv (6 cols)"]
         SVG1["gpu-rent-trend.svg (920x640)"]
         SVG2["gpu-rent-otpi-trend.svg (920x560)"]
-        AIC["Wave 2: ai-credit"]
-        STK["Wave 5: stocks"]
+        AIC["ai-credit"]
+        STK["stocks"]
     end
 
     OR & OT & GL & NB & CW --> BM --> TPL --> MD

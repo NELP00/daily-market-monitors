@@ -7,7 +7,7 @@ Normative architecture docs and domain-level institutional specifications for **
 | Document | Scope |
 | :--- | :--- |
 | [`clean-architecture-and-code-standards.md`](./architecture/clean-architecture-and-code-standards.md) | Concise 4-layer architecture (`v2.0`, L0–L3), provider-neutral `core_analysis/` (Option A), core design rules (`ADR-03`), AST purity & `INV-CA-1..10` |
-| [`workflow-loops-and-architecture-spec.md`](./architecture/workflow-loops-and-architecture-spec.md) | Daily 5-wave polymorphic DAG + Firestore sync, layered `scripts/common/` runtime adapters, 50-file typed shared/ops layer, 10 `GateSpec` CI gates (`INV-CA-9`/`10`), FMEA & traceability |
+| [`workflow-loops-and-architecture-spec.md`](./architecture/workflow-loops-and-architecture-spec.md) | Daily 5-wave polymorphic DAG (SSoT §2.1 ↔ `DAG_WAVES`) + Firestore sync, layered `scripts/common/` runtime adapters, 50-file typed shared/ops layer, 10 `GateSpec` CI gates (`INV-CA-9`/`10`), FMEA & traceability |
 | [`tauric-api-usage-spec.md`](./architecture/tauric-api-usage-spec.md) | Optional Tauric API integration spec (`v1.0`): `55/62s` flock pacing, `1800s` canonical + terminal-404 caching, full `/v1/` endpoint catalog (OHLCV, options, enrichment, MOVE, OAS, VTS, NG), `ADR-03` & error taxonomy |
 | [`open-source-companion-stack-proposal.md`](./architecture/open-source-companion-stack-proposal.md) | Non-normative RFC: shortlisted local companion stack (`edgartools`, `skfolio`, `QuantStats`, deferred `ib_async`/`QuantLib`/`qlib`), Firestore read-only isolation diagram & superseded/out-of-scope tools |
 
@@ -21,7 +21,7 @@ Normative architecture docs and domain-level institutional specifications for **
 
 ### AI Credit Stress — [`scripts/monitors/monitor_ai_credit.py`](../scripts/monitors/monitor_ai_credit.py)
 - [`architecture-provenance.md`](./specs/ai-credit/architecture-provenance.md) — `AiCreditConfig`, DST-aware US clock, `scripts/common/` + `ai_credit/render.py`, 47-col CSV (`transmission_stage`), 12-feed provenance & dual/compact SVG
-- [`cross-monitor.md`](./specs/ai-credit/cross-monitor.md) — Unified Wave 2 DAG, row-coherent `<=7d` FedWatch/GPU CSV ingestion (`gpu-market-index.csv` fallback), downstream consumers & 7 web regexes (9 fields)
+- [`cross-monitor.md`](./specs/ai-credit/cross-monitor.md) — Firestore-synced cross-monitor flow, row-coherent `<=7d` FedWatch/GPU CSV ingestion (`gpu-market-index.csv` fallback), downstream consumers & 7 web regexes (9 fields)
 - [`cds-hygiene.md`](./specs/ai-credit/cds-hygiene.md) — Deterministic `1D`/`1W`/`1M`/`60D Pctl [Nd]`, extended JSON-LD issuers, `>5d` staleness, live-rate ISDA `500c` upfront (`40%r`/`20%r`) & `ORCL − Ford` / `OBDC − ARCC`
 - [`trace-bonds.md`](./specs/ai-credit/trace-bonds.md) — All-tenor FINRA TRACE odd-lot Winsorization, matched-intersection `<=2d` CDS–bond basis, 8 ecosystem bonds & `CRWV` Conv straight-bond floor
 - [`equity-spv-filings.md`](./specs/ai-credit/equity-spv-filings.md) — 12-stock / 5-ETF Finviz tape (`52W DD` guard & `IGV`→BDC spillover), SEC XBRL 12M maturity wall, T+0 debt radar (`is_distress`), backfill-only Tauric OAS/`MOVE` & hardened RSS
@@ -40,7 +40,7 @@ Normative architecture docs and domain-level institutional specifications for **
 - [`data-audit-and-paid-roadmap.md`](./specs/positioning/data-audit-and-paid-roadmap.md) — Source grades, Coverage Boundaries & free-vs-paid roadmap
 
 ### Stocks Watchlist — [`scripts/monitors/monitor_stock.py`](../scripts/monitors/monitor_stock.py)
-- [`architecture-provenance.md`](./specs/stock/architecture-provenance.md) — `StockConfig`, `uv` allowlist & `stock/` subpackages, 40-col `stocks-history.csv`, 18-feed provenance, 9 web regexes & `06:20 HKT` DAG Wave 5 Firestore sync
+- [`architecture-provenance.md`](./specs/stock/architecture-provenance.md) — `StockConfig`, `uv` allowlist & `stock/` subpackages, 40-col `stocks-history.csv`, 18-feed provenance, 9 web regexes & Firestore DAG sync
 - [`cross-monitor.md`](./specs/stock/cross-monitor.md) — Row-coherent `<=7d` macro CSV linking, WoW deltas, Henry Hub NG/`UNG`, and `TICKER_PROFILES` (`NBIS`/`BE`/`EROC`/`RKT`/`NVDA`/`AVGO`)
 - [`sec-filings.md`](./specs/stock/sec-filings.md) — Non-derivative Form 4 / Up-C / `10b5-1`, `SCHEDULE_13D_X01`, iXBRL `8-K` (incl. `Item 2.04`), 14d/90d insider signals & tiered dilution
 - [`execution-vol-options.md`](./specs/stock/execution-vol-options.md) — C2C RV (`Tauric`/`YahooChart`), DMA cliffs, 60D OLS beta/pair hedge, earnings countdown + var-stripped move, options Greeks & Trade Expression
@@ -60,13 +60,15 @@ Normative architecture docs and domain-level institutional specifications for **
 
 ## Peer-Review Readiness Matrix
 
-| Monitor | Spec Version | DAG Schedule (UTC / HKT) | CSV Schema(s) | SVG | Web Contract | Primary Tests |
-| :--- | :---: | :--- | :--- | :---: | :---: | :--- |
-| **`gpu-rent`** | `v2.3` | `22:20` / `06:20` (Wave 1) | 19-col + 6-col index | `920×640` / `880×390` + OTPI `920×560` | 3 regexes | [`test_monitor_gpu_rent.py`](../tests/python/monitors/test_monitor_gpu_rent.py) |
-| **`fedwatch`** | `v2.2` | `22:20` / `06:20` (Wave 1) | 25-col | `840×440` | 4 regexes (6 fields) | [`test_monitor_fedwatch.py`](../tests/python/monitors/test_monitor_fedwatch.py) |
-| **`ai-credit`** | `v4.1` | `22:20` / `06:20` (Wave 2) | 47-col | dual/compact | 7 regexes (9 fields) | [`test_monitor_ai_credit.py`](../tests/python/monitors/test_monitor_ai_credit.py) |
-| **`positioning`** | `v4.3` | `22:20` / `06:20` (Wave 3) | 78-col | `820×460` / `300` | 7 regexes | [`test_monitor_positioning.py`](../tests/python/monitors/test_monitor_positioning.py) |
-| **`cybersecurity`** | `v2.0` | `22:20` / `06:20` (Wave 4) | 33-col + 10-col + 4-col | `840×440` | 7 regexes | [`test_monitor_cybersecurity.py`](../tests/python/monitors/test_monitor_cybersecurity.py) |
-| **`stocks`** | `v4.4` | `22:20` / `06:20` (Wave 5) | 40-col | — | 9 regexes (11 fields) | [`test_monitor_stock_institutional.py`](../tests/python/monitors/test_monitor_stock_institutional.py) |
+*Unified 5-wave DAG order and schedule (`22:20 UTC` / `06:20 HKT`) are defined solely in [`workflow-loops-and-architecture-spec.md`](./architecture/workflow-loops-and-architecture-spec.md) §2.1 (parity-checked against `DAG_WAVES` in [`run_daily_dag.py`](../scripts/ops/run_daily_dag.py)).*
 
-*Enforced continuously by `python3 scripts/ops/verify_gates.py` (`architecture-and-docs` gate: AST Layer 0 + Layer 1 purity, doc link integrity, monitor→spec coverage, `docs/README.md` indexing, and stale stdlib-only claim checks).*
+| Monitor | Spec Version | CSV Schema(s) | SVG | Web Contract | Primary Tests |
+| :--- | :---: | :--- | :---: | :---: | :--- |
+| **`gpu-rent`** | `v2.3` | 19-col + 6-col index | `920×640` / `880×390` + OTPI `920×560` | 3 regexes | [`test_monitor_gpu_rent.py`](../tests/python/monitors/test_monitor_gpu_rent.py) |
+| **`fedwatch`** | `v2.2` | 25-col | `840×440` | 4 regexes (6 fields) | [`test_monitor_fedwatch.py`](../tests/python/monitors/test_monitor_fedwatch.py) |
+| **`ai-credit`** | `v4.1` | 47-col | dual/compact | 7 regexes (9 fields) | [`test_monitor_ai_credit.py`](../tests/python/monitors/test_monitor_ai_credit.py) |
+| **`positioning`** | `v4.3` | 78-col | `820×460` / `300` | 7 regexes | [`test_monitor_positioning.py`](../tests/python/monitors/test_monitor_positioning.py) |
+| **`cybersecurity`** | `v2.0` | 33-col + 10-col + 4-col | `840×440` | 7 regexes | [`test_monitor_cybersecurity.py`](../tests/python/monitors/test_monitor_cybersecurity.py) |
+| **`stocks`** | `v4.4` | 40-col | — | 9 regexes (11 fields) | [`test_monitor_stock_institutional.py`](../tests/python/monitors/test_monitor_stock_institutional.py) |
+
+*Enforced continuously by `python3 scripts/ops/verify_gates.py` (`architecture-and-docs` gate: AST Layer 0 + Layer 1 purity, doc link integrity, monitor→spec coverage, `docs/README.md` indexing, `DAG_WAVES` ↔ §2.1 parity, and stale stdlib-only claim checks).*

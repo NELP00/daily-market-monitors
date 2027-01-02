@@ -2,20 +2,9 @@
 
 Normative for `load_upstream_macro_context` in [`monitor_ai_credit.py`](../../../scripts/monitors/monitor_ai_credit.py) and downstream consumers ([`monitor_fedwatch.py`](../../../scripts/monitors/monitor_fedwatch.py), [`monitor_positioning.py`](../../../scripts/monitors/monitor_positioning.py), [`monitor_stock.py`](../../../scripts/monitors/monitor_stock.py), [`web/server.js`](../../../web/server.js)). Tests: [`test_monitor_ai_credit.py`](../../../tests/python/monitors/test_monitor_ai_credit.py) (`test_wave1_cross_monitor_fedwatch_gpu_coherence_and_ttl`, `test_v4_tauric_oas_history_attribution_jan1_drawdown_gpu_fallback_and_scorecard`, `test_wave1_config_resilient_fetch_provenance_csv_and_svg`).
 
-## 1. Unified 5-Wave DAG Order (`22:20 UTC` / `06:20 HKT`, Firestore-Synced)
+## 1. Upstream & Downstream Data Flow
 
-```text
-Wave 1 (parallel): gpu-rent + fedwatch  ──▶  gpu-rent-history.csv, gpu-market-index.csv, fedwatch-history.csv
-                                                           │
-                                                           ▼
-Wave 2:            ai-credit            ──▶  ai-credit-history.csv (47 cols) + ai-credit.md + SVG
-                                                           │
-                      ┌────────────────────────┬───────────┴────────────┐
-                      ▼                        ▼                        ▼
-Wave 3: positioning   │  Wave 5: stocks        │  Next-day Wave 1: fedwatch (credit_stress, <=7d)
-```
-
-All CSVs pull from and push to Firestore (`ibkr-portfolio-db`) via `sync-monitor-firestore` so Wave 2 consumes fresh same-morning Wave 1 outputs with zero extra network calls.
+Execution order and daily schedule are governed solely by [`workflow-loops-and-architecture-spec.md`](../../architecture/workflow-loops-and-architecture-spec.md) §2.1 (`DAG_WAVES`). All CSVs pull from and push to Firestore (`ibkr-portfolio-db`) via `sync-monitor-firestore` so `ai-credit` reads fresh same-morning `fedwatch` and `gpu-rent` CSVs with zero extra network calls.
 
 ## 2. Upstream CSV Ingestion & `<= 7d` TTL (`load_upstream_macro_context`)
 
@@ -26,9 +15,9 @@ All CSVs pull from and push to Firestore (`ibkr-portfolio-db`) via `sync-monitor
 
 ## 3. Downstream Contracts
 
-- **`monitor_fedwatch.py` (next-day Wave 1):** Reads `stress_regime`, `transmission_stage`, `orcl_5y_bp`, `crwv_5y_bp`, `hyperscaler_bond_5y_bp`, `tauric_ccc_oas_bp` (`<= 7d`).
-- **`monitor_positioning.py` (Wave 3):** Reads `date`, `orcl_5y_bp`, `crwv_5y_bp`, `ford_5y_bp` on latest non-empty CDS row.
-- **`monitor_stock.py` (Wave 5):** Reads `date`, `crwv_5y_bp`, `orcl_5y_bp`, `ford_5y_bp`, `stress_regime`, `transmission_stage`, `desk_directive`, plus T-1 fallback `crwv_bond_5y_bp` and `hyperscaler_bond_5y_bp`.
+- **`monitor_fedwatch.py` (next-day feedback):** Reads `stress_regime`, `transmission_stage`, `orcl_5y_bp`, `crwv_5y_bp`, `hyperscaler_bond_5y_bp`, `tauric_ccc_oas_bp` (`<= 7d`).
+- **`monitor_positioning.py`:** Reads `date`, `orcl_5y_bp`, `crwv_5y_bp`, `ford_5y_bp` on latest non-empty CDS row.
+- **`monitor_stock.py`:** Reads `date`, `crwv_5y_bp`, `orcl_5y_bp`, `ford_5y_bp`, `stress_regime`, `transmission_stage`, `desk_directive`, plus T-1 fallback `crwv_bond_5y_bp` and `hyperscaler_bond_5y_bp`.
 - **`web/server.js` (`extractSummaryMetrics`, 7 regexes → 9 fields; CI requires `regime`, `orclCds`, `crwvCds`):**
 
 ```text

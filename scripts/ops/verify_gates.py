@@ -34,6 +34,11 @@ STALE_STDLIB_CLAIM_RE = re.compile(
     r"Python 3\.12\s+\*\*standard library only\*\*|Zero external `pip` dependencies",
     re.IGNORECASE,
 )
+DAG_SPEC_SECTION_RE = re.compile(
+    r"^###\s+2\.1\b[^\n]*\n(.*?)(?=^#{2,3}\s+|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+DAG_SPEC_ROW_RE = re.compile(r"^\|\s*\*\*W(\d+)\*\*[^|]*\|\s*`([a-z0-9\-]+)`\s*\|", re.MULTILINE)
 
 DIST_TO_IMPORT = {
     "beautifulsoup4": "bs4",
@@ -595,9 +600,102 @@ def _check_docs_integrity(root: Path) -> list[Finding]:
     return findings
 
 
+def _extract_dag_waves_from_code(dag_py: Path) -> tuple[tuple[tuple[str, ...], ...] | None, str | None]:
+    try:
+        tree = ast.parse(_read(dag_py), filename=str(dag_py))
+    except SyntaxError as exc:
+        return None, f"scripts/ops/run_daily_dag.py: syntax error while parsing DAG_WAVES ({exc.msg})"
+
+    raw_node: ast.AST | None = None
+    for node in tree.body:
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "DAG_WAVES":
+            raw_node = node.value
+            break
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "DAG_WAVES" for t in node.targets
+        ):
+            raw_node = node.value
+            break
+
+    if raw_node is None:
+        return None, "scripts/ops/run_daily_dag.py: missing module-level DAG_WAVES literal"
+
+    try:
+        val = ast.literal_eval(raw_node)
+    except (ValueError, TypeError) as exc:
+        return None, f"scripts/ops/run_daily_dag.py: DAG_WAVES must be a literal tuple of string tuples ({exc})"
+
+    if not isinstance(val, (tuple, list)) or not val:
+        return None, "scripts/ops/run_daily_dag.py: DAG_WAVES must be a non-empty tuple of monitor tuples"
+
+    waves: list[tuple[str, ...]] = []
+    for wave in val:
+        if not isinstance(wave, (tuple, list)) or not wave or any(not isinstance(m, str) or not m for m in wave):
+            return None, "scripts/ops/run_daily_dag.py: each DAG_WAVES entry must be a non-empty tuple of strings"
+        waves.append(tuple(wave))
+    return tuple(waves), None
+
+
+def _extract_dag_waves_from_spec(spec_md: Path) -> tuple[tuple[tuple[str, ...], ...] | None, str | None]:
+    match = DAG_SPEC_SECTION_RE.search(_read(spec_md))
+    if not match:
+        return None, "docs/architecture/workflow-loops-and-architecture-spec.md: missing `### 2.1` DAG wave section"
+
+    section = FENCED_CODE_RE.sub("", match.group(1))
+    grouped: list[list[str]] = []
+    for row in DAG_SPEC_ROW_RE.finditer(section):
+        wave_num = int(row.group(1))
+        monitor_id = row.group(2)
+        if wave_num < 1:
+            return None, "docs/architecture/workflow-loops-and-architecture-spec.md (§2.1): invalid wave number W0"
+        if wave_num == len(grouped):
+            grouped[-1].append(monitor_id)
+        elif wave_num == len(grouped) + 1:
+            grouped.append([monitor_id])
+        else:
+            return (
+                None,
+                "docs/architecture/workflow-loops-and-architecture-spec.md (§2.1): "
+                f"non-sequential wave row W{wave_num} after W{len(grouped)}",
+            )
+
+    if not grouped:
+        return (
+            None,
+            "docs/architecture/workflow-loops-and-architecture-spec.md (§2.1): "
+            "no `| **W<n>** | `<monitor>` |` rows found",
+        )
+    return tuple(tuple(wave) for wave in grouped), None
+
+
+def _check_dag_spec_parity(root: Path) -> list[Finding]:
+    dag_py = root / "scripts" / "ops" / "run_daily_dag.py"
+    spec_md = root / "docs" / "architecture" / "workflow-loops-and-architecture-spec.md"
+    if not dag_py.exists() or not spec_md.exists():
+        return []
+
+    code_waves, code_err = _extract_dag_waves_from_code(dag_py)
+    if code_err:
+        return [(FAIL, code_err)]
+
+    doc_waves, doc_err = _extract_dag_waves_from_spec(spec_md)
+    if doc_err:
+        return [(FAIL, doc_err)]
+
+    if code_waves != doc_waves:
+        return [
+            (
+                FAIL,
+                "DAG wave SSoT mismatch: scripts/ops/run_daily_dag.py "
+                f"DAG_WAVES={code_waves!r} != workflow-loops-and-architecture-spec.md §2.1={doc_waves!r}",
+            )
+        ]
+    return []
+
+
 def gate_architecture_and_docs(root: Path) -> list[Finding]:
-    """Enforce Layer 0/1 purity, exhaustive module classification, docs link integrity, and stale claim hygiene."""
-    return _check_common_layers(root) + _check_docs_integrity(root)
+    """Enforce L0/L1 purity, module layout, docs links, DAG SSoT parity, and stale claim hygiene."""
+    return _check_common_layers(root) + _check_docs_integrity(root) + _check_dag_spec_parity(root)
 
 
 # --------------------------------------------------------------------------- runner

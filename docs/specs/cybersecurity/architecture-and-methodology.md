@@ -4,13 +4,13 @@
 **Effective Date:** `2026-12-29`  
 **Status:** Normative peer-review specification for [`scripts/monitors/monitor_cybersecurity.py`](../../../scripts/monitors/monitor_cybersecurity.py) and [`.github/workflows/cybersecurity-daily-monitor.yml`](../../../.github/workflows/cybersecurity-daily-monitor.yml)  
 **Verified By:** [`tests/python/monitors/test_monitor_cybersecurity.py`](../../../tests/python/monitors/test_monitor_cybersecurity.py), [`tests/web/check_summary_contract.js`](../../../tests/web/check_summary_contract.js), [`scripts/ops/verify_gates.py`](../../../scripts/ops/verify_gates.py)  
-**Consumer Contract:** [`web/server.js`](../../../web/server.js) (`extractSummaryMetrics`, `MACRO_MONITORS[].scheduleHkt = '06:40 HKT'`)
+**Consumer Contract:** [`web/server.js`](../../../web/server.js) (`extractSummaryMetrics`, `MACRO_MONITORS[].scheduleHkt` synced to the daily DAG in [`workflow-loops-and-architecture-spec.md`](../../architecture/workflow-loops-and-architecture-spec.md) §2.1)
 
 ---
 
 ## 1. Single Purpose, Model Tiers & Validation Disclosure
 
-`monitor_cybersecurity.py` delivers a daily institutional briefing on the 14-stock Cybersecurity equity universe, ETF relative strength (`CIBR`, `HACK`, `BUG` vs. `IGV` & `QQQ`), valuation-vs-growth dispersion, threat-demand telemetry (CISA KEV, ransomware.live leak sites, SEC EDGAR `8-K` Item 1.05 / 8.01), implied estimate revisions, and a 9-signal PM sizing scorecard at **`22:40 UTC` (`06:40 HKT`)**.
+`monitor_cybersecurity.py` delivers a daily institutional briefing on the 14-stock Cybersecurity equity universe, ETF relative strength (`CIBR`, `HACK`, `BUG` vs. `IGV` & `QQQ`), valuation-vs-growth dispersion, threat-demand telemetry (CISA KEV, ransomware.live leak sites, SEC EDGAR `8-K` Item 1.05 / 8.01), implied estimate revisions, and a 9-signal PM sizing scorecard.
 
 | Tier | Definition | Examples in `monitor_cybersecurity.py` |
 | :--- | :--- | :--- |
@@ -26,7 +26,7 @@
 
 - **Runtime:** Python 3.12 via locked [`uv`](../../../pyproject.toml) 5-package runtime allowlist (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`). Uses `CybersecurityConfig` / `config_from_env` and delegates `_parse_float`, `_median`, `_f`, `HysteresisPolicy` / `replay_hysteresis_note`, `fetch_finviz_screener_views`, `rss.py`, `render_svg_document(..., background=None)`, `HKT`, and `emit_report_output` to [`scripts/common/`](../../../scripts/common/__init__.py) while retaining `statistics` for `pstdev` and `compute_universe_stats`.
 - **Modular Renderers:** `build_markdown()` packs `CyberReportContext` and delegates to `_render_cyber_executive_and_scorecard(ctx)`, `_render_cyber_etf_and_subsector_sections`, `_render_cyber_comps_and_threat_sections`, and `_render_cyber_vendor_news_and_boundary`.
-- **Schedule:** Daily cron `40 22 * * *` (`22:40 UTC` / `06:40 HKT`), downstream of `fedwatch` (`22:25`) and `positioning` (`22:35`); commits via `.github/actions/commit-monitor-data` with `[skip ci]`.
+- **Schedule & Persistence:** Scheduled via [`daily-monitors-dag.yml`](../../../.github/workflows/daily-monitors-dag.yml) downstream of `fedwatch` and `positioning` (see [`workflow-loops-and-architecture-spec.md`](../../architecture/workflow-loops-and-architecture-spec.md) §2.1 for wave order & cadence); [`cybersecurity-daily-monitor.yml`](../../../.github/workflows/cybersecurity-daily-monitor.yml) is `workflow_dispatch`-only. CSVs, SVG, and report sync via **Firestore** (`sync-monitor-firestore`, not Git).
 
 ```mermaid
 flowchart LR
@@ -114,7 +114,7 @@ flowchart LR
 
 ## 4. Three CSV Persistence Schemas & Dual-Panel SVG
 
-All 3 CSVs are explicitly allowlisted in root `.gitignore`:
+All 3 CSVs sync via **Firestore** (not tracked in Git):
 
 1. **`data/cybersecurity-history.csv` (33 columns, v1 + v2 appended):**
    `date,cibr_price,cibr_1m_pct,hack_1m_pct,bug_1m_pct,igv_1m_pct,cibr_vs_igv_1m,cibr_vs_igv_ytd,med_ps,med_fwd_pe,med_gross_margin,med_rsi,kev_7d,kev_30d,kev_12m_avg,sec_105_30d,real_10y,regime,kev_velocity_raw,kev_velocity_adj,kev_fresh_30d,kev_edge_30d,ransom_victims_30d,ransom_velocity,sec_801_30d,med_sales_growth,med_rule40,med_evs_to_growth,med_tgt_upside,breadth_50d,cibr_vs_sma50,pm_score,pm_call`
