@@ -111,7 +111,7 @@ Synced verbatim with [`docs/specs/positioning/scorecard.md`](./positioning/score
 | `CONSTRUCTIVE — HOLD CORE GROSS, ADD ON 20D PULLBACKS` | `+2..+4` | `100%–125%` *(LO `85%–95%`)* | `75%–95%` | `>= 5%` | Light tail carry only if `VIX <= 16` & flat skew | Stage core adds on 20D pullbacks |
 | `EXPAND GROSS & NET (+15-25% BETA) — PRESS BREAKOUTS` | `>= +5` | `115%–140%` *(LO `95%–100%`)* | `90%–115%` *(LO `95%–100%`)* | `0%–5%` | Optional cheap OTM puts if flat skew | Press breakouts on `1.0x` names |
 
-### 3.2 Seven Canonical `fedwatch` Rates Regime Overlays
+### 3.2 Seven Canonical `fedwatch` Rates Regime Overlays plus Fail-Closed `DATA UNAVAILABLE`
 
 Synced verbatim with `classify_rates_regime` in [`docs/specs/fedwatch/architecture-and-methodology.md`](./fedwatch/architecture-and-methodology.md):
 
