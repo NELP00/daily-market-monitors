@@ -39,15 +39,15 @@ Normative architecture docs and domain-level institutional specifications for **
 - [`cot-calendar.md`](./specs/positioning/cot-calendar.md) — CFTC COT caveats, `VIXpiration`/US-market calendar & cross-CSV staleness
 - [`data-audit-and-paid-roadmap.md`](./specs/positioning/data-audit-and-paid-roadmap.md) — Source grades, Coverage Boundaries & free-vs-paid roadmap
 
-### Stocks Watchlist (`v4.1`) — [`scripts/monitors/monitor_stock.py`](../scripts/monitors/monitor_stock.py)
-- [`architecture-provenance.md`](./specs/stock/architecture-provenance.md) — `StockConfig`, `uv` allowlist & modular renderers, 35-col `stocks-history.csv`, 18-feed provenance & `06:20 HKT` DAG Wave 5 schedule
-- [`cross-monitor.md`](./specs/stock/cross-monitor.md) — Row-coherent `<=7d` macro CSV linking & v4 positioning fields
-- [`sec-filings.md`](./specs/stock/sec-filings.md) — Non-derivative Form 4 / `10b5-1` / `SCHEDULE_13D_X01` / iXBRL `8-K` & tiered dilution
-- [`execution-vol-options.md`](./specs/stock/execution-vol-options.md) — OHLCV C2C RV, DMA cliffs, earnings countdown & options liquidity/OI walls
-- [`fundamentals-peers.md`](./specs/stock/fundamentals-peers.md) — Up-C/financials guards, Finviz batch peers, ETF benchmark alpha & consensus divergence
-- [`news-catalyst.md`](./specs/stock/news-catalyst.md) — Entity anti-collision, suffix dedup, peer read-throughs & Tauric staleness
-- [`scorecard.md`](./specs/stock/scorecard.md) — 8-signal `PM Sizing Directive` & hard vetoes
-- [`data-audit-and-paid-roadmap.md`](./specs/stock/data-audit-and-paid-roadmap.md) — 18-feed audit, mode-/sector-aware Coverage Boundary & paid-data ROI roadmap
+### Stocks Watchlist — [`scripts/monitors/monitor_stock.py`](../scripts/monitors/monitor_stock.py)
+- [`architecture-provenance.md`](./specs/stock/architecture-provenance.md) — `StockConfig`, `uv` allowlist & `stock/` subpackages, 40-col `stocks-history.csv`, 18-feed provenance, 9 web regexes & `06:20 HKT` DAG Wave 5 Firestore sync
+- [`cross-monitor.md`](./specs/stock/cross-monitor.md) — Row-coherent `<=7d` macro CSV linking, WoW deltas, Henry Hub NG/`UNG`, and `TICKER_PROFILES` (`NBIS`/`BE`/`EROC`/`RKT`/`NVDA`/`AVGO`)
+- [`sec-filings.md`](./specs/stock/sec-filings.md) — Non-derivative Form 4 / Up-C / `10b5-1`, `SCHEDULE_13D_X01`, iXBRL `8-K` (incl. `Item 2.04`), 14d/90d insider signals & tiered dilution
+- [`execution-vol-options.md`](./specs/stock/execution-vol-options.md) — C2C RV (`Tauric`/`YahooChart`), DMA cliffs, 60D OLS beta/pair hedge, earnings countdown + var-stripped move, options Greeks & Trade Expression
+- [`fundamentals-peers.md`](./specs/stock/fundamentals-peers.md) — Up-C/financials guards, audited SEC XBRL, Finviz batch peers (`ai_semis` incl.), strict `EV/Sales`, `1M/3M` revisions & 63D EPS/PE quadrant
+- [`news-catalyst.md`](./specs/stock/news-catalyst.md) — Entity anti-collision, semantic Jaccard `0.55` dedup, non-Latin suppression, mega-cap prioritization & Tauric brief TTLs
+- [`scorecard.md`](./specs/stock/scorecard.md) — 8-signal `-12..+7` `PM Sizing Directive`, hard caps/vetoes & fail-closed `DATA UNAVAILABLE`
+- [`data-audit-and-paid-roadmap.md`](./specs/stock/data-audit-and-paid-roadmap.md) — 18-feed audit, mode-/sector-aware Coverage Boundary (`ai_semis` incl.) & paid-data ROI roadmap
 
 ### FedWatch & US Rates (`v2.1`) — [`scripts/monitors/monitor_fedwatch.py`](../scripts/monitors/monitor_fedwatch.py)
 - [`architecture-and-methodology.md`](./specs/fedwatch/architecture-and-methodology.md) — Kalshi FOMC + macro odds (`KXRECSSNBER`, `KXCPIYOY`, `KXCPI`, `KXPAYROLLS`, `KXU3`) + Polymarket reconciliation, Treasury nominal+real curve, NY Fed plumbing, 7 rates regimes + fail-closed DATA UNAVAILABLE, 25-col CSV, SVG & 4 web regexes (6 fields)
