@@ -13,6 +13,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from scripts.common.core_analysis.thresholds import (
+    CRWV_CDS_ACUTE_BP,
+    CRWV_CDS_ELEVATED_BP,
+    ORCL_CDS_ACUTE_BP,
+    ORCL_CDS_WATCH_BP,
+)
 from scripts.common.core_analysis.time_utils import HKT
 from scripts.common.transport.feed_state import render_feed_provenance_markdown
 
@@ -1026,7 +1032,11 @@ def _render_stock_cross_monitor_section(
         orcl_cds = _parse_float(credit.get("orcl_5y_bp", ""))
         hyp_bond = _parse_float(credit.get("hyperscaler_bond_5y_bp", ""))
         if crwv_cds is not None and credit_exp in ("neocloud_crwv", "ai_hyperscaler"):
-            regime = "NORMALIZING (<1,000 bp)" if crwv_cds < 1000 else ("ACUTE STRESS (>1,300 bp)" if crwv_cds > 1300 else "ELEVATED (1,000–1,300 bp)")
+            regime = (
+                "NORMALIZING (<1,000 bp)"
+                if crwv_cds < CRWV_CDS_ELEVATED_BP
+                else ("ACUTE STRESS (>1,300 bp)" if crwv_cds > CRWV_CDS_ACUTE_BP else "ELEVATED (1,000–1,300 bp)")
+            )
             if credit_exp == "neocloud_crwv":
                 bit = f"CRWV 5Y CDS **{crwv_cds:,.1f} bp** [{regime}]{_wow_bp_tag('crwv_5y_bp')}"
                 if crwv_bond is not None:
@@ -1037,7 +1047,11 @@ def _render_stock_cross_monitor_section(
         if orcl_cds is not None:
             o_reg = ""
             if credit_exp == "dc_offtaker":
-                o_reg = " [ACUTE STRESS (>=400 bp)]" if orcl_cds >= 400 else (" [ELEVATED (250–400 bp)]" if orcl_cds >= 250 else " [CONTAINED (<250 bp)]")
+                o_reg = (
+                    " [ACUTE STRESS (>=400 bp)]"
+                    if orcl_cds >= ORCL_CDS_ACUTE_BP
+                    else (" [ELEVATED (250–400 bp)]" if orcl_cds >= ORCL_CDS_WATCH_BP else " [CONTAINED (<250 bp)]")
+                )
             cr_bits.append(f"ORCL 5Y CDS **{orcl_cds:,.1f} bp**{o_reg}{_wow_bp_tag('orcl_5y_bp')}")
         if hyp_bond is not None:
             cr_bits.append(f"Hyperscaler 5Y Bond Avg **{hyp_bond:,.1f} bp**{_col_date_tag('hyperscaler_bond_5y_bp')}")

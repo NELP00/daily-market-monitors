@@ -86,13 +86,16 @@ flowchart TB
 
 ## 3. Loop B — Runtime Data Pipeline & HTTP Retry (`scripts/common/`)
 
-### 3.1 Shared Module & Subpackage Inventory
+### 3.1 Shared Module & Subpackage Inventory *(Single Source of Truth)*
 
-**Layer 0 (`scripts/common/core_analysis/`, 15 modules — pure, provider-neutral; stdlib only except `models.py`):**
+Parity with `scripts/common/**/*.py` is enforced by [`verify_gates.py`](../../scripts/ops/verify_gates.py) (`architecture-and-docs`).
+
+**Layer 0 (`scripts/common/core_analysis/` — pure, provider-neutral; stdlib only except `models.py`):**
 
 | Module | Key Exports / Responsibility |
 | :--- | :--- |
 | [`models.py`](../../scripts/common/core_analysis/models.py) | `FeedState`, `WatchlistItem`, `ReportIndexEntry` *(dep: `pydantic`)* |
+| [`thresholds.py`](../../scripts/common/core_analysis/thresholds.py) | Shared cross-monitor TTL (`CROSS_CONTEXT_MAX_AGE_DAYS`) & rates/credit stress cutoffs (`REAL_10Y`, `US10Y`, `ORCL`/`CRWV` CDS, `HYPERSCALER_BOND`, `CCC` OAS) |
 | [`time_utils.py`](../../scripts/common/core_analysis/time_utils.py) | `HKT` (`UTC+8`), DST-aware `us_market_date` (`America/New_York`/`UTC-5`), `format_hkt_timestamp`, `iso_date_age_days` |
 | [`parsing.py`](../../scripts/common/core_analysis/parsing.py) | `clean_text`, finite-guarded `parse_float`, `safe_median`, `fmt_num` |
 | [`timeseries.py`](../../scripts/common/core_analysis/timeseries.py) | `compute_percentile`, `rms_annualized_vol`, `calendar_delta`, `history_has_recent_values` |
@@ -108,7 +111,7 @@ flowchart TB
 | [`valuation_earnings.py`](../../scripts/common/core_analysis/valuation_earnings.py) | `strip_baseline_straddle_variance`, `compute_post_earnings_asymmetry`, `detect_fy_rollover_step`, `classify_eps_pe_quadrant` |
 | [`vol_signals.py`](../../scripts/common/core_analysis/vol_signals.py) | `DeskAlert`, `detect_post_crush_vrp_healing`, `compute_spot_vol_euphoria`, `compute_vol_divergence_regime`, `resolve_desk_banner_precedence` |
 
-**Layer 1 (`scripts/common/{transport,tauric,adapters,io}/`, 20 modules):**
+**Layer 1 (`scripts/common/{transport,tauric,adapters,io}/` — Tauric limits/endpoints in [`tauric-api-usage-spec.md`](./tauric-api-usage-spec.md)):**
 
 | Module | Key Exports / Responsibility | Dep(s) |
 | :--- | :--- | :--- |
@@ -118,9 +121,9 @@ flowchart TB
 | [`transport/feed_state.py`](../../scripts/common/transport/feed_state.py) | `make_feed_state`, `format_feed_status_badge`, `format_feed_provenance_rows`, `render_feed_provenance_markdown` | `pydantic`, `jinja2` |
 | [`tauric/schemas.py`](../../scripts/common/tauric/schemas.py) | `TauricErrorDetail`, `TauricErrorEnvelope` | `pydantic` |
 | [`tauric/ports.py`](../../scripts/common/tauric/ports.py) | `@runtime_checkable` `TauricRateLimiter`, `TauricResponseCache` | *(stdlib)* |
-| [`tauric/rate_limit.py`](../../scripts/common/tauric/rate_limit.py) | Thread + `flock` limiter (`FileBackedTauricRateLimiter`, `55/62s`) & run stats | *(stdlib)* |
-| [`tauric/cache.py`](../../scripts/common/tauric/cache.py) | Canonical keys, `extract_tauric_error_envelope`, atomic `FileTauricCache` (`1800s` + terminal-404 `retry=="never"`) | `pydantic` |
-| [`tauric/client.py`](../../scripts/common/tauric/client.py) | `TAURIC_MAX_BYTES = 1_500_000`, `TauricRequestConfig`, `TauricClient`, `tauric_http_get`/`post`, `parse_tauric_http_error` | `httpx`, `pydantic` |
+| [`tauric/rate_limit.py`](../../scripts/common/tauric/rate_limit.py) | Thread + `flock` limiter (`FileBackedTauricRateLimiter`) & run stats | *(stdlib)* |
+| [`tauric/cache.py`](../../scripts/common/tauric/cache.py) | Canonical keys, `extract_tauric_error_envelope`, atomic `FileTauricCache` (positive + terminal-404) | `pydantic` |
+| [`tauric/client.py`](../../scripts/common/tauric/client.py) | `TAURIC_MAX_BYTES`, `TauricRequestConfig`, `TauricClient`, `tauric_http_get`/`post`, `parse_tauric_http_error` | `httpx`, `pydantic` |
 | [`tauric/feeds.py`](../../scripts/common/tauric/feeds.py) | `parse_tauric_move_bars`, `fetch_tauric_move_series`, `parse_tauric_credit_ladder`, `fetch_tauric_credit_ladder`, `fetch_tauric_ohlcv_{series,tape}`, `fetch_tauric_options_bundle`, `fetch_tauric_security_enrichment` | `httpx`, `pydantic` |
 | [`adapters/gloom.py`](../../scripts/common/adapters/gloom.py) | `GloomCdsSnapshot` → `CdsObservation` | `pydantic` |
 | [`adapters/kalshi.py`](../../scripts/common/adapters/kalshi.py) | `fetch_kalshi_open_markets`, `parse_recession_odds`, `parse_macro_distribution`, `fetch_kalshi_macro_expectations` (`KXRECSSNBER`, `KXCPIYOY`, `KXCPI`, `KXPAYROLLS`, `KXU3`) | *(stdlib)* |
@@ -143,7 +146,7 @@ flowchart TB
 - **Concurrency:** Independent hosts run via `collect_feeds_parallel` / `run_parallel` (deterministic key order; isolated per-worker `feed_states`). Rate-sensitive hosts stay serial (`Finviz`, `SEC EDGAR` 10 req/s, `Gloom Data` `pace_sec=0.25`).
 - **Short-circuit & cache:** `is_http_auth_or_blocked` stops Finviz loops on `401`/`403`. `monitor_stock.py` caches peer/ETF snapshots atomically in `/tmp/dmm_stock_cache_<date>.json` (`_DAILY_CACHE_LOCK` + `os.replace`).
 - **Retry:** `_is_retryable_httpx_exc` retries `TimeoutException`, `TransportError`, and HTTP `{408, 429, 500, 502, 503, 504}` up to **3 attempts** with `wait_exponential_jitter(initial=0.5, max=4.0)` (`wait_none()` if `wait_max <= 0`). `400`/`401`/`403`/`404`, other 4xx, `max_bytes` `ValueError`, and parse errors fail on attempt 1.
-- **Byte caps:** `read_bounded` streams `iter_bytes()`, raising `ValueError` once `total > max_bytes` (`TAURIC_MAX_BYTES = 1_500_000`; SEC EDGAR debt JSON `4_000_000`).
+- **Byte caps:** `read_bounded` streams `iter_bytes()`, raising `ValueError` once `total > max_bytes` (`TAURIC_MAX_BYTES` per [`tauric-api-usage-spec.md`](./tauric-api-usage-spec.md) §1; SEC EDGAR debt JSON `4_000_000`).
 - **FINRA TRACE:** `fetch_finra_bond_spreads` scopes a `with httpx.Client(..., timeout=30.0)` so the seed `GET` captures `XSRF-TOKEN` despite HTTP `400`, then sends `trace_post` calls with `X-XSRF-TOKEN` + `raise_for_status()`.
 
 ### 3.3 Error Classification & Provenance
@@ -188,7 +191,7 @@ Runs on every `pull_request` and `main` push (ignoring `data/**`, `playbooks/**`
 1. `uv sync --frozen`
 2. `uv run python -m py_compile scripts/monitors/*.py scripts/monitors/*/*.py scripts/common/*.py scripts/common/*/*.py scripts/ops/*.py`
 3. `uv run ruff check scripts tests` (`select = ["E4", "E7", "E9", "F", "I", "B"]`, `line-length = 120`, `E402` allowed on `sys.path`-guarded entrypoints)
-4. `uv run mypy scripts/common scripts/ops` *(50 source files; `check_untyped_defs = true`, `warn_unused_ignores = true`; `scripts/monitors/` deferred)*
+4. `uv run mypy scripts/common scripts/ops` *(shared/ops modules; `check_untyped_defs = true`, `warn_unused_ignores = true`; `scripts/monitors/` deferred)*
 5. `uv run pytest -v`
 6. `python3 scripts/ops/verify_gates.py` *(stock `python3`)*
 7. `node --check web/server.js && node --check web/app.js && node tests/web/check_summary_contract.js && node tests/web/test_portfolio_reconciliation.js`
@@ -208,7 +211,7 @@ Uniform `GateSpec(name, check)` entries over `GateContext(root, strict_reports)`
 | `skills-catalog` | Valid `.agents/skills/*/SKILL.md` frontmatter, listed in `AGENTS.md` + `README.md`, no dangling skill refs. | `parse_frontmatter` |
 | `brief-hubs` | Every `web/server.js` `hubDefs` ID ∈ `data/reports/*.md` ∪ `MACRO_MONITORS[].id` ∪ `data/watchlist.json`. | Regex + JSON check |
 | `agents-md` | Backtick repo paths in `AGENTS.md` exist; every Section 4 command runs in `ci.yml`. | Path + substring check |
-| `architecture-and-docs` | L0 purity & provider-neutrality (`INV-CA-9`), L1 inward-only (`INV-CA-1`), exhaustive `scripts/common/` layout (`INV-CA-10`), `docs/**/*.md` relative links (excl. fenced code), monitor → `docs/specs/<slug>/`, `docs/README.md` indexing, `DAG_WAVES` ↔ §2.1 parity, no stale stdlib-only claims in `docs/specs/`. | `ast.parse`/`literal_eval` + regexes |
+| `architecture-and-docs` | L0 purity & provider-neutrality (`INV-CA-9`), L1 inward-only (`INV-CA-1`), exhaustive `scripts/common/` layout (`INV-CA-10`), `docs/**/*.md` relative links (excl. fenced code) + no `#L...` line anchors, monitor → `docs/specs/<slug>/`, `docs/README.md` indexing, `DAG_WAVES` ↔ §2.1 parity, `scripts/common/` ↔ §3.1 parity, CSV schema & `csv_map` parity, `web/app.js` ↔ Python label parity, no stale stdlib-only claims in `docs/specs/`. | `ast.parse`/`literal_eval` + regexes |
 
 ### 4.3 Dependency Governance & Loop C Invariants
 
@@ -248,4 +251,4 @@ Uniform `GateSpec(name, check)` entries over `GateContext(root, strict_reports)`
 | `INV-RT-6` | `test_format_and_render_feed_provenance_markdown`, `test_svg_and_gpu_rent_jinja2_templates` ([`test_common.py`](../../tests/python/test_common.py)) |
 | `INV-CI-1..4` | `uv sync --frozen` ([`ci.yml`](../../.github/workflows/ci.yml)), `gate_dependency_policy` + `test_dependency_policy_gate` ([`test_verify_gates.py`](../../tests/python/test_verify_gates.py)) |
 | `INV-CI-5` | `gate_agents_md` + `test_agents_md_gate_flags_missing_path_and_command_not_in_ci` ([`test_verify_gates.py`](../../tests/python/test_verify_gates.py)) |
-| `INV-CA-1..10` | `gate_architecture_and_docs` + `test_architecture_and_docs_gate`, `test_layer0_provider_tokens_extra_imports_and_unclassified_module`, `test_gates_uniform_spec_and_run_clean` ([`test_verify_gates.py`](../../tests/python/test_verify_gates.py)) + [`test_layer0_parity.py`](../../tests/python/test_layer0_parity.py) + `tests/python/test_core_analysis_*.py` + [`test_kalshi_adapter.py`](../../tests/python/test_kalshi_adapter.py) + `test_common.py` (`test_time_utils_dst_and_age`, `test_parsing_helpers`, `test_analytics_helpers`, `test_publish_report_fresh_update_and_corrupt_recovery`, `test_run_stocks_watchlist_helpers`, `test_protocols_and_hysteresis_replay`, `test_concurrency_collect_feeds_parallel`, `test_tauric_client_dip_injection`, `test_rss_finviz_csv_snapshot_and_monitor_io`, `test_dag_custom_stage_ocp_and_github_issue_tracker`) |
+| `INV-CA-1..10` | `gate_architecture_and_docs` + `test_architecture_and_docs_gate`, `test_line_anchor_and_common_inventory_parity_gate`, `test_csv_schema_and_web_label_parity_gate`, `test_layer0_provider_tokens_extra_imports_and_unclassified_module`, `test_gates_uniform_spec_and_run_clean` ([`test_verify_gates.py`](../../tests/python/test_verify_gates.py)) + [`test_layer0_parity.py`](../../tests/python/test_layer0_parity.py) + `tests/python/test_core_analysis_*.py` + [`test_kalshi_adapter.py`](../../tests/python/test_kalshi_adapter.py) + `test_common.py` (`test_time_utils_dst_and_age`, `test_parsing_helpers`, `test_analytics_helpers`, `test_publish_report_fresh_update_and_corrupt_recovery`, `test_run_stocks_watchlist_helpers`, `test_protocols_and_hysteresis_replay`, `test_concurrency_collect_feeds_parallel`, `test_tauric_client_dip_injection`, `test_rss_finviz_csv_snapshot_and_monitor_io`, `test_dag_custom_stage_ocp_and_github_issue_tracker`) |

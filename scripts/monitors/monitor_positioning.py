@@ -79,6 +79,13 @@ from scripts.common.core_analysis.positioning_diagnostics import (
     build_healing_checklist,
     decompose_scorecard_pillars,
 )
+from scripts.common.core_analysis.thresholds import (
+    CCC_OAS_DISTRESSED_BP,
+    CROSS_CONTEXT_MAX_AGE_DAYS,
+    CRWV_CDS_WATCH_BP,
+    ORCL_CDS_WATCH_BP,
+    REAL_10Y_STRESS_PCT,
+)
 from scripts.common.core_analysis.time_utils import HKT, iso_date_age_days
 from scripts.common.core_analysis.time_utils import us_market_date as _common_us_market_date
 from scripts.common.core_analysis.timeseries import compute_percentile as _common_compute_percentile
@@ -120,7 +127,6 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 TAURIC_API_KEY = os.getenv("TAURIC_API_KEY", "").strip()
-CROSS_CONTEXT_MAX_AGE_DAYS = 7
 COT_MAX_AGE_DAYS = 14
 
 TAURIC_OHLCV_TICKERS: tuple[str, ...] = ("SPY", "QQQ", "IWM", "TLT", "DBMF", "SMH", "MTUM", "RSP", "IGV")
@@ -3184,16 +3190,16 @@ def build_pm_positioning_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
     )
     sc = 0
     if (
-        (r10 is not None and r10 >= 2.50)
+        (r10 is not None and r10 >= REAL_10Y_STRESS_PCT)
         or move_elev
         or (move_spot is None and vxtlt_elev)
         or rp_stress
     ):
         sc -= 1
     if (
-        (orcl is not None and orcl >= 250.0)
-        or (crwv is not None and crwv >= 800.0)
-        or (ccc_oas is not None and ccc_oas >= 1000.0)
+        (orcl is not None and orcl >= ORCL_CDS_WATCH_BP)
+        or (crwv is not None and crwv >= CRWV_CDS_WATCH_BP)
+        or (ccc_oas is not None and ccc_oas >= CCC_OAS_DISTRESSED_BP)
     ):
         sc -= 1
     if relv is not None and relv < 0.65:

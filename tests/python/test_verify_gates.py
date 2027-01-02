@@ -347,6 +347,98 @@ class TestVerifyGates(unittest.TestCase):
         msgs = " | ".join(m for _, m in vg.gate_architecture_and_docs(root))
         self.assertIn("missing `### 2.1` DAG wave section", msgs)
 
+    def test_line_anchor_and_common_inventory_parity_gate(self):
+        root = self._root({})
+        core_dir = root / "scripts" / "common" / "core_analysis"
+        arch_dir = root / "docs" / "architecture"
+        core_dir.mkdir(parents=True)
+        arch_dir.mkdir(parents=True)
+        (root / "scripts" / "common" / "__init__.py").write_text('"""pkg"""\n')
+        (core_dir / "__init__.py").write_text('"""core"""\n')
+        (core_dir / "parsing.py").write_text("X = 1\n")
+        spec_md = arch_dir / "workflow-loops-and-architecture-spec.md"
+        (root / "docs" / "README.md").write_text("[wf](./architecture/workflow-loops-and-architecture-spec.md)\n")
+
+        spec_md.write_text(
+            "# Spec\n\n"
+            "### 3.1 Inventory\n"
+            "| [`parsing.py`](../../scripts/common/core_analysis/parsing.py) | ok |\n\n"
+            "### 3.2 Next\n"
+        )
+        self.assertEqual(vg.gate_architecture_and_docs(root), [])
+
+        # Undocumented module + stale reference + brittle #L line anchor
+        (core_dir / "new_mod.py").write_text("Y = 2\n")
+        spec_md.write_text(
+            "# Spec\n\n"
+            "See [parsing](../../scripts/common/core_analysis/parsing.py#L1-L2)\n\n"
+            "### 3.1 Inventory\n"
+            "| [`parsing.py`](../../scripts/common/core_analysis/parsing.py) | ok |\n"
+            "| [`gone.py`](../../scripts/common/core_analysis/gone.py) | stale |\n\n"
+            "### 3.2 Next\n"
+        )
+        msgs = " | ".join(m for _, m in vg.gate_architecture_and_docs(root))
+        self.assertIn("brittle line anchor `../../scripts/common/core_analysis/parsing.py#L1-L2`", msgs)
+        self.assertIn("scripts/common/core_analysis/new_mod.py: missing from", msgs)
+        self.assertIn("stale module reference `scripts/common/core_analysis/gone.py`", msgs)
+
+    def test_csv_schema_and_web_label_parity_gate(self):
+        root = self._root({})
+        mon_dir = root / "scripts" / "monitors"
+        spec_fw = root / "docs" / "specs" / "fedwatch"
+        spec_stk = root / "docs" / "specs" / "stock"
+        mon_dir.mkdir(parents=True)
+        spec_fw.mkdir(parents=True)
+        spec_stk.mkdir(parents=True)
+        (root / "docs" / "README.md").write_text(
+            "[fw](./specs/fedwatch/architecture-and-methodology.md)\n"
+            "[stk](./specs/stock/architecture-provenance.md)\n"
+        )
+
+        (mon_dir / "monitor_fedwatch.py").write_text(
+            'HISTORY_COLUMNS = ["date", "us10y", "real_10y"]\n'
+            'REGIME = "REAL-RATE SHOCK (5%+ UST)"\n'
+        )
+        (mon_dir / "monitor_stock.py").write_text(
+            'STOCK_HISTORY_COLUMNS = ["date", "ticker"]\n'
+            'DIRECTIVE = "NO NEW ADDS"\n'
+            "def load_cross_monitor_context():\n"
+            '    csv_map = {"fedwatch": ("fedwatch-history.csv", (), ("us10y", "real_10y"))}\n'
+            "    return csv_map\n"
+        )
+        (spec_fw / "architecture-and-methodology.md").write_text("`fedwatch-history.csv`: 3 columns\n")
+        (spec_stk / "architecture-provenance.md").write_text("`stocks-history.csv`, 2 Columns\n")
+        (root / "web" / "app.js").write_text(
+            "else if (m.id === 'fedwatch') {\n"
+            "  const isShock = regime.includes('SHOCK');\n"
+            "}\n\ncard.innerHTML = '';\n"
+            "const fwTight = /REAL-RATE SHOCK/i.test(fwRegime);\n"
+            "if (sd.toUpperCase().includes('NO NEW ADDS')) {}\n"
+        )
+        self.assertEqual(vg.gate_architecture_and_docs(root), [])
+
+        # Drift: doc col count mismatch, invalid downstream col in csv_map, and missing web labels (card + compliance)
+        (spec_fw / "architecture-and-methodology.md").write_text("`fedwatch-history.csv`: 99 columns\n")
+        (mon_dir / "monitor_stock.py").write_text(
+            'STOCK_HISTORY_COLUMNS = ["date", "ticker"]\n'
+            "def load_cross_monitor_context():\n"
+            '    csv_map = {"fedwatch": ("fedwatch-history.csv", (), ("us10y", "nonexistent_col"))}\n'
+            "    return csv_map\n"
+        )
+        (root / "web" / "app.js").write_text(
+            "else if (m.id === 'fedwatch') {\n"
+            "  const isBad = regime.includes('GHOST_PILL');\n"
+            "}\n\ncard.innerHTML = '';\n"
+            "const fwTight = /REAL-RATE SHOCK|TYPO REGIME/i.test(fwRegime);\n"
+            "if (sd.toUpperCase().includes('NO NEW ADDS')) {}\n"
+        )
+        msgs = " | ".join(m for _, m in vg.gate_architecture_and_docs(root))
+        self.assertIn("`fedwatch-history.csv` column count drift (doc=99 != monitor_fedwatch.py HISTORY_COLUMNS=3)", msgs)
+        self.assertIn("column `nonexistent_col` not in producer schema `fedwatch-history.csv`", msgs)
+        self.assertIn("web/app.js label parity: `GHOST_PILL` not emitted by scripts/monitors/monitor_fedwatch.py", msgs)
+        self.assertIn("web/app.js label parity: `TYPO REGIME` not emitted by scripts/monitors/monitor_fedwatch.py", msgs)
+        self.assertIn("web/app.js label parity: `NO NEW ADDS` not emitted by scripts/monitors/monitor_stock.py", msgs)
+
     def test_repo_workflows_pass_against_real_tree(self):
         root = Path(__file__).resolve().parents[2]
         self.assertEqual(vg.gate_workflows(root), [])

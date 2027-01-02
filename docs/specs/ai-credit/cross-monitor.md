@@ -18,17 +18,7 @@ Execution order and daily schedule are governed solely by [`workflow-loops-and-a
 - **`monitor_fedwatch.py` (next-day feedback):** Reads `stress_regime`, `transmission_stage`, `orcl_5y_bp`, `crwv_5y_bp`, `hyperscaler_bond_5y_bp`, `tauric_ccc_oas_bp` (`<= 7d`).
 - **`monitor_positioning.py`:** Reads `date`, `orcl_5y_bp`, `crwv_5y_bp`, `ford_5y_bp` on latest non-empty CDS row.
 - **`monitor_stock.py`:** Reads `date`, `crwv_5y_bp`, `orcl_5y_bp`, `ford_5y_bp`, `stress_regime`, `transmission_stage`, `desk_directive`, plus T-1 fallback `crwv_bond_5y_bp` and `hyperscaler_bond_5y_bp`.
-- **`web/server.js` (`extractSummaryMetrics`, 7 regexes → 9 fields; CI requires `regime`, `orclCds`, `crwvCds`):**
-
-```text
-regime              /\*\*Stress Regime:\s*`([^`]+)`\*\*/
-orclCds, orclWow    /\|\s*\*\*Oracle\s*\(`ORCL`\)\*\*\s*\|\s*\*\*([\d.,]+\s*bp)\*\*\|?[^|]*\|[^|]*\|\s*\*\*([+-]?[\d.,]+\s*bp|—)\*\*/
-crwvCds, crwvWow    /\|\s*\*\*CoreWeave\s*\(`CRWV`\)\*\*\s*\|\s*\*\*([\d.,]+\s*bp)\*\*\|?[^|]*\|[^|]*\|\s*\*\*([+-]?[\d.,]+\s*bp|—)\*\*/
-creditScore         /\*\*Credit Scorecard:\s*`([+-]?\d+)`/
-deskDirective       /PM Directive:\s*`([^`]+)`/
-orclFordPrem        /`ORCL\s*[−-]\s*Ford`\s*\*\*([+-]?[\d.,]+\s*bp)\*\*/
-crwvBondPx          /\|\s*\*\*CoreWeave\*\*\s*\(`CRWV`\)\s*\|[^|]+\|[^|]+\|\s*([\d.]+)\s*\|/
-```
+- **`web/server.js` (`extractSummaryMetrics`, regex SSoT; enforced by [`check_summary_contract.js`](../../../tests/web/check_summary_contract.js)):** Producer Markdown must emit `**Stress Regime: \`<LABEL>\`**` *(CI-required)*, `Oracle (\`ORCL\`)` and `CoreWeave (\`CRWV\`)` 5Y CDS + 1W Δ table rows *(CI-required)*, `**Credit Scorecard: \`<±N>\`**`, `PM Directive: \`<LABEL>\``, `` `ORCL − Ford` **<±N bp>** ``, and the `CoreWeave (\`CRWV\`)` cash bond price row (`9` extracted fields).
 
 ## 4. Invariants & Test Traceability (`test_monitor_ai_credit.py`)
 

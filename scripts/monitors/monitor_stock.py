@@ -40,6 +40,16 @@ from scripts.common.core_analysis.hysteresis import HysteresisPolicy, replay_hys
 from scripts.common.core_analysis.ohlcv import compute_ohlcv_core
 from scripts.common.core_analysis.parsing import parse_float as _common_parse_float
 from scripts.common.core_analysis.parsing import safe_median
+from scripts.common.core_analysis.thresholds import (
+    CROSS_CONTEXT_MAX_AGE_DAYS,
+    CRWV_CDS_ACUTE_BP,
+    CRWV_CDS_ELEVATED_BP,
+    HYPERSCALER_BOND_CONTAGION_BP,
+    ORCL_CDS_ACUTE_BP,
+    ORCL_CDS_WATCH_BP,
+    REAL_10Y_STRESS_PCT,
+    US10Y_SQUEEZE_PCT,
+)
 from scripts.common.core_analysis.time_utils import HKT, iso_date_age_days, us_market_date
 from scripts.common.core_analysis.timeseries import compute_percentile
 from scripts.common.core_analysis.valuation_earnings import (
@@ -138,7 +148,6 @@ SEC_CIK = normalize_sec_cik(os.getenv("SEC_CIK", "0001513845"))
 LOOKBACK_HOURS = int(os.getenv("NEWS_LOOKBACK_HOURS", "36"))
 FINNHUB_API_KEY = os.getenv("FINNHUB_API_KEY", "").strip()
 TAURIC_API_KEY = os.getenv("TAURIC_API_KEY", "").strip()
-CROSS_CONTEXT_MAX_AGE_DAYS = 7
 
 DEFAULT_TICKER_PROFILE: dict[str, Any] = {
     "theme": "us_equity",
@@ -2757,21 +2766,21 @@ def evaluate_stock_scorecard(
             has_any_signal = True
         rate_sens = eff_profile.get("rate_sensitivity", "real_10y")
         if rate_sens == "nominal_10y_mortgage" and (
-            (us10y is not None and us10y >= 4.75)
-            or (real10 is not None and real10 >= 2.50)
+            (us10y is not None and us10y >= US10Y_SQUEEZE_PCT)
+            or (real10 is not None and real10 >= REAL_10Y_STRESS_PCT)
             or shock_reg
         ):
             score -= 2
             s7_deducted += 2
             cap_half = True
-            if us10y is not None and us10y >= 4.75:
+            if us10y is not None and us10y >= US10Y_SQUEEZE_PCT:
                 reason_s = f"10Y UST {us10y:.2f}%"
-            elif real10 is not None and real10 >= 2.50:
+            elif real10 is not None and real10 >= REAL_10Y_STRESS_PCT:
                 reason_s = f"10Y Real {real10:.2f}%"
             else:
                 reason_s = str(fw.get("regime") or fw_reg)
             risk_flags.append(f"**REFI FREEZE HEADWIND (`{reason_s}`) — half-weight cap**")
-        elif rate_sens == "real_10y" and real10 is not None and real10 >= 2.50:
+        elif rate_sens == "real_10y" and real10 is not None and real10 >= REAL_10Y_STRESS_PCT:
             score -= 1
             s7_deducted += 1
             risk_flags.append(f"**REAL-RATE HEADWIND (`10Y Real {real10:.2f}%`)**")
@@ -2788,10 +2797,10 @@ def evaluate_stock_scorecard(
         cred_ded = 0
         if credit_exp == "neocloud_crwv":
             crwv_cds = _parse_float(credit.get("crwv_5y_bp", ""))
-            if crwv_cds is not None and crwv_cds >= 1300.0:
+            if crwv_cds is not None and crwv_cds >= CRWV_CDS_ACUTE_BP:
                 cred_ded = max(cred_ded, 2)
                 risk_flags.append(f"**NEOCLOUD CREDIT ACUTE STRESS (`CRWV CDS {crwv_cds:,.0f} bp`)**")
-            elif crwv_cds is not None and crwv_cds >= 1000.0:
+            elif crwv_cds is not None and crwv_cds >= CRWV_CDS_ELEVATED_BP:
                 cred_ded = max(cred_ded, 1)
                 risk_flags.append(f"**NEOCLOUD CREDIT OVERHANG (`CRWV CDS {crwv_cds:,.0f} bp`)**")
             if "CAUTIOUS / NO NEW NEOCLOUD ADDS" in c_dir:
@@ -2799,15 +2808,15 @@ def evaluate_stock_scorecard(
                 risk_flags.append("**CREDIT DIRECTIVE: `CAUTIOUS / NO NEW NEOCLOUD ADDS`**")
         elif credit_exp == "dc_offtaker":
             orcl_cds = _parse_float(credit.get("orcl_5y_bp", ""))
-            if orcl_cds is not None and orcl_cds >= 400.0:
+            if orcl_cds is not None and orcl_cds >= ORCL_CDS_ACUTE_BP:
                 cred_ded = max(cred_ded, 2)
                 risk_flags.append(f"**OFFTAKER CREDIT ACUTE STRESS (`ORCL CDS {orcl_cds:,.0f} bp`)**")
-            elif orcl_cds is not None and orcl_cds >= 250.0:
+            elif orcl_cds is not None and orcl_cds >= ORCL_CDS_WATCH_BP:
                 cred_ded = max(cred_ded, 1)
                 risk_flags.append(f"**OFFTAKER CREDIT OVERHANG (`ORCL CDS {orcl_cds:,.0f} bp`)**")
 
         if credit_exp != "none" and (
-            (hyp5 is not None and hyp5 >= 85.0)
+            (hyp5 is not None and hyp5 >= HYPERSCALER_BOND_CONTAGION_BP)
             or "SYSTEMIC HYPERSCALER CONTAGION" in trans_stage
             or st_reg == "HYPERSCALER CONTAGION"
             or "DEFENSIVE / CUT" in c_dir

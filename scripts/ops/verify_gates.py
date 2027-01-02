@@ -39,6 +39,12 @@ DAG_SPEC_SECTION_RE = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 DAG_SPEC_ROW_RE = re.compile(r"^\|\s*\*\*W(\d+)\*\*[^|]*\|\s*`([a-z0-9\-]+)`\s*\|", re.MULTILINE)
+LINE_ANCHOR_RE = re.compile(r"#L\d+(?:-L\d+)?$")
+COMMON_SPEC_SECTION_RE = re.compile(
+    r"^###\s+3\.1\b[^\n]*\n(.*?)(?=^#{2,3}\s+|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+COMMON_SPEC_LINK_RE = re.compile(r"\]\(\.\./\.\./scripts/common/([a-z0-9_]+/[a-z0-9_]+\.py)\)")
 
 DIST_TO_IMPORT = {
     "beautifulsoup4": "bs4",
@@ -572,6 +578,14 @@ def _check_docs_integrity(root: Path) -> list[Finding]:
         for raw_href, resolved in _iter_relative_md_links(md_file):
             if not resolved.exists():
                 findings.append((FAIL, f"{md_file.relative_to(root)}: broken relative link `{raw_href}`"))
+            elif LINE_ANCHOR_RE.search(raw_href):
+                findings.append(
+                    (
+                        FAIL,
+                        f"{md_file.relative_to(root)}: brittle line anchor `{raw_href}` "
+                        "(link to file or symbol name instead)",
+                    )
+                )
 
     for script in monitor_scripts(root):
         slug = script.stem.removeprefix("monitor_").replace("_", "-")
@@ -693,9 +707,263 @@ def _check_dag_spec_parity(root: Path) -> list[Finding]:
     return []
 
 
+CSV_SCHEMA_REGISTRY: tuple[tuple[str, str, str, str], ...] = (
+    ("monitor_gpu_rent.py", "HISTORY_COLUMNS", "gpu-rent-history.csv", "docs/specs/gpu-rent/architecture-and-methodology.md"),
+    ("monitor_gpu_rent.py", "MARKET_INDEX_COLUMNS", "gpu-market-index.csv", "docs/specs/gpu-rent/architecture-and-methodology.md"),
+    ("monitor_fedwatch.py", "HISTORY_COLUMNS", "fedwatch-history.csv", "docs/specs/fedwatch/architecture-and-methodology.md"),
+    ("monitor_ai_credit.py", "HISTORY_FIELDS", "ai-credit-history.csv", "docs/specs/ai-credit/architecture-provenance.md"),
+    ("monitor_positioning.py", "HISTORY_COLUMNS", "positioning-history.csv", "docs/specs/positioning/architecture-provenance.md"),
+    ("monitor_cybersecurity.py", "HISTORY_COLUMNS", "cybersecurity-history.csv", "docs/specs/cybersecurity/architecture-and-methodology.md"),
+    ("monitor_cybersecurity.py", "COMPS_HISTORY_COLUMNS", "cybersecurity-comps-history.csv", "docs/specs/cybersecurity/architecture-and-methodology.md"),
+    ("cybersecurity/threats.py", "RANSOM_CACHE_COLUMNS", "cybersecurity-ransomware-monthly.csv", "docs/specs/cybersecurity/architecture-and-methodology.md"),
+    ("monitor_stock.py", "STOCK_HISTORY_COLUMNS", "stocks-history.csv", "docs/specs/stock/architecture-provenance.md"),
+)
+
+
+def _extract_top_level_str_seq(py_path: Path, symbol: str) -> tuple[tuple[str, ...] | None, str | None]:
+    try:
+        tree = ast.parse(_read(py_path), filename=str(py_path))
+    except SyntaxError as exc:
+        return None, f"{py_path.name}: syntax error while parsing {symbol} ({exc.msg})"
+
+    raw_node: ast.AST | None = None
+    for node in tree.body:
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == symbol:
+            raw_node = node.value
+            break
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == symbol for t in node.targets):
+            raw_node = node.value
+            break
+
+    if raw_node is None:
+        return None, f"{py_path.name}: missing module-level {symbol}"
+
+    try:
+        val = ast.literal_eval(raw_node)
+    except (ValueError, TypeError) as exc:
+        return None, f"{py_path.name}: {symbol} must be a literal string sequence ({exc})"
+
+    if not isinstance(val, (list, tuple)) or not val or any(not isinstance(c, str) or not c for c in val):
+        return None, f"{py_path.name}: {symbol} must be a non-empty sequence of strings"
+    return tuple(val), None
+
+
+def _check_common_inventory_parity(root: Path) -> list[Finding]:
+    common_dir = root / "scripts" / "common"
+    spec_md = root / "docs" / "architecture" / "workflow-loops-and-architecture-spec.md"
+    if not common_dir.exists() or not spec_md.exists():
+        return []
+
+    actual: set[str] = set()
+    for mod_path in sorted(common_dir.rglob("*.py")):
+        rel = mod_path.relative_to(common_dir)
+        if "__pycache__" in rel.parts or mod_path.name == "__init__.py":
+            continue
+        actual.add(rel.as_posix())
+    if not actual:
+        return []
+
+    match = COMMON_SPEC_SECTION_RE.search(_read(spec_md))
+    if not match:
+        return [(FAIL, "docs/architecture/workflow-loops-and-architecture-spec.md: missing `### 3.1` module inventory")]
+
+    documented = set(COMMON_SPEC_LINK_RE.findall(FENCED_CODE_RE.sub("", match.group(1))))
+    findings: list[Finding] = []
+    for mod in sorted(actual - documented):
+        findings.append(
+            (
+                FAIL,
+                f"scripts/common/{mod}: missing from workflow-loops-and-architecture-spec.md §3.1 inventory",
+            )
+        )
+    for mod in sorted(documented - actual):
+        findings.append(
+            (
+                FAIL,
+                f"workflow-loops-and-architecture-spec.md §3.1: stale module reference `scripts/common/{mod}`",
+            )
+        )
+    return findings
+
+
+def _check_csv_schema_parity(root: Path) -> list[Finding]:
+    findings: list[Finding] = []
+    producers: dict[str, set[str]] = {}
+    monitors_dir = root / "scripts" / "monitors"
+
+    for script_name, const_name, csv_name, spec_rel in CSV_SCHEMA_REGISTRY:
+        script_path = monitors_dir / script_name
+        if not script_path.exists():
+            continue
+        cols, err = _extract_top_level_str_seq(script_path, const_name)
+        if err:
+            findings.append((FAIL, err))
+            continue
+        assert cols is not None
+        producers[csv_name] = set(cols)
+
+        spec_path = root / spec_rel
+        if not spec_path.exists():
+            continue
+        spec_text = _read(spec_path)
+        count_found: int | None = None
+        for line in spec_text.splitlines():
+            if csv_name not in line and const_name not in line:
+                continue
+            m = re.search(r"\b(\d+)[\s-]*(?:col(?:umn)?s?)\b", line, re.IGNORECASE)
+            if m:
+                count_found = int(m.group(1))
+                break
+        if count_found is None:
+            findings.append(
+                (FAIL, f"{spec_rel}: missing column count for `{csv_name}` (`{const_name}` has {len(cols)} cols)")
+            )
+        elif count_found != len(cols):
+            findings.append(
+                (
+                    FAIL,
+                    f"{spec_rel}: `{csv_name}` column count drift (doc={count_found} != {script_name} {const_name}={len(cols)})",
+                )
+            )
+
+    # Verify monitor_stock.py load_cross_monitor_context csv_map columns exist in upstream producer schemas
+    stock_py = monitors_dir / "monitor_stock.py"
+    if stock_py.exists() and producers:
+        try:
+            tree = ast.parse(_read(stock_py), filename=str(stock_py))
+        except SyntaxError:
+            tree = None
+        if tree is not None:
+            for fn in tree.body:
+                if isinstance(fn, ast.FunctionDef) and fn.name == "load_cross_monitor_context":
+                    for stmt in ast.walk(fn):
+                        val_node: ast.AST | None = None
+                        if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.target.id == "csv_map":
+                            val_node = stmt.value
+                        elif isinstance(stmt, ast.Assign) and any(
+                            isinstance(t, ast.Name) and t.id == "csv_map" for t in stmt.targets
+                        ):
+                            val_node = stmt.value
+                        if val_node is None:
+                            continue
+                        try:
+                            csv_map = ast.literal_eval(val_node)
+                        except (ValueError, TypeError):
+                            continue
+                        if isinstance(csv_map, dict):
+                            for link_name, entry in csv_map.items():
+                                if not isinstance(entry, tuple) or len(entry) != 3:
+                                    continue
+                                fname, fb_cols, wow_cols = entry
+                                if fname not in producers:
+                                    continue
+                                for col in (*fb_cols, *wow_cols):
+                                    if col not in producers[fname]:
+                                        findings.append(
+                                            (
+                                                FAIL,
+                                                f"monitor_stock.py csv_map[{link_name!r}]: column `{col}` "
+                                                f"not in producer schema `{fname}`",
+                                            )
+                                        )
+    return findings
+
+
+def _check_web_label_parity(root: Path) -> list[Finding]:
+    app_js_path = root / "web" / "app.js"
+    monitors_dir = root / "scripts" / "monitors"
+    if not app_js_path.exists() or not monitors_dir.exists():
+        return []
+
+    app_js = _read(app_js_path)
+    var_to_mon = {
+        "fwRegime": "fedwatch",
+        "credDir": "ai_credit",
+        "transStage": "ai_credit",
+        "stressReg": "ai_credit",
+        "cyberCall": "cybersecurity",
+    }
+    tokens_by_mon: dict[str, set[str]] = {
+        m: set() for m in ("positioning", "fedwatch", "gpu_rent", "ai_credit", "cybersecurity", "stock")
+    }
+
+    for match in re.finditer(r"/((?:\\/|[^/\n])+)/[a-z]*\.test\((\w+)\)", app_js):
+        pat, var = match.group(1), match.group(2)
+        if var in var_to_mon:
+            for raw_tok in pat.split("|"):
+                tok = raw_tok.replace(r"\/", "/").strip()
+                if tok and not re.search(r"[\\^$*+?()\[\]{}]", tok):
+                    tokens_by_mon[var_to_mon[var]].add(tok)
+
+    pos_block = re.search(r"if\s*\(posDir\)\s*\{(.*?)const\s+fwMon", app_js, re.DOTALL)
+    if pos_block:
+        for tok in re.findall(r"up\.includes\(['\"]([^'\"]+)['\"]\)", pos_block.group(1)):
+            tokens_by_mon["positioning"].add(tok)
+
+    for tok in re.findall(r"\bsd(?:\.toUpperCase\(\))?\.includes\(['\"]([^'\"]+)['\"]\)", app_js):
+        tokens_by_mon["stock"].add(tok)
+
+    gpu_match = re.search(r"Collateral Regime:\\s\*`([A-Z _-]+)", app_js)
+    if gpu_match:
+        tokens_by_mon["gpu_rent"].add(gpu_match.group(1))
+
+    # Dashboard card regime-pill matchers (`else if (m.id === '<id>') { ... }`)
+    card_id_to_mon = {
+        "fedwatch": "fedwatch",
+        "ai-credit": "ai_credit",
+        "positioning": "positioning",
+        "cybersecurity": "cybersecurity",
+    }
+    for cid, mon_key in card_id_to_mon.items():
+        block_m = re.search(
+            rf"m\.id\s*===\s*['\"]{re.escape(cid)}['\"]\)\s*\{{(.*?)(?=\}}\s*else\s+if\s*\(m\.id\s*===|\n\s*\}}\n\n\s*card\.innerHTML|\Z)",
+            app_js,
+            re.DOTALL,
+        )
+        if not block_m:
+            continue
+        blk = block_m.group(1)
+        for tok in re.findall(r"regime\s*===\s*['\"]([^'\"]+)['\"]", blk):
+            tokens_by_mon[mon_key].add(tok)
+        for tok in re.findall(r"regime\.includes\(['\"]([^'\"]+)['\"]\)", blk):
+            tokens_by_mon[mon_key].add(tok)
+        for tok in re.findall(r"\.replace\(['\"]([^'\"]+)['\"]\s*,", blk):
+            tokens_by_mon[mon_key].add(tok)
+
+    findings: list[Finding] = []
+    tpl_dir = root / "scripts" / "templates"
+    for mon, tokens in sorted(tokens_by_mon.items()):
+        script_path = monitors_dir / f"monitor_{mon}.py"
+        if not tokens or not script_path.exists():
+            continue
+        parts = [_read(script_path)]
+        sub_dir = monitors_dir / mon
+        if sub_dir.is_dir():
+            parts.extend(_read(p) for p in sorted(sub_dir.glob("*.py")))
+        if tpl_dir.is_dir():
+            parts.extend(_read(t) for t in sorted(tpl_dir.glob(f"{mon}*.j2")))
+        bundle = "\n".join(parts).upper()
+        for tok in sorted(tokens):
+            if tok.upper() not in bundle:
+                findings.append(
+                    (
+                        FAIL,
+                        f"web/app.js label parity: `{tok}` not emitted by scripts/monitors/monitor_{mon}.py",
+                    )
+                )
+    return findings
+
+
 def gate_architecture_and_docs(root: Path) -> list[Finding]:
-    """Enforce L0/L1 purity, module layout, docs links, DAG SSoT parity, and stale claim hygiene."""
-    return _check_common_layers(root) + _check_docs_integrity(root) + _check_dag_spec_parity(root)
+    """Enforce L0/L1 purity, module layout, docs links, DAG/inventory/CSV/web-label SSoT parity, and claim hygiene."""
+    return (
+        _check_common_layers(root)
+        + _check_docs_integrity(root)
+        + _check_dag_spec_parity(root)
+        + _check_common_inventory_parity(root)
+        + _check_csv_schema_parity(root)
+        + _check_web_label_parity(root)
+    )
 
 
 # --------------------------------------------------------------------------- runner

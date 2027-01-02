@@ -16,6 +16,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from scripts.common.core_analysis.parsing import parse_float
+from scripts.common.core_analysis.thresholds import (
+    CRWV_CDS_ELEVATED_BP,
+    HYPERSCALER_BOND_CONTAGION_BP,
+    ORCL_CDS_ACUTE_BP,
+    ORCL_CDS_ELEVATED_BP,
+)
 from scripts.common.io.svg import render_svg_document, svg_escape
 from scripts.common.transport.feed_state import render_feed_provenance_markdown
 
@@ -404,8 +410,8 @@ def generate_svg_chart(history: List[Dict[str, str]], out_path: Path) -> None:
             legend_row_step=23 if has_bonds else 25,
             x_label_y=362 if has_bonds else H - 18,
             threshold_guides=[
-                (300.0, "ORCL 300bp Elevated", "#f59e0b"),
-                (400.0, "ORCL 400bp Stress", "#ef4444"),
+                (ORCL_CDS_ELEVATED_BP, "ORCL 300bp Elevated", "#f59e0b"),
+                (ORCL_CDS_ACUTE_BP, "ORCL 400bp Stress", "#ef4444"),
             ],
         )
 
@@ -536,9 +542,9 @@ def _render_aic_scorecard_and_barometers(ctx: AiCreditReportContext, deps: AiCre
         lines.append("")
 
     # 3-Tier AI Datacenter & Power Desk Transmission Matrix
-    t1_status = "STRESSED" if (hyp5_bp is not None and hyp5_bp >= 85.0) else ("WATCH" if (hyp5_bp is not None and hyp5_bp >= 70.0) else "CONTAINED")
+    t1_status = "STRESSED" if (hyp5_bp is not None and hyp5_bp >= HYPERSCALER_BOND_CONTAGION_BP) else ("WATCH" if (hyp5_bp is not None and hyp5_bp >= 70.0) else "CONTAINED")
     t2_status = "WATCH" if ((power_ipp_avg_bp is not None and power_ipp_avg_bp >= 175.0) or (dc_reit_avg_bp is not None and dc_reit_avg_bp >= 165.0)) else "CONTAINED"
-    t3_status = "ACUTE" if regime == "ACUTE STRESS" else ("ELEVATED" if (o_bp is not None and o_bp >= 300.0) or (c_bp is not None and c_bp >= 1000.0) or (obdc_arcc_spread is not None and obdc_arcc_spread >= 50.0) else "NORMALIZING")
+    t3_status = "ACUTE" if regime == "ACUTE STRESS" else ("ELEVATED" if (o_bp is not None and o_bp >= ORCL_CDS_ELEVATED_BP) or (c_bp is not None and c_bp >= CRWV_CDS_ELEVATED_BP) or (obdc_arcc_spread is not None and obdc_arcc_spread >= 50.0) else "NORMALIZING")
     t2_bits = []
     if power_ipp_avg_bp is not None:
         t2_bits.append(f"Power IPP Avg {power_ipp_avg_bp:.0f} bp")
@@ -973,7 +979,7 @@ def _render_aic_equity_xbrl_sec(
                 else:
                     read = f"Private-credit BDC proxy (vs 200D {m.get('sma200', '—')})"
             elif tk in ("NBIS", "BE", "EROC"):
-                if eq_1m is not None and eq_1m >= 15.0 and (c_bp is not None and c_bp >= 1000.0):
+                if eq_1m is not None and eq_1m >= 15.0 and (c_bp is not None and c_bp >= CRWV_CDS_ELEVATED_BP):
                     read = f"Equity outperforming ({eq_1m:+.1f}% 1M) despite wide neocloud CDS"
                 elif sma200_v is not None and sma200_v <= -10.0:
                     read = f"**Funding multiple compression** ({sma200_v:+.1f}% vs 200D)"

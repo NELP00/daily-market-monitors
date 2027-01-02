@@ -1,6 +1,6 @@
 # Daily Trading & Research Workflows (No-Code Playbooks)
 
-Ready-to-use templates, prompts, and checklists pairing Google's 2026 AI workflows with the automated daily reports in [`data/reports/`](../data/reports) and the live dashboard at `https://daily-market-monitors.cloud.run`.
+Ready-to-use templates, prompts, and checklists pairing Google's 2026 AI workflows with the live Firestore-backed briefings at `https://daily-market-monitors.cloud.run` and the active watchlist in [`data/watchlist.json`](../data/watchlist.json).
 
 | # | Workflow | Files | Google 2026 Tip | Works in HK? |
 | :--- | :--- | :--- | :--- | :--- |
@@ -11,7 +11,7 @@ Ready-to-use templates, prompts, and checklists pairing Google's 2026 AI workflo
 
 ## Quick Daily Routine (HKT)
 
-1. **06:20–06:45 HKT:** GitHub Actions updates [`data/reports/`](../data/reports) (`gpu-rent`, `fedwatch`, `ai-credit`, `positioning`, `cybersecurity` first, followed by `nbis`, `be`, `eroc`, `rkt` + `stocks-history.csv` at `06:45 HKT` so every stock briefing consumes same-day macro CSVs) and refreshes `https://daily-market-monitors.cloud.run`.
+1. **06:20 HKT:** GitHub Actions runs the unified 5-wave daily DAG ([`workflow-loops-and-architecture-spec.md`](../docs/architecture/workflow-loops-and-architecture-spec.md) §2.1) across all macro monitors and active tickers in [`data/watchlist.json`](../data/watchlist.json), syncing reports, CSVs, and SVGs to **Firestore** so `https://daily-market-monitors.cloud.run` stays live.
 2. **06:50 HKT:** On `https://daily-market-monitors.cloud.run`, click **`📋 Full Desk`** (or **`📋 AI Infra Hub`**) in the **✨ Copy for Gemini** bar and paste into your Gemini Skill chat—or run the **Gemini Live** morning rundown ([`03-search-alerts-and-calendar-agent.md`](./03-search-alerts-and-calendar-agent.md)).
 3. **Intraday (US Pre-Market & Session):** Let **Search AI Mode** alerts watch for breaking GPU spot shifts, `CRWV`/`ORCL` credit headlines, and surprise `8-K`s; use `/dilution-check` and `/options-flow-read` before sizing trades.
 4. **Weekly / Post-Earnings:** Refresh `Comps` in Google Sheets ([`sheets-comps-template.csv`](./sheets-comps-template.csv)), verify clickable web citations, and log a 5-minute debrief in your **Gemini Skills Thesis Hub** ([`04-gemini-notebooks-and-thesis-hubs.md`](./04-gemini-notebooks-and-thesis-hubs.md)).

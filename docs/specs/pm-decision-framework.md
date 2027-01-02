@@ -5,12 +5,26 @@ Normative cross-monitor decision, sizing, trade-lifecycle, and client-side IBKR 
 ## 1. Mandate, Model Tiers, Privacy & Non-Goals
 
 - **Mandate:** Low-frequency discretionary **long-biased thematic equity pod** on a settled EOD cadence (`06:20 HKT` DAG; multi-week to multi-quarter holding horizon). Operates inside a dynamic `40%–140%` Gross / `10%–115%` Net envelope using cash buffers, index options (`SPX`/`QQQ`/`VIX`), and selective OLS ETF pair hedges (`SMH`/`GRID`/`XLF`/`IGV`) — **not** a tight-stop market-neutral multi-manager pod (`200%–350%` gross, active borrow book).
-- **Model Tiers:**
-  - **Tier A (Exact Identities):** NAV, Gross/Net, `HHI`/`Top-N` math, verbatim monitor labels, DMA trigger prices, `<= 7d` CSV freshness TTL.
-  - **Tier B (Street-Standard Scaling):** Weekly `1σ` risk cap (`1.0% NAV`), 60D OLS pair-hedge notional (`R² >= 0.25`), `ATR(14)` stop/extension bands.
-  - **Tier C (Discretionary PM Guardrails — not backtested):** `% NAV` envelopes, cluster caps, `W_max_entry`/`W_max_single`, hysteresis streaks, drift deadband, 20D drawdown circuit breakers. Mandates **MAY** tighten Tier C caps in writing while preserving `min()` precedence, fail-closed gates, and privacy.
+- **Model Tiers (Repo-Wide Taxonomy SSoT):** All monitor specs use these three tiers without redefining them; **no multi-year out-of-sample backtest of Tier C cutoffs has been performed** (treat Tier C values as auditable risk guardrails, not fitted alphas):
+  - **Tier A (Exact Identities & Direct Telemetry):** Accounting/market identities (`NAV`, Gross/Net, `HHI`, `Top-N`, `EV/Sales`, C2C RMS RV, 60D OLS $\beta$/$R^2$, exact exchange/filing/curve prints, verbatim monitor labels, `<= 7d` CSV freshness TTL).
+  - **Tier B (Street-Standard Conventions & Proxies):** Weekly `1σ` risk cap (`1.0% NAV`), 60D OLS pair-hedge notional (`R² >= 0.25`), `ATR(14)`, Parkinson RV, Vol-Control/TSMOM blends, unsigned OI/GEX proxies, ISDA upfront approximations.
+  - **Tier C (Discretionary PM Guardrails — not backtested):** `% NAV` envelopes, cluster caps, `W_max_entry`/`W_max_single`, hysteresis streaks, drift deadband, 20D drawdown circuit breakers, and scorecard/regime cutoffs. Mandates **MAY** tighten Tier C caps in writing while preserving `min()` precedence, fail-closed gates, and privacy.
 - **Hard Client-Side Privacy (`INV-PM-1`):** Raw IBKR CSVs, account IDs, trades, and dollar NAV **MUST** stay 100% client-side in [`web/app.js`](../../web/app.js) — never transmitted to Cloud Run, committed to Git, logged in `data/`, or pasted into LLMs. Prompts receive anonymized `% NAV` weights only.
 - **Non-Goals:** No automated order routing; no intraday/0DTE market-making; no substitute for paid PB/stock-loan/signed-GEX feeds (§10.2).
+
+### 1.1 Cross-Monitor Threshold & Freshness TTL Reference *(SSoT)*
+
+Executable constants live once in [`scripts/common/core_analysis/thresholds.py`](../../scripts/common/core_analysis/thresholds.py) (enforced by [`test_core_analysis_thresholds.py`](../../tests/python/test_core_analysis_thresholds.py)):
+
+| Constant | Value | Cross-Monitor Consumers & Meaning |
+| :--- | :---: | :--- |
+| `CROSS_CONTEXT_MAX_AGE_DAYS` | `7` days | All cross-monitor CSV reads (`fedwatch`, `ai-credit`, `positioning`, `cybersecurity`, `stock`); stale `> 7d` strips numerics & fails closed. |
+| `REAL_10Y_STRESS_PCT` | `2.50%` | Discount-rate / real-yield headwind across `fedwatch`, `ai-credit`, `positioning`, `cybersecurity`, and `stock`. |
+| `US10Y_SQUEEZE_PCT` / `US10Y_SHOCK_PCT` | `4.75%` / `5.00%` | `4.75%`: funding/mortgage-refi squeeze (`ai-credit`, `stock` `RKT`); `5.00%`: headline `REAL-RATE SHOCK (5%+ UST)` regime (`fedwatch`). |
+| `ORCL_CDS_{WATCH,ELEVATED,ACUTE}_BP` | `250 / 300 / 400 bp` | `250`: early overhang (`positioning`, `stock` `dc_offtaker`); `300`: `ai-credit` `ELEVATED`; `400`: `ACUTE STRESS` / fallen-angel (`ai-credit`, `fedwatch`, `stock`). |
+| `CRWV_CDS_{WATCH,ELEVATED,ACUTE}_BP` | `800 / 1,000 / 1,300 bp` | `800`: early `positioning` veto; `1,000`: `ai-credit` `ELEVATED` & `stock` `neocloud_crwv` overhang; `1,300`: `ACUTE STRESS` (`ai-credit`, `fedwatch`, `stock`). |
+| `HYPERSCALER_BOND_CONTAGION_BP` | `85 bp` | Hyperscaler 5Y cash bond contagion cutoff (`ai-credit`, `fedwatch`, `stock` quarter-weight cap). |
+| `CCC_OAS_DISTRESSED_BP` | `1,000 bp` | Broad `CCC` OAS distressed / tail-decompression cutoff (aliased from `core_analysis.credit_oas.CREDIT_CCC_TAIL_BP`; consumed by `fedwatch`, `positioning`, and `ai-credit`; `stock` narrative tag triggers at `>= 1,100 bp`). |
 
 ## 2. 5-Level Decision Waterfall & Conflict Precedence
 

@@ -11,11 +11,11 @@ Normative for [`monitor_fedwatch.py`](../../../scripts/monitors/monitor_fedwatch
 - **Fetch:** 9 feeds run concurrently (`collect_feeds_parallel`, `max_workers=9`). `read_prior_credit_stress` runs before the fetch.
 - **Render:** `build_markdown` → `render_fedwatch_markdown` → `_render_executive_snapshot`, `_render_fomc_section`, `_render_treasury_curve_section`, `_render_transmission_and_news_sections`, then the provenance and Coverage Boundary sections.
 
-| Tier | Inputs |
+| Tier *(definitions: [`pm-decision-framework.md`](../pm-decision-framework.md) §1)* | Inputs |
 | :--- | :--- |
-| **A — Direct** | UST nominal + TIPS real par yields (2Y/5Y/10Y/30Y); `2s10s` bp; `BE = nominal − real`; NY Fed EFFR/target/SOFR (5 sessions, p99)/ON RRP; FRED `IORB`, `NFCI`; Kalshi + Polymarket FOMC odds, spreads, volume |
-| **B — Street-standard** | `fwd5y5y = 2·BE10 − BE5`; `peak_cum_bps` = max-\|·\| running sum of Kalshi `expected_bps` (≤ 8 meetings); `implied_terminal = EFFR + peak/100`; Kalshi macro PAVA medians; `MOVE` regime (`core_analysis.move`) |
-| **C — Desk heuristics** | All regime, curve-move, plumbing and divergence cutoffs below (no out-of-sample backtest) |
+| **Tier A** | UST nominal + TIPS real par yields (2Y/5Y/10Y/30Y); `2s10s` bp; `BE = nominal − real`; NY Fed EFFR/target/SOFR (5 sessions, p99)/ON RRP; FRED `IORB`, `NFCI`; Kalshi + Polymarket FOMC odds, spreads, volume |
+| **Tier B** | `fwd5y5y = 2·BE10 − BE5`; `peak_cum_bps` = max-\|·\| running sum of Kalshi `expected_bps` (≤ 8 meetings); `implied_terminal = EFFR + peak/100`; Kalshi macro PAVA medians; `MOVE` regime (`core_analysis.move`) |
+| **Tier C** | All regime, curve-move, plumbing and divergence cutoffs below (shared cross-monitor cutoffs in [`pm-decision-framework.md`](../pm-decision-framework.md) §1.1) |
 
 ## 2. Classifiers
 
@@ -93,7 +93,7 @@ These do not override the regime.
 
 ## 3. Outputs
 
-**`data/fedwatch-history.csv`:** 25 columns, allowlisted via `!data/fedwatch-history.csv`. `update_history_csv` upserts by `date` and merges the 60D curve series with today's overlay.
+**`data/fedwatch-history.csv`:** 25 columns, synced via **Firestore** (not tracked in Git). `update_history_csv` upserts by `date` and merges the 60D curve series with today's overlay.
 
 ```text
 date,us2y,us5y,us10y,us30y,spread_2s10s_bp,real_5y,real_10y,real_30y,be_5y,be_10y,fwd_5y5y,effr,sofr,rrp_bn,implied_terminal,regime,recession_prob_pct,cpi_yoy_implied,nfp_implied_k,u3_implied,iorb,sofr_iorb_bp,nfci,nfci_13w_chg
@@ -107,18 +107,11 @@ date,us2y,us5y,us10y,us30y,spread_2s10s_bp,real_5y,real_10y,real_30y,be_5y,be_10
 - 840×440 px, covering the last 60 sessions with `us10y` (no-op if fewer than 2).
 - Top panel: 2Y vs 10Y nominal. Bottom panel: 10Y real vs 10Y breakeven.
 
-**Web summary (`extractSummaryMetrics`):** 4 regexes fill 6 fields. The contract test asserts `regime`, `us10y` and `real10y`. Producer lines:
+**Web summary (`extractSummaryMetrics` in [`web/server.js`](../../../web/server.js), regex SSoT; enforced by [`check_summary_contract.js`](../../../tests/web/check_summary_contract.js)):** Extracts 6 fields (`regime`, `nextMeeting`, `baseCase`, `us10y`, `us10yWow`, `real10y`; CI requires `regime`, `us10y`, `real10y`). Required producer lines:
 - ``**Rates Regime: `<LABEL>`**``
-- The first FOMC table row, with the bold outcome in column 7.
-- The curve-table `10 Yr` row.
-- The `Real **x.xx%**` callout.
-
-```text
-regime                 /\*\*Rates Regime:\s*`([^`]+)`\*\*/
-nextMeeting, baseCase  /\|\s*\*\*([A-Z][a-z]{2}\s+\d{4})\*\*\s*\|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\|\s*\*\*([^*]+)\*\*/
-us10y, us10yWow        /\|\s*\*\*10 Yr\*\*\s*\|\s*\*\*([\d.]+%)\*\*\s*\|\s*([^|]+)\|/
-real10y                /Real\s+\*\*([\d.]+%)\*\*/
-```
+- First FOMC table row (`| **Mmm YYYY** | ... | **<Base Case>** |` in column 7).
+- Curve-table `| **10 Yr** | **x.xx%** | <1W Δ> |` row.
+- `Real **x.xx%**` callout.
 
 ## 4. Feed Provenance & Failure Handling
 

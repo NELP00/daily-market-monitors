@@ -1,6 +1,6 @@
 # Playbook 02 — Gemini in Chrome Skills (`/`) & Side Panel Prompts
 
-A copy-paste library of reusable **Gemini in Chrome Skills** (Tip #6) and **Side Panel / multi-tab workflows** (Tip #35) tailored to this desk's watchlist (`NBIS`, `EROC`, `BE`, `RKT`) and live dashboard (`https://daily-market-monitors.cloud.run`).
+A copy-paste library of reusable **Gemini in Chrome Skills** (Tip #6) and **Side Panel / multi-tab workflows** (Tip #35) tailored to this desk's active watchlist ([`data/watchlist.json`](../data/watchlist.json)) and live dashboard (`https://daily-market-monitors.cloud.run`).
 
 > **Privacy guardrail:** Never invoke Chrome Side Panel prompts on raw IBKR CSV exports, account statements, or open brokerage positions. Keep IBKR CSV analysis 100% client-side inside the dashboard's local analyzer.
 
@@ -32,7 +32,7 @@ Gemini in Chrome is rolling out gradually in Hong Kong, so some accounts do not 
 
 ## 1. `/dilution-check`
 
-- **Target websites:** SEC EDGAR HTML filings (`sec.gov/Archives/edgar/...`) for `S-1`, `F-3`, `424B5`, `10-Q`, `20-F`, `6-K`, or `8-K` (e.g., `NBIS` CIK `0001513845`, `EROC` `0002110029`, `BE` `0001664703`, `RKT` `0001805284`).
+- **Target websites:** SEC EDGAR HTML filings (`sec.gov/Archives/edgar/...`) for `S-1`, `F-3`, `424B5`, `10-Q`, `20-F`, `6-K`, or `8-K` (active watchlist CIKs in [`data/watchlist.json`](../data/watchlist.json)).
 - **Expected output:** A 5-row Dilution Risk Table (Instrument, Size/Cap, Conversion/Strike Price, Expiry/Lockup Date, % Potential Dilution) + a 2-sentence **Overhang Verdict** (`LOW` / `MODERATE` / `HIGH`).
 
 **Copy-Paste Prompt:**
@@ -76,7 +76,7 @@ Output:
 
 ## 3. `/desk-triage`
 
-- **Target websites:** `https://daily-market-monitors.cloud.run` (run after the 06:00–06:30 HKT daily monitor batch lands).
+- **Target websites:** `https://daily-market-monitors.cloud.run` (run after the **06:20 HKT** daily DAG lands — see [`workflow-loops-and-architecture-spec.md`](../docs/architecture/workflow-loops-and-architecture-spec.md) §2.1).
 - **Expected output:** Top 3 ranked cross-monitor trade/risk signals + a 1-line **Regime Banner** covering Rates, GPU Pricing, and Credit Stress.
 
 **Copy-Paste Prompt:**

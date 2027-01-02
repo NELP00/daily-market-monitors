@@ -1,13 +1,13 @@
 # Playbook 04: Gemini Skills Thesis Hubs & Trade Journaling (HK-Ready)
 
-Turn the daily automated briefings in `data/reports/` and time-series CSVs in `data/` into persistent, zero-upload research assistants inside **`gemini.google.com`** using **Gemini Skills** (or **Gems**), fed via the **1-click ✨ Copy for Gemini** toolbar (or server-rendered `/brief/<hub>` pages) on `https://daily-market-monitors.cloud.run`.
+Turn the daily automated Firestore-backed briefings and time-series CSVs served by `https://daily-market-monitors.cloud.run` into persistent, zero-upload research assistants inside **`gemini.google.com`** using **Gemini Skills** (or **Gems**), fed via the **1-click ✨ Copy for Gemini** toolbar (or server-rendered `/brief/<hub>` pages).
 
 ---
 
 ## Hong Kong Regional Note (as of Dec 2026)
 
 - **Works now in Hong Kong — Gemini Skills / Gems in `gemini.google.com`:** Open **`https://gemini.google.com`** → left sidebar **Skills** (or **Settings → Gems**).
-- **Why not `raw.githubusercontent.com` URLs inside Skills?** The Gemini web app (`gemini.google.com`) cannot fetch arbitrary `raw.githubusercontent.com` `.md`/`.csv` URLs directly. Instead, use the **✨ Copy for Gemini** buttons on `https://daily-market-monitors.cloud.run` (1 click → `Cmd/Ctrl + V` into your Skill chat) or point the Skill at the server-rendered `/brief/<hub>` pages (`ai-infra`, `power-grid`, `rates-housing`, `all`).
+- **Why not `raw.githubusercontent.com` URLs inside Skills?** The Gemini web app (`gemini.google.com`) cannot fetch arbitrary raw URLs reliably and generated artifacts live in Firestore anyway. Instead, use the **✨ Copy for Gemini** buttons on `https://daily-market-monitors.cloud.run` (1 click → `Cmd/Ctrl + V` into your Skill chat) or point the Skill at the server-rendered `/brief/<hub>` pages (`ai-infra`, `power-grid`, `rates-housing`, `positioning`, `cybersecurity`, `all`).
 - **Not yet available in Hong Kong — Gemini Notebook / "New notebook" (NotebookLM):** Both the standalone Gemini Notebook app and the "New notebook" sidebar option are unavailable on HK accounts as of December 2026. Using **Gemini Skills + 1-click Copy for Gemini** gives you the same thesis-scoped workflow without waiting for regional rollout.
 - **HK Voice Trade Journaling:** Use **Gemini Live** inside the Gemini app (or **Google Docs voice typing / iOS & Android dictation**) to speak your 5-minute post-market debrief, then save the structured summary in a pinned chat using the Skill.
 - **Privacy Guardrail:** Never upload raw IBKR Flex/Activity CSVs or account numbers to any Skill, Gem, or chat. Keep brokerage CSVs 100% client-side in `https://daily-market-monitors.cloud.run`, and only paste public repo briefings plus anonymized trade notes (ticker, direction, % size, thesis).

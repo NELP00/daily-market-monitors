@@ -4,13 +4,13 @@
 
 ## 1. Model Tiers & Validation Status
 
-| Tier | Meaning | Examples |
-| :--- | :--- | :--- |
-| **A — Identities** | Exact math / exchange rules, no free parameters | Date-aligned vol ratios, RMS RV, `rem_16d_ss` roll-off, VIXpiration rule, CFTC net arithmetic, RP portfolio variance, OI-GEX formula |
-| **B — Street conventions** | Standard proxies | 70/30 RV/VIX Vol-Control blend (150% cap), Parkinson `0.60·√252`, 4-horizon TSMOM, `50/35/15` equity weights, spot-vol beta `-1.5/-0.75`, EWMA λ = 0.94 |
-| **C — PM heuristics** | Desk-calibrated guardrails (`PositioningThresholds`, 1Y replay) | Scorecard weights, `[-14, +11]` range and band cutoffs (`-10, -3, +2, +5`); COR1M pinch (pct-gated, fallback 14%/32%); `±1.5%` cliff window; `SKEW 150`; VVIX 85th pct / 125; real 10Y 2.50%; ORCL/CRWV/CCC `250/800/1000` bp; 14d COT / 7d cross-CSV TTLs |
+*(Model Tier A/B/C definitions & non-backtest disclosure: [`pm-decision-framework.md`](../pm-decision-framework.md) §1. Forward-return calibration runs offline via [`eval_positioning_signals.py`](../../../scripts/ops/eval_positioning_signals.py).)*
 
-> **Validation disclosure:** the monitor is deterministically verified by unit tests, regex contract tests and dual-mode (key set / unset) dry runs. **No multi-year out-of-sample backtest, Sharpe/drawdown attribution or ROC optimization of Tier C thresholds has been done.** Treat Tier C values as auditable guardrails, not fitted alphas. Forward-return calibration runs offline via [`eval_positioning_signals.py`](../../../scripts/ops/eval_positioning_signals.py).
+| Tier | Examples in `monitor_positioning.py` |
+| :--- | :--- |
+| **Tier A** | Date-aligned vol ratios, RMS RV, `rem_16d_ss` roll-off, VIXpiration rule, CFTC net arithmetic, RP portfolio variance, OI-GEX formula |
+| **Tier B** | 70/30 RV/VIX Vol-Control blend (150% cap), Parkinson `0.60·√252`, 4-horizon TSMOM, `50/35/15` equity weights, spot-vol beta `-1.5/-0.75`, EWMA λ = 0.94 |
+| **Tier C** | Scorecard weights, `[-14, +11]` range & band cutoffs (`-10, -3, +2, +5`); COR1M pinch (pct-gated, fallback 14%/32%); `±1.5%` cliff window; `SKEW 150`; VVIX 85th pct / 125; `14d` COT TTL; shared cross-monitor macro/credit cutoffs & TTLs ([`pm-decision-framework.md`](../pm-decision-framework.md) §1.1) |
 
 ### 1.1 Spec Pack
 
@@ -28,7 +28,7 @@
 
 ## 2. Runtime
 
-- **Stack:** Python 3.12 with the locked `uv` allowlist ([`pyproject.toml`](../../../pyproject.toml); enforced by `verify_gates.py`). Shared Layer 0/1 helpers live in [`scripts/common/`](../../../scripts/common/__init__.py) (time/percentile, OHLCV core, hysteresis, MOVE/credit regimes, Tauric feeds, parallel collection, CSV upsert, SVG/provenance rendering, error classification, report output). `build_markdown()` builds `PositioningReportContext` and delegates to the `_render_pos_*` section renderers.
+- **Stack:** Python 3.12 with the locked `uv` allowlist ([`pyproject.toml`](../../../pyproject.toml); enforced by `verify_gates.py`). Shared Layer 0/1 helpers live in [`scripts/common/`](../../../scripts/common/__init__.py) (time/percentile, OHLCV core, hysteresis, MOVE/credit regimes, shared thresholds, Tauric feeds, parallel collection, CSV upsert, SVG/provenance rendering, error classification, report output). `build_markdown()` builds `PositioningReportContext` and delegates to the `_render_pos_*` section renderers.
 - **Schedule:** Scheduled via [`daily-monitors-dag.yml`](../../../.github/workflows/daily-monitors-dag.yml) after `fedwatch` and `ai-credit` so cross-monitor CSVs are fresh (see [`workflow-loops-and-architecture-spec.md`](../../architecture/workflow-loops-and-architecture-spec.md) §2.1 for wave order & cadence). History CSVs are pulled from and synced back to Firestore (`sync_firestore.py`); reports are published via `publish_report.py`, not committed to Git. [`positioning-daily-monitor.yml`](../../../.github/workflows/positioning-daily-monitor.yml) is `workflow_dispatch`-only.
 - **Zero-key mode:** every Tauric call checks the key first and records `unavailable` / `not_configured (TAURIC_API_KEY unset)` / `retryable=False`. Free mode keeps all 19 CBOE series, CBOE options, 29 Finviz ETFs, 6 COT contracts and cross-monitor CSVs.
 
@@ -41,7 +41,7 @@ flowchart LR
         COT["CFTC TFF"]
         CSV["fedwatch / ai-credit CSVs (<=7d)"]
     end
-    subgraph Opt["Tauric (optional key, <=1.5MB/req)"]
+    subgraph Opt["Tauric (optional key, tauric-api-usage-spec.md)"]
         OHLCV["9-ticker 260D OHLCV"]
         TOPT["SPY/QQQ options"]
         TMAC["MOVE, OAS ladder, live VIX"]
@@ -85,18 +85,18 @@ flowchart LR
 
 ## 3. Web Contract
 
-### 3.1 `extractSummaryMetrics` ([`web/server.js`](../../../web/server.js))
-Every report must match all 7 regexes (tested in Python and `check_summary_contract.js`):
+### 3.1 `extractSummaryMetrics` ([`web/server.js`](../../../web/server.js), regex SSoT)
+Enforced live by [`check_summary_contract.js`](../../../tests/web/check_summary_contract.js) and Python unit tests; producer Markdown must emit all 7 tokens:
 
-| Key | CI-required | Regex | Producer |
-| :--- | :-: | :--- | :--- |
-| `regime` | Yes | `/\*\*Positioning Regime:\s*`([^`]+)`\*\*/` | Header `**Positioning Regime: `<LABEL>`**` |
-| `vix` | Yes | `/VIX\s+\*\*([\d.]+)\*\*/` | Snapshot `VIX **14.82**` |
-| `vixRatio` | No | `/Ratio\s+\*\*([\d.]+)\*\*/` | Snapshot `Ratio **0.792**` |
-| `skew` | Yes | `/SKEW\s+\*\*([\d.]+)\*\*/` | Snapshot `SKEW **152.4**` |
-| `ctaScore` | No | `/Composite Score\s+\*\*([+-]?\d+)\s*\/\s*100\*\*/` | Snapshot `Composite Score **-17 / 100**` |
-| `cor1m` | No | `/COR1M\s+\*\*([\d.]+%)\*\*/` | Snapshot `COR1M **9.7%**` |
-| `pmScore` | No | `/Scorecard\s+\*\*([+-]?\d+)\*\*/` | Header `(Scorecard **+N**, range -14..+11)` |
+| Key | CI-required | Required Producer Output |
+| :--- | :-: | :--- |
+| `regime` | Yes | Header `**Positioning Regime: \`<LABEL>\`**` |
+| `vix` | Yes | Snapshot `VIX **14.82**` |
+| `vixRatio` | No | Snapshot `Ratio **0.792**` |
+| `skew` | Yes | Snapshot `SKEW **152.4**` |
+| `ctaScore` | No | Snapshot `Composite Score **-17 / 100**` |
+| `cor1m` | No | Snapshot `COR1M **9.7%**` |
+| `pmScore` | No | Header `(Scorecard **+N**, range -14..+11)` |
 
 > **Non-hijack rule:** `match` returns the first hit, so any banner above the Snapshot (e.g. `Live Vol Divergence Alert`) must backtick `VIX` or avoid the bare `VIX **<num>**` pattern; `summary.vix` must stay the settled CBOE EOD value.
 
@@ -124,7 +124,7 @@ Each feed yields `{source, status ∈ ok|degraded|unavailable, as_of, reason, re
 
 CBOE, options, Finviz and COT failures are `retryable=True`; cross-CSV staleness and unset keys are `retryable=False`; Tauric partials inherit the last fetch error.
 
-**Transport:** `tauric_http_get` streams with a 1.5 MB cap (`TAURIC_MAX_BYTES`; overflow → `malformed_payload`). `classify_fetch_error` ([`transport/errors.py`](../../../scripts/common/transport/errors.py)) maps `429` → `rate_limited` (retry), `>= 500` → `upstream_5xx` (retry), `401/403` → `auth_error`, other 4xx → `http_error`, timeouts → `timeout` (retry), request errors → `network_error` (retry), JSON/XML/`ValueError` → `malformed_payload` (retry).
+**Transport:** `tauric_http_get` enforces `TAURIC_MAX_BYTES` and pacing/caching per [`tauric-api-usage-spec.md`](../../architecture/tauric-api-usage-spec.md) §1 (overflow → `malformed_payload`). `classify_fetch_error` ([`transport/errors.py`](../../../scripts/common/transport/errors.py)) handles error mapping per [`workflow-loops-and-architecture-spec.md`](../../architecture/workflow-loops-and-architecture-spec.md) §3.3.
 
 ## 5. History CSV (`HISTORY_COLUMNS`, 78 columns)
 

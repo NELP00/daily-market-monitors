@@ -44,6 +44,7 @@ from scripts.common.adapters.rss import build_google_news_rss_url, parse_rss_fee
 from scripts.common.core_analysis.hysteresis import HysteresisPolicy, replay_hysteresis_note
 from scripts.common.core_analysis.parsing import fmt_num, safe_median
 from scripts.common.core_analysis.parsing import parse_float as _common_parse_float
+from scripts.common.core_analysis.thresholds import CROSS_CONTEXT_MAX_AGE_DAYS, REAL_10Y_STRESS_PCT
 from scripts.common.core_analysis.time_utils import HKT, iso_date_age_days, us_market_date
 from scripts.common.core_analysis.valuation_earnings import (
     classify_eps_pe_quadrant,
@@ -440,7 +441,7 @@ def read_latest_macro_rates(
     fedwatch_csv: Path,
     *,
     ref_date: dt.date | None = None,
-    max_age_days: int = 7,
+    max_age_days: int = CROSS_CONTEXT_MAX_AGE_DAYS,
 ) -> dict[str, Any]:
     """Latest 10Y Nominal / Real Yield and ~4W change in real yield from data/fedwatch-history.csv."""
     empty: dict[str, Any] = {"us10y": None, "real_10y": None, "real_10y_chg_4w": None}
@@ -475,7 +476,7 @@ def read_latest_positioning(
     positioning_csv: Path,
     *,
     ref_date: dt.date | None = None,
-    max_age_days: int = 7,
+    max_age_days: int = CROSS_CONTEXT_MAX_AGE_DAYS,
 ) -> dict[str, Any]:
     """Latest systematic positioning regime from data/positioning-history.csv (macro veto cross-link)."""
     if not positioning_csv.exists():
@@ -797,7 +798,7 @@ def build_pm_scorecard(ctx: dict[str, Any]) -> dict[str, Any]:
     macro_stale = bool(ctx.get("macro_stale"))
     pos_stale = bool(ctx.get("positioning_stale"))
     sc = 0
-    if r10 is not None and r10 >= 2.5:
+    if r10 is not None and r10 >= REAL_10Y_STRESS_PCT:
         sc -= 1
     if r10c is not None and r10c >= 0.20:
         sc -= 1

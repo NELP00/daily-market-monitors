@@ -9,7 +9,7 @@ Evaluates companion OSS tools for a **low-frequency, long-biased thematic equity
 - **Active focus names ([`watchlist.json`](../../data/watchlist.json)):** `NBIS`, `BE`, `EROC`, `RKT`, `NVDA`, `AVGO`.
 
 **Non-negotiable guardrails:**
-1. **Frozen CI allowlist:** [`pyproject.toml`](../../pyproject.toml) / [`uv.lock`](../../uv.lock) stay restricted to the 5 runtime packages (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`). Companion tools run strictly **locally** in a separate repo or untracked `venv`.
+1. **Frozen CI allowlist:** [`pyproject.toml`](../../pyproject.toml) / [`uv.lock`](../../uv.lock) stay restricted to the locked runtime allowlist. Companion tools run strictly **locally** in a separate repo or untracked `venv`.
 2. **Client-side privacy & zero-dep `web/`:** `web/` stays Node.js 22 built-ins only; IBKR CSV reconciliation stays 100% client-side. Never upload brokerage statements/positions to external SaaS or LLM APIs, and never commit account statements, NAV series, or tokens to Git.
 3. **Human PM execution only:** All outputs are decision-support inputs under [`pm-decision-framework.md`](../specs/pm-decision-framework.md) — no autonomous order placement. Any local Gemini integration from Hong Kong must use Vertex AI (`aiplatform.googleapis.com`, `locations/global`) with `google-genai` / Gemini 4 (not AI Studio or deprecated SDKs).
 

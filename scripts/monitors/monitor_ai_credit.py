@@ -52,6 +52,15 @@ from scripts.common.core_analysis.macro_plumbing import evaluate_software_privat
 from scripts.common.core_analysis.move import summarize_move
 from scripts.common.core_analysis.parsing import clean_text as _clean_text
 from scripts.common.core_analysis.parsing import parse_float as _common_parse_float
+from scripts.common.core_analysis.thresholds import (
+    CROSS_CONTEXT_MAX_AGE_DAYS,
+    CRWV_CDS_ACUTE_BP,
+    CRWV_CDS_ELEVATED_BP,
+    ORCL_CDS_ACUTE_BP,
+    ORCL_CDS_ELEVATED_BP,
+    REAL_10Y_STRESS_PCT,
+    US10Y_SQUEEZE_PCT,
+)
 from scripts.common.core_analysis.time_utils import HKT, iso_date_age_days, us_market_date
 from scripts.common.io.csv_history import (
     find_prior_csv_value,
@@ -108,7 +117,6 @@ SEC_DEBT_ISSUERS: Tuple[Tuple[str, str, str], ...] = (
 TAURIC_API_KEY = os.getenv("TAURIC_API_KEY", "").strip()
 TAURIC_CREDIT_THESIS_TICKERS = ("CRWV", "ORCL")
 CREDIT_OAS_RATINGS = ("AAA", "AA", "A", "BBB", "BB", "B", "CCC")
-CROSS_CONTEXT_MAX_AGE_DAYS = 7
 TAURIC_OAS_MAX_AGE_DAYS = 7
 TAURIC_THESIS_MAX_AGE_DAYS = 30
 CDS_STALE_MAX_AGE_DAYS = 5
@@ -2071,7 +2079,10 @@ def load_upstream_macro_context(
                 p10 = _find_prior_csv_value(rows[:-1], lat_d, "us10y")
                 us5y_1w_bp = round((us5y - p5) * 100.0, 1) if (us5y is not None and p5 is not None) else None
                 us10y_1w_bp = round((us10y - p10) * 100.0, 1) if (us10y is not None and p10 is not None) else None
-                real_squeeze = bool((real10 is not None and real10 >= 2.50) or (us10y is not None and us10y >= 4.75))
+                real_squeeze = bool(
+                    (real10 is not None and real10 >= REAL_10Y_STRESS_PCT)
+                    or (us10y is not None and us10y >= US10Y_SQUEEZE_PCT)
+                )
                 ctx["fedwatch"] = {
                     "date": lat_iso,
                     "us5y": us5y,
@@ -2274,12 +2285,12 @@ def classify_regime(
         )
     o = orcl_bp or 0.0
     c = crwv_bp or 0.0
-    if o >= 400 or c >= 1300 or (orcl_5s10s is not None and orcl_5s10s <= 0.0):
+    if o >= ORCL_CDS_ACUTE_BP or c >= CRWV_CDS_ACUTE_BP or (orcl_5s10s is not None and orcl_5s10s <= 0.0):
         return (
             "ACUTE STRESS",
             "Acute AI debt-stress territory (ORCL >= 400 bp, CRWV >= 1,300 bp, or ORCL 5s10s credit curve inverted). Expect severe neocloud multiple compression.",
         )
-    if o >= 300 or c >= 1000:
+    if o >= ORCL_CDS_ELEVATED_BP or c >= CRWV_CDS_ELEVATED_BP:
         is_widening = (orcl_1w is not None and orcl_1w > 5.0) or (crwv_1w is not None and crwv_1w > 25.0)
         is_tightening = (orcl_1w is not None and orcl_1w <= -5.0) or (crwv_1w is not None and crwv_1w <= -20.0)
         if is_widening and is_tightening:
@@ -2381,7 +2392,7 @@ def evaluate_credit_equity_divergence(
         if eq_1m <= -15.0 and cds_1w is not None and cds_1w <= -30.0:
             return f"**BULLISH CREDIT LEAD:** CDS tightened `{cds_1w:+.1f} bp` 1W despite weak equity (`{eq_1m:+.1f}%` 1M)."
     if ticker == "ORCL" and eq_1m is not None and cds_bp is not None:
-        if cds_bp >= 400.0:
+        if cds_bp >= ORCL_CDS_ACUTE_BP:
             return f"**FALLEN-ANGEL RISK:** 5Y CDS at **{cds_bp:.1f} bp** pricing sub-IG risk."
         if eq_1m >= 8.0 and cds_bp >= 340.0:
             return f"**WATCH:** Equity bounced `{eq_1m:+.1f}%` 1M, but 5Y CDS still wide at **{cds_bp:.1f} bp** — credit not yet confirming."
@@ -2431,8 +2442,8 @@ def _score_cds_and_contagion_pillars(
     if inp.orcl_bp is not None or inp.crwv_bp is not None:
         active += 1
         if (
-            (inp.orcl_bp is not None and inp.orcl_bp >= 400.0)
-            or (inp.crwv_bp is not None and inp.crwv_bp >= 1300.0)
+            (inp.orcl_bp is not None and inp.orcl_bp >= ORCL_CDS_ACUTE_BP)
+            or (inp.crwv_bp is not None and inp.crwv_bp >= CRWV_CDS_ACUTE_BP)
             or inp.regime in ("ACUTE STRESS", "HYPERSCALER CONTAGION")
         ):
             d1 = -3

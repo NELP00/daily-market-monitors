@@ -37,6 +37,15 @@ from scripts.common.core_analysis.macro_plumbing import (
 )
 from scripts.common.core_analysis.move import MoveRegime, classify_move_regime
 from scripts.common.core_analysis.parsing import parse_float as _common_parse_float
+from scripts.common.core_analysis.thresholds import (
+    CCC_OAS_DISTRESSED_BP,
+    CROSS_CONTEXT_MAX_AGE_DAYS,
+    CRWV_CDS_ACUTE_BP,
+    HYPERSCALER_BOND_CONTAGION_BP,
+    ORCL_CDS_ACUTE_BP,
+    REAL_10Y_STRESS_PCT,
+    US10Y_SHOCK_PCT,
+)
 from scripts.common.core_analysis.time_utils import HKT, iso_date_age_days, us_market_date
 from scripts.common.io.csv_history import load_csv_by_date, write_csv_rows
 from scripts.common.io.monitor_io import dispatch_webhook_safe, emit_report_output
@@ -332,7 +341,7 @@ def classify_rates_regime(
             "INFLATION UNANCHORING",
             "Long-term inflation breakevens broke above 2.60% — Fed trapped hawkish; avoid adding duration (`RKT`, long-duration multiples) until inflation cools.",
         )
-    if (us10y is not None and us10y >= 5.00) or (real10y is not None and real10y >= 2.50):
+    if (us10y is not None and us10y >= US10Y_SHOCK_PCT) or (real10y is not None and real10y >= REAL_10Y_STRESS_PCT):
         return (
             "REAL-RATE SHOCK (5%+ UST)",
             "10Y nominal >= 5.0% and/or 10Y real yield >= 2.50% creates acute discount-rate compression on long-duration AI (`NBIS`, `BE`) and freezes `RKT` mortgage refis; wait for real yields to roll over before pressing duration.",
@@ -379,7 +388,7 @@ def read_prior_credit_stress(
     csv_path: Path,
     *,
     ref_date: dt.date | None = None,
-    max_age_days: int = 7,
+    max_age_days: int = CROSS_CONTEXT_MAX_AGE_DAYS,
 ) -> bool:
     """Return True if the latest fresh row of ai-credit-history.csv flags credit stress."""
     if not csv_path.exists():
@@ -408,10 +417,10 @@ def read_prior_credit_stress(
     hyp = _common_parse_float(latest.get("hyperscaler_bond_5y_bp") or "")
     ccc = _common_parse_float(latest.get("tauric_ccc_oas_bp") or "")
     return (
-        (orcl is not None and orcl >= 400.0)
-        or (crwv is not None and crwv >= 1300.0)
-        or (hyp is not None and hyp >= 85.0)
-        or (ccc is not None and ccc >= 1000.0)
+        (orcl is not None and orcl >= ORCL_CDS_ACUTE_BP)
+        or (crwv is not None and crwv >= CRWV_CDS_ACUTE_BP)
+        or (hyp is not None and hyp >= HYPERSCALER_BOND_CONTAGION_BP)
+        or (ccc is not None and ccc >= CCC_OAS_DISTRESSED_BP)
     )
 
 

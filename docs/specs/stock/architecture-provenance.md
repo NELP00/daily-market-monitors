@@ -17,16 +17,16 @@ Governs single-stock system plumbing: `StockConfig` + `watchlist.json` profile a
 | [`scorecard.md`](./scorecard.md) | Pure zero-I/O `Setup Trend`, bounded `PM Sizing Directive` (`-12..+7`), `Desk Alerts` & vetoes | `evaluate_stock_scorecard`, `synthesize_stock_scorecard` |
 | [`data-audit-and-paid-roadmap.md`](./data-audit-and-paid-roadmap.md) | 18-feed audit, mode-/sector-aware Coverage Boundary (`ai_semis` incl.) & paid-data ROI roadmap | `build_coverage_boundary` |
 
-**Model Tiers (no multi-year out-of-sample backtest of Tier C cutoffs):**
-- **Tier A (Exact Identities):** `EV/Sales` (never `P/S`), Up-C share-count consistency, same-period SEC XBRL identities (`Net Debt`, `FCF = OCF - |CapEx|`, `OCF/NI`, `CapEx/Rev`), C2C RMS RV, 60D OLS $\beta$/$R^2$/$\sigma_{\text{idio}}$, Finviz DMA inversion, Form 4 `<nonDerivativeTable>` holdings, US-Eastern dates, `(date, ticker)` CSV upsert key.
-- **Tier B (Street-Standard):** Parkinson RV fallback (`0.60 * sqrt(252)`), `1σ` 1W move (`vol / sqrt(52)`), unsigned OI walls/Max Pain/`25Δ` skew/OI-GEX, `10Y + 1.75%–2.15%` 30Y mortgage band, OLS pair hedge (`R² >= 0.25`, capped `1.50×`), variance-stripped earnings straddle.
-- **Tier C (Desk Heuristics):** Thin-tape (`Rel Vol < 0.65x` + `$250M/$1B` dollar-vol guard), `< 1,000` contracts / `>= 12%` ATM spread veto, `±2%` DMA cliffs, `SI >= 18%/30%`, `IV >= 100%` / `VRP < 85%` guard, `14d` binary earnings, `14d/90d` insider clusters, `< 6Q` runway, `|idio_z_1d| >= 2.2σ`, CDS tiers, TTLs (`7d` CSV / `60d` MSPR / `14d` digest / `30d` thesis / `180d` FPI), Jaccard `0.55`, scorecard weights.
+**Model Tiers** *(definitions & non-backtest disclosure: [`pm-decision-framework.md`](../pm-decision-framework.md) §1)*:
+- **Tier A:** `EV/Sales` (never `P/S`), Up-C share-count consistency, same-period SEC XBRL identities (`Net Debt`, `FCF = OCF - |CapEx|`, `OCF/NI`, `CapEx/Rev`), C2C RMS RV, 60D OLS $\beta$/$R^2$/$\sigma_{\text{idio}}$, Finviz DMA inversion, Form 4 `<nonDerivativeTable>` holdings, US-Eastern dates, `(date, ticker)` CSV upsert key.
+- **Tier B:** Parkinson RV fallback (`0.60 * sqrt(252)`), `1σ` 1W move (`vol / sqrt(52)`), unsigned OI walls/Max Pain/`25Δ` skew/OI-GEX, `10Y + 1.75%–2.15%` 30Y mortgage band, OLS pair hedge (`R² >= 0.25`, capped `1.50×`), variance-stripped earnings straddle.
+- **Tier C:** Thin-tape (`Rel Vol < 0.65x` + `$250M/$1B` dollar-vol guard), `< 1,000` contracts / `>= 12%` ATM spread veto, `±2%` DMA cliffs, `SI >= 18%/30%`, `IV >= 100%` / `VRP < 85%` guard, `14d` binary earnings, `14d/90d` insider clusters, `< 6Q` runway, `|idio_z_1d| >= 2.2σ`, shared cross-monitor macro/credit cutoffs & TTLs ([`pm-decision-framework.md`](../pm-decision-framework.md) §1.1), `60d` MSPR / `14d` digest / `30d` thesis / `180d` FPI TTLs, Jaccard `0.55`, scorecard weights.
 
 ## 2. Runtime Architecture & DAG Schedule
 
-- **Runtime & Shared Layer:** Python 3.12 via locked `uv` 5-package allowlist (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`). Delegates shared parsing/time/OHLCV/valuation/hysteresis/concurrency/CSV/RSS/provenance/Tauric/I/O to [`scripts/common/`](../../../scripts/common/__init__.py) and domain fetchers/renderers to [`scripts/monitors/stock/`](../../../scripts/monitors/stock/__init__.py) (`news.py`, `render.py`, `sec.py`, `tauric.py`). `_collect_stock_feeds` fans out independent feeds via `collect_feeds_parallel`.
+- **Runtime & Shared Layer:** Python 3.12 via locked `uv` allowlist ([`pyproject.toml`](../../../pyproject.toml)). Delegates shared parsing/time/OHLCV/valuation/hysteresis/thresholds/concurrency/CSV/RSS/provenance/Tauric/I/O to [`scripts/common/`](../../../scripts/common/__init__.py) and domain fetchers/renderers to [`scripts/monitors/stock/`](../../../scripts/monitors/stock/__init__.py) (`news.py`, `render.py`, `sec.py`, `tauric.py`). `_collect_stock_feeds` fans out independent feeds via `collect_feeds_parallel`.
 - **Single-Pass Analytics (`_compute_stock_analytics_bundle`):** Computes `exec_m`, `earnings_info`, `insider_signals`, `fund_health`, `rel_val`, `consensus`, `scorecard`, `trade_expr`, and `sentiment_summary` once per run and injects `_analytics=bundle` into `build_markdown` and `build_stock_history_row` (backward-compatible when omitted).
-- **Same-Day `/tmp` Cache (`/tmp/dmm_stock_cache_<YYYY-MM-DD>.json`):** Caches shared Finviz peer/ETF benchmarks (`SPY`, `SMH`, `GRID`, `XLF`) and Henry Hub `NG` futures per US-Eastern date across watchlist runs (`NBIS`, `EROC`, `BE`, `RKT`, `NVDA`, `AVGO`). Zero-key runs (`api_key == ""`) never read cached Tauric `NG` entries.
+- **Same-Day `/tmp` Cache (`/tmp/dmm_stock_cache_<YYYY-MM-DD>.json`):** Caches shared Finviz peer/ETF benchmarks (`SPY`, `SMH`, `GRID`, `XLF`) and Henry Hub `NG` futures per US-Eastern date across active [`data/watchlist.json`](../../../data/watchlist.json) runs. Zero-key runs (`api_key == ""`) never read cached Tauric `NG` entries.
 - **Schedule & Persistence:** Scheduled via [`daily-monitors-dag.yml`](../../../.github/workflows/daily-monitors-dag.yml) (see [`workflow-loops-and-architecture-spec.md`](../../architecture/workflow-loops-and-architecture-spec.md) §2.1 for wave order & cadence; mirrored by `web/server.js` `stockMonitors[].scheduleHkt`) via [`run_stocks_watchlist.py`](../../../scripts/ops/run_stocks_watchlist.py) (in-process `run_stock_monitor` reusing pooled `httpx.Client`). [`stocks-daily-monitor.yml`](../../../.github/workflows/stocks-daily-monitor.yml) is `workflow_dispatch`-only (`inputs.ticker`). Prior CSVs pull from and updated CSVs/reports push to **Firestore** via `sync-monitor-firestore` ([`sync_firestore.py`](../../../scripts/ops/sync_firestore.py)); nothing generated is committed to Git.
 - **Zero-Key Degradation:** Optional keyed feeds (`FINNHUB_API_KEY`, `TAURIC_API_KEY`) skip network I/O and log `unavailable` (`not_configured`, `retryable=False`) when unset; OHLCV and factor benchmarks automatically fall back to `$0` Yahoo Chart JSON (`query1`/`query2` w/ browser UA).
 
@@ -60,7 +60,7 @@ Emitted in canonical `FEED_PROVENANCE_ORDER` under `### Feed Provenance & Health
 | 17 | `tauric_research` | Key | `degraded` if `prepared_for > 30d`. |
 | 18 | `news_feed` | `$0` / Key | Distinguishes `0 matching headlines` (`degraded`, non-retryable) from upstream outages. |
 
-**Errors & Bounds:** `_classify_fetch_error` delegates to `classify_fetch_error(style="standard")` (`httpx` + `urllib`); `_parse_tauric_http_error` maps `{error: {code, retry}}` (`retry == "never"` → `retryable=False`); `tauric_http_get` enforces `TAURIC_MAX_BYTES = 1_500_000` via streaming `read_bounded`.
+**Errors & Bounds:** `_classify_fetch_error` delegates to `classify_fetch_error(style="standard")` (`httpx` + `urllib`, [`workflow-loops-and-architecture-spec.md`](../../architecture/workflow-loops-and-architecture-spec.md) §3.3); `_parse_tauric_http_error` and `tauric_http_get` follow [`tauric-api-usage-spec.md`](../../architecture/tauric-api-usage-spec.md) §1/§4.
 
 ## 5. Daily Snapshot Persistence (`data/stocks-history.csv`, 40 Columns)
 
@@ -75,19 +75,7 @@ date,ticker,price,change_pct,mkt_cap_bn,ev_bn,ev_sales,fwd_pe,pb,sales_qoq_pct,g
 
 ## 6. Web Summary Contract & Webhook Formatting
 
-**`web/server.js` (`extractSummaryMetrics`, 9 regexes → 11 fields; CI requires `price` and `shortFloat`):**
-
-```text
-price, changePct   /\|\s*\*\*Last Price\*\*\s*\|\s*\*\*\$([\d.,]+)\*\*(?:\s*\(\*\*([+-]?[\d.]+%)\*\*)?/
-shortFloat         /\|\s*\*\*Short Interest\*\*\s*\|\s*\*\*([\d.]+%)\*\*/
-iv30d, ivRank      /30d IV\s+\*\*([\d.]+%)\*\*(?:\s*\(IV Rank\s+\*\*([\d.]+)\*\*\))?/
-pcVol              /Put\/Call Vol\s+\*\*([\d.]+)\*\*/
-sentiment          /\|\s*\*\*Headline Sentiment\*\*\s*\|\s*\*\*([^*]+)\*\*/
-target             /Mean Target\s+\*\*\$([\d.,]+)\*\*/
-setupTrend         /\*\*Setup Trend:\s*`([^`]+)`\*\*/
-sizingDirective    /\*\*PM Sizing Directive:\s*`([^`]+)`\*\*/
-tauricStance       /\*\*Tauric Research Stance:\*\*[^`]*`([^`]+)`/
-```
+**`web/server.js` (`extractSummaryMetrics`, regex SSoT; enforced by [`check_summary_contract.js`](../../../tests/web/check_summary_contract.js)):** Producer Markdown must emit `| **Last Price** | **$x.xx** (**±x.x%**) |` *(CI-required `price`)*, `| **Short Interest** | **x.xx%** |` *(CI-required `shortFloat`)*, `30d IV **xx.x%** (IV Rank **xx**)`, `Put/Call Vol **x.xx**`, `| **Headline Sentiment** | **<label>** |`, `Mean Target **$x.xx**`, `**Setup Trend: \`<LABEL>\`**`, `**PM Sizing Directive: \`<LABEL>\`**`, and `**Tauric Research Stance:** \`<LABEL>\`` (`11` extracted fields).
 
 **Webhook (`format_webhook_summary`, `max_chars=1900`):** Never slices mid-table; keeps header, `Setup Trend`, `PM Sizing Directive`, `Desk Alerts`, `Trade Expression`, `Vol-Budget Weight Guide`, key snapshot rows (`Last Price`, `Audited XBRL & Cash Quality`, `XBRL Multi-Q Trajectory`, `Execution & Risk Sizing`, `Earnings Calendar`, `Short Interest`, `Options OI & IV`, `Analyst Consensus`/`Target`), and top 3 SEC/catalyst bullets on line boundaries.
 

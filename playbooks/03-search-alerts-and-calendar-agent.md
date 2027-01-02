@@ -1,36 +1,36 @@
 # Playbook 03 — Intraday Search AI Mode Alerts, Native Markdown Review & Calendar Agent Sync
 
-> **Grounded in live repo snapshots (2026-12-26 HKT):** [`data/watchlist.json`](../data/watchlist.json), [`data/reports/fedwatch.md`](../data/reports/fedwatch.md), [`data/reports/ai-credit.md`](../data/reports/ai-credit.md), [`data/reports/gpu-rent.md`](../data/reports/gpu-rent.md), and ticker briefings (`nbis.md`, `be.md`, `eroc.md`, `rkt.md`).
+> **Live sources:** Active watchlist in [`data/watchlist.json`](../data/watchlist.json) and Firestore-backed daily reports served at `https://daily-market-monitors.cloud.run` *(inline price/spread baselines below are illustrative snapshots — always pull fresh numbers from the live dashboard before setting alerts)*.
 
 ---
 
 ## How This Playbook Fits the Daily Desk Schedule
 
-GitHub Actions publishes fresh reports once per morning in a 30-minute window (**06:00–06:30 HKT**):
+GitHub Actions runs one unified 5-wave daily DAG at **06:20 HKT** (`22:20 UTC`; wave order & dependencies in [`workflow-loops-and-architecture-spec.md`](../docs/architecture/workflow-loops-and-architecture-spec.md) §2.1), syncing all macro monitors and active [`data/watchlist.json`](../data/watchlist.json) briefings to **Firestore** and `https://daily-market-monitors.cloud.run`:
 
-| Time (HKT) | Monitor | Published Artifact | Gap Covered by This Playbook |
-| :--- | :--- | :--- | :--- |
-| **06:00** | Stocks Watchlist (`NBIS`, `EROC`, `BE`, `RKT`) | `data/reports/{ticker}.md` | **Section A:** Intraday Search AI Mode alerts (06:30 → next 06:00 HKT) |
-| **06:20** | Cloud GPU Rental Pricing | `data/reports/gpu-rent.md` | **Section A:** Spot/OD repricing & NVIDIA financing alerts |
-| **06:25** | FedWatch & US Rates | `data/reports/fedwatch.md` | **Section C:** 2027 FOMC & OPEX Calendar sync + 06:45 HKT voice brief |
-| **06:30** | AI Credit Stress (5Y CDS & TRACE) | `data/reports/ai-credit.md` | **Section B:** Native Markdown review, comments & diffs in Drive/Docs |
+| Lane | Live Dashboard Briefing | Gap Covered by This Playbook |
+| :--- | :--- | :--- |
+| **Stocks Watchlist** ([`data/watchlist.json`](../data/watchlist.json)) | `https://daily-market-monitors.cloud.run` (`<ticker>.md`) | **Section A:** Intraday Search AI Mode alerts between daily `06:20 HKT` DAG runs |
+| **Cloud GPU Rental Pricing** | `gpu-rent.md` | **Section A:** Spot/OD repricing, Ornn OCPI/OTPI shifts & NVIDIA financing alerts |
+| **FedWatch & US Rates** | `fedwatch.md` | **Section C:** 2027 FOMC & OPEX Calendar sync + `06:45 HKT` voice brief |
+| **AI Credit Stress / Positioning / Cybersecurity** | `ai-credit.md`, `positioning.md`, `cybersecurity.md` | **Section B:** Native Markdown review, comments & diffs in Drive/Docs |
 
 ---
 
 ## Section A — Intraday Search AI Mode Watchlist Alerts (Tip #19)
 
-Between the **06:30 HKT** GitHub Actions finish and the next day's **06:00 HKT** run—especially during **US pre-market (16:00–21:30 HKT)** and **US cash/after-hours (21:30–06:00 HKT)**—use **Google Search AI Mode** ongoing alerts to catch breaking SEC filings, credit regime breaks, and GPU price cuts before the next cron cycle.
+Between the **06:20 HKT** daily DAG finish and the next morning's run—especially during **US pre-market (16:00–21:30 HKT)** and **US cash/after-hours (21:30–06:00 HKT)**—use **Google Search AI Mode** ongoing alerts to catch breaking SEC filings, credit regime breaks, and GPU price cuts before the next cycle.
 
 ### Quick Setup
 1. Open **Google Search → AI Mode** on desktop or mobile.
 2. Paste one prompt below per monitoring lane and enable **ongoing updates / follow-up alerts** (or pin the thread to re-run at US pre-market 20:30 HKT and US close 05:00 HKT).
-3. Keep each alert tied to the exact quantitative thresholds from `data/reports/*.md` so you filter out recycled listicles.
+3. Keep each alert tied to the latest quantitative thresholds on `https://daily-market-monitors.cloud.run` so you filter out recycled listicles.
 
 ### 1. `NBIS` — Nebius Group (CIK `0001513845`)
-> **Current baseline (`nbis.md`):** Last **$95.17** (-0.15%) · Short Interest **23.60%** (2.28 DTC) · 30d IV **85.1%** (IV Rank 14) · P/C OI **0.97** · Analyst Mean **$204.96** (21 Buy / 9 Hold / 0 Sell). Active catalysts: NVIDIA >9% stake, $778M Israel AI deal, customer-funded share of $42.5B buildout, 2027 pre-tax breakeven path, Jane Street 5.8% 13G (Dec 2).
+> **Illustrative baseline (`nbis.md`):** Last **$95.17** (-0.15%) · Short Interest **23.60%** (2.28 DTC) · 30d IV **85.1%** (IV Rank 14) · P/C OI **0.97** · Analyst Mean **$204.96** (21 Buy / 9 Hold / 0 Sell). Active catalysts: NVIDIA >9% stake, $778M Israel AI deal, customer-funded share of $42.5B buildout, 2027 pre-tax breakeven path, Jane Street 5.8% 13G (Dec 2).
 
 ```text
-Monitor Nebius Group (NASDAQ: NBIS, CIK 0001513845) for breaking intraday catalysts between 06:30 HKT and 06:00 HKT. Alert me immediately only on:
+Monitor Nebius Group (NASDAQ: NBIS, CIK 0001513845) for breaking intraday catalysts between daily 06:20 HKT runs. Alert me immediately only on:
 1. New SEC EDGAR filings (Form 6-K, 20-F, F-3/424B5 shelf or convertible offerings, Schedule 13D/13G institutional stakes, or Form 4/144 insider sales).
 2. Material updates on NVIDIA's >9% stake, the $778M Israel AI deal, or customer prepayments / financing for the $42.5B data center buildout.
 3. New hyperscaler/sovereign GPU capacity contracts, power/DC delivery delays, or analyst rating/target changes vs. the current $204.96 consensus.
@@ -71,8 +71,19 @@ Monitor Rocket Companies (NYSE: RKT, CIK 0001805284) ONLY—strictly exclude Rec
 Output: event, rate/flow impact on NYSE: RKT, and link.
 ```
 
-### 5. AI Credit Stress — CoreWeave (`CRWV`) & Oracle (`ORCL`) 5Y CDS & Debt Issuance
-> **Current baseline (`ai-credit.md`):** Regime **`ELEVATED`** · `CRWV` 5Y CDS **1,154.4 bp** (61.8% implied 5Y default) / 5Y Cash Bond (`9.75% Oct '31 144A`, B1/B) **1,065.1 bp G-Spread** · `ORCL` 5Y CDS **356.5 bp** (25.7% implied default) / 5Y Cash Bond (`7.45% Nov '31`, Baa2/BBB-) **314.1 bp G-Spread** · Hyperscaler 4-name avg **79.2 bp CDS / 54.4 bp 5Y bond**.
+### 5. `NVDA` & `AVGO` — AI Semiconductors (`data/watchlist.json`)
+> **Active watchlist CIKs:** `NVDA` (`0001045810`), `AVGO` (`0001730168`) — pull live price, IV, OI walls, and XBRL inventory trajectory from `https://daily-market-monitors.cloud.run`.
+
+```text
+Monitor NVIDIA (NASDAQ: NVDA, CIK 0001045810) and Broadcom (NASDAQ: AVGO, CIK 0001730168) for breaking intraday catalysts between daily 06:20 HKT runs. Alert me only on:
+1. SEC Form 8-K, 10-Q/10-K, or Form 4 filings affecting AI data-center revenue guidance, export controls/licensing, customer concentration, or balance-sheet/inventory build.
+2. Hyperscaler CapEx revisions, CoWoS/HBM supply bottlenecks, Blackwell/Rubin rack ramp delays, or custom XPU/networking socket wins/losses.
+3. Major broker upgrades/downgrades or sovereign/enterprise AI cluster announcements with concrete dollar or GW figures.
+Ignore generic retail recap articles. Return: ticker, timestamp (HKT), source URL, and 2-bullet read-across.
+```
+
+### 6. AI Credit Stress — CoreWeave (`CRWV`) & Oracle (`ORCL`) 5Y CDS & Debt Issuance
+> **Illustrative baseline (`ai-credit.md`):** Regime **`ELEVATED`** · `CRWV` 5Y CDS **1,154.4 bp** (61.8% implied 5Y default) / 5Y Cash Bond (`9.75% Oct '31 144A`, B1/B) **1,065.1 bp G-Spread** · `ORCL` 5Y CDS **356.5 bp** (25.7% implied default) / 5Y Cash Bond (`7.45% Nov '31`, Baa2/BBB-) **314.1 bp G-Spread** · Hyperscaler 4-name avg **79.2 bp CDS / 54.4 bp 5Y bond**.
 
 ```text
 Monitor AI infrastructure credit markets for CoreWeave (CRWV), Oracle (ORCL), SoftBank (SFTBY), and major AI data center SPVs. Alert me immediately on:
@@ -82,7 +93,7 @@ Monitor AI infrastructure credit markets for CoreWeave (CRWV), Oracle (ORCL), So
 Include exact spread/yield numbers, regime implication (NORMALIZING / ELEVATED / ACUTE STRESS), and read-across to NBIS, BE, and EROC.
 ```
 
-### 6. Cloud GPU Spot & On-Demand Pricing (`H100` / `B200` / `B300` / `NVL72`)
+### 7. Cloud GPU Spot & On-Demand Pricing (`H100` / `B200` / `B300` / `NVL72`)
 > **Current baseline (`gpu-rent.md`):** **Ornn OCPI Settle** `B300` **$9.75** · `B200` **$7.73** · `H200` **$4.46** · `H100 SXM` **$2.62** · **Gloom List / Settle:** `B300` **$10.69 / $8.06**, `B200` **$8.42 / $6.54**, `H100 SXM` **$4.25 / $3.20** · **Nebius OD:** `B300` **$9.50**, `B200` **$8.50**, `H100 SXM` **$4.50** · **CoreWeave NVL72 Spot:** `GB200` **$5.85**, `GB300` **$7.69**.
 
 ```text
@@ -109,15 +120,15 @@ Format as a 1-line price delta plus a 2-sentence read-across for NBIS pricing po
 
 ## Section B — Native Markdown Review in Google Drive & Docs (Tip #5)
 
-Because every daily monitor in this repo publishes clean GitHub-Flavored Markdown to `data/reports/*.md`, you can review, annotate, and archive briefings **natively in Google Drive and Google Docs without converting them to `.gdoc`**.
+Because every daily monitor serves clean GitHub-Flavored Markdown on `https://daily-market-monitors.cloud.run` (synced via Firestore), you can copy or export briefings and archive them **natively in Google Drive and Google Docs without converting them to `.gdoc`**.
 
 ### Step-by-Step Review Workflow
 1. **Sync or Drop Reports into Drive (Keep `.md` Extension)**
    - Create a Drive folder: `Daily Market Monitors/Daily Reports/`.
-   - Copy or sync `data/reports/fedwatch.md`, `ai-credit.md`, `gpu-rent.md`, `nbis.md`, `be.md`, `eroc.md`, and `rkt.md` (either via **Google Drive for Desktop** pointed at a local export folder, or drag-and-drop weekly snapshots directly into Drive).
-   - **Do not** enable "Convert uploads to Google Docs editor format" in Drive Settings—keep them as native `.md` files so tables and headings stay Git-compatible.
+   - Copy or save daily Markdown snapshots from `https://daily-market-monitors.cloud.run` (macro reports plus active tickers from [`data/watchlist.json`](../data/watchlist.json)) into Drive.
+   - **Do not** enable "Convert uploads to Google Docs editor format" in Drive Settings—keep them as native `.md` files so tables and headings stay clean.
 2. **Fast Morning Scan via Drive Preview**
-   - Double-click any `.md` file in Google Drive to open the **rendered Markdown preview**—all pipe tables (e.g., the 8-meeting Kalshi FOMC probability grid in `fedwatch.md`, the 7-session TRACE/CDS tapes in `ai-credit.md`, and the 6-provider GPU pricing matrix in `gpu-rent.md`) and clickable SEC EDGAR / news links render cleanly.
+   - Double-click any `.md` file in Google Drive to open the **rendered Markdown preview**—all pipe tables (e.g., the 8-meeting Kalshi FOMC probability grid in `fedwatch.md`, the TRACE/CDS tapes in `ai-credit.md`, and the Ornn/Gloom/neocloud GPU pricing matrix in `gpu-rent.md`) and clickable SEC EDGAR / news links render cleanly.
 3. **Deep Review & Inline Comments in Google Docs**
    - Click **Open with → Google Docs** to edit or review the `.md` file directly in Docs while preserving its Markdown structure.
    - Highlight specific rows to drop timestamped **Comments (`Ctrl+Alt+M` / `Cmd+Option+M`)** for trade-plan accountability, for example:
@@ -128,17 +139,17 @@ Because every daily monitor in this repo publishes clean GitHub-Flavored Markdow
    - When you upload a newer day's `ai-credit.md` or `gpu-rent.md` with the same filename in Drive, Drive automatically stores it as a new version (right-click → **File information → Manage versions** or **File → Version history** inside Docs).
    - Compare weekly snapshots side-by-side to audit how `ORCL` 5Y CDS, `B300` settle rates, or `NBIS` short interest drifted over time—without manually building a changelog.
 5. **Chart Visibility Note**
-   - `ai-credit.md` and `gpu-rent.md` embed remote SVGs (`raw.githubusercontent.com/NELP00/daily-market-monitors/main/data/ai-credit-trend.svg` and `gpu-rent-trend.svg`). If Drive/Docs preview does not render external SVGs inline, keep the hosted dashboard (`https://daily-market-monitors.cloud.run`) open in an adjacent tab while annotating the Markdown in Docs.
+   - Trend SVGs are served live via `https://daily-market-monitors.cloud.run/api/*.svg` (Firestore-backed). Keep the hosted dashboard open in an adjacent tab while annotating Markdown snapshots in Docs.
 
 ---
 
 ## Section C — Gemini Agent & Gemini Live Calendar Sync (Tips #16 & #13)
 
-Use **Gemini Agent (Tip #16)** with Google Calendar connected to keep every macro rate decision, earnings release, and monthly OPEX on your HKT calendar—then run **Gemini Live (Tip #13)** at **06:45 HKT** right after the automated monitors finish.
+Use **Gemini Agent (Tip #16)** with Google Calendar connected to keep every macro rate decision, earnings release, and monthly OPEX on your HKT calendar—then run **Gemini Live (Tip #13)** at **06:45 HKT** right after the **06:20 HKT** daily DAG finishes.
 
 ### 1. Sync 2027 FOMC Meetings from `fedwatch.md` (Gemini Agent — Tip #16)
 
-Current Kalshi base cases from [`data/reports/fedwatch.md`](../data/reports/fedwatch.md) (as of **2026-12-26**):
+Illustrative Kalshi base cases from `fedwatch.md` on `https://daily-market-monitors.cloud.run` (refresh from today's live report before syncing):
 
 | Meeting | Kalshi Base Case | Cum. Implied Move | Announcement Time (HKT) |
 | :--- | :--- | ---: | :--- |
@@ -156,16 +167,8 @@ Current Kalshi base cases from [`data/reports/fedwatch.md`](../data/reports/fedw
 Look up the official Federal Reserve 2027 FOMC meeting schedule for all 8 meetings (Jan, Mar, Apr, Jun, Jul, Sep, Oct, Dec 2027) and create Google Calendar events on my calendar in Hong Kong Time (Asia/Hong_Kong, UTC+8):
 - Event title format: "FOMC Rate Decision — [Month 2027]"
 - Event time: 2:00 PM ET statement converted to HKT (03:00–04:00 HKT the next morning during US Standard Time for Jan & Dec 2027; 02:00–03:00 HKT the next morning during US Daylight Saving Time for Mar–Oct 2027).
-- Add a 24-hour reminder ("Check data/reports/fedwatch.md, 10Y UST vs 5.04%, and RKT positioning").
-- In each event description, include the current Kalshi baseline from my Dec 26, 2026 FedWatch report:
-  • Jan 2027: Hike 25bp (86%), cum. +22 bps
-  • Mar 2027: Hike 25bp (61%), cum. +36 bps
-  • Apr 2027: Hold (65%), cum. +40 bps
-  • Jun 2027: Hold (62%), cum. +46 bps (SEP / Dot Plot)
-  • Jul 2027: Hold (82%), cum. +45 bps
-  • Sep 2027: Hold (80%), cum. +42 bps (SEP / Dot Plot)
-  • Oct 2027: Hold (88%), cum. +40 bps
-  • Dec 2027: Hold (91%), cum. +39 bps (SEP / Dot Plot)
+- Add a 24-hour reminder ("Check FedWatch on daily-market-monitors.cloud.run, 10Y UST, and RKT positioning").
+- In each event description, include the current Kalshi baseline from my latest FedWatch report (example: Jan 2027 Hike 25bp / Mar 2027 Hike 25bp / Apr–Dec 2027 Hold; tag Mar/Jun/Sep/Dec as SEP / Dot Plot).
 Confirm the exact dates and HKT times before creating any duplicate events.
 ```
 
@@ -173,24 +176,24 @@ Confirm the exact dates and HKT times before creating any duplicate events.
 
 **Copy-paste prompt for Gemini Agent:**
 ```text
-Create Google Calendar events in Hong Kong Time (Asia/Hong_Kong) for Q1 2027 trading catalysts across my watchlist and macro bellwethers:
+Create Google Calendar events in Hong Kong Time (Asia/Hong_Kong) for upcoming trading catalysts across my active watchlist (data/watchlist.json) and macro bellwethers:
 1. Next confirmed or estimated earnings release dates for:
-   - Watchlist: NBIS (Nebius Group — 23.6% short float, 85.1% IV), BE (Bloom Energy — 71.2% IV, SpaceX/AI power catalyst), EROC (ERock, Inc. — 56.0% short float, 116.9% IV), RKT (Rocket Companies — S&P 500 inclusion & 10Y UST beta).
-   - Credit & GPU bellwethers: ORCL (Oracle — 356.5 bp 5Y CDS), CRWV (CoreWeave — 1,154.4 bp 5Y CDS), NVDA (NVIDIA — GPU rental/financing exposure).
+   - Watchlist: NBIS (Nebius Group — neocloud), BE (Bloom Energy — off-grid AI power), EROC (ERock, Inc. — high short-float power/infra), RKT (Rocket Companies — mortgage/rates beta), NVDA (NVIDIA — AI semis/Blackwell ramp), AVGO (Broadcom — custom AI XPUs/networking).
+   - Credit bellwethers: ORCL (Oracle 5Y CDS), CRWV (CoreWeave 5Y CDS).
    Mark unconfirmed dates as "[Est.]" and set a 48-hour reminder to review SEC EDGAR filings and options IV Rank.
-2. Monthly US Equity Options Expiration (OPEX) for Jan–Jun 2027 (3rd Friday of each month, set at 21:30 HKT US open, tagging Mar & Jun as "Quad Witching"). In the description note: "Check high-OI tickers: NBIS (1.79M OI, 0.97 P/C), RKT (1.01M OI, 0.20 P/C), BE (969K OI, 1.03 P/C), EROC (56% short float)."
+2. Monthly US Equity Options Expiration (OPEX) for Jan–Jun 2027 (3rd Friday of each month, set at 21:30 HKT US open, tagging Mar & Jun as "Quad Witching"). In the description note: "Check high-OI watchlist tickers and VIXpiration/OPEX pin risk on daily-market-monitors.cloud.run."
 ```
 
 ### 3. Morning 06:45 HKT Voice Rundown (Gemini Live — Tip #13)
 
-Run this in **Gemini Live** (mobile or desktop voice mode) at **06:45 HKT** right after the 06:00–06:30 HKT cron runs finish, while commuting or prepping for the day:
+Run this in **Gemini Live** (mobile or desktop voice mode) at **06:45 HKT** right after the **06:20 HKT** daily DAG finishes, while commuting or prepping for the day:
 
 ```text
-Good morning—give me a crisp 90-second HK morning market desk briefing in plain spoken English. Check my Google Calendar for any FOMC, earnings, or OPEX events in the next 72 hours, then walk me through overnight developments across my four desk pillars:
-1. Watchlist movers & filings: NBIS (baseline $95.17, 23.6% short float), BE ($212.42, AI data center power), EROC ($8.77, 56% short float), and NYSE: RKT ($15.64, S&P 500 inclusion—skip Reckitt Benckiser).
-2. US Rates & FedWatch: Any shift in 10Y Treasury yield vs. 5.04% or Jan/Mar 2027 Fed hike odds (86% / 61%).
-3. AI Credit Stress: Whether CoreWeave 5Y CDS (1,154 bp) or Oracle 5Y CDS (357 bp) moved toward their regime thresholds (CRWV 1,000/1,300 bp; ORCL 300/400 bp).
-4. GPU Compute Pricing: Any overnight pricing or financing headlines for B300 ($8.08 settle), B200 ($6.58 settle), or Nebius vs. CoreWeave.
+Good morning—give me a crisp 90-second HK morning market desk briefing in plain spoken English. Check my Google Calendar for any FOMC, earnings, or OPEX events in the next 72 hours, then walk me through overnight developments across my desk pillars:
+1. Active watchlist movers & filings: NBIS, BE, EROC, NYSE: RKT (skip Reckitt Benckiser), NVDA, and AVGO.
+2. US Rates & FedWatch: Any shift in 10Y nominal/real Treasury yields or FOMC hike/cut odds.
+3. AI Credit Stress: Whether CoreWeave 5Y CDS (1,000/1,300 bp bands) or Oracle 5Y CDS (300/400 bp bands) moved toward regime thresholds.
+4. GPU Compute Pricing & Positioning: Any overnight Ornn OCPI/OTPI or neocloud pricing headlines and major VIX/SPX positioning shifts.
 End with my top 2 action items before US pre-market opens at 16:00 HKT. Ask me if I want to drill into any single ticker.
 ```
 

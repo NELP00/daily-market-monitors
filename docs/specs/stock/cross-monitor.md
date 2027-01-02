@@ -11,14 +11,14 @@ Cross-row column stitching (attaching an older value to the latest date silently
 2. **Staleness Guard (`> max_age_days`, default `7`):** Return `{"_meta": {"date": latest_date_str, "age_days": row_age_days, "stale": True, "col_dates": {}, "wow_deltas": {}}}` with **zero** numeric/regime fields (downstream scorecard fires fail-closed `cap_veto`).
 3. **Fresh Row (`<= 7d`):** Populate non-empty fields from `latest_row` (`col_dates[col] = latest_date_str`). Declared `fallback_cols` (`crwv_bond_5y_bp`, `hyperscaler_bond_5y_bp`) scan backward within `<= 7d` and render inline `[YYYY-MM-DD]` whenever `col_date != latest_date_str`.
 4. **WoW Deltas (`wow_deltas`):** For declared `wow_cols`, diff against the row closest to `7d` earlier inside `[4, 14]` calendar days:
-   - `ai-credit-history.csv`: `crwv_5y_bp`, `orcl_5y_bp` (bp WoW)
+   - `ai-credit-history.csv`: `crwv_5y_bp`, `orcl_5y_bp`, `crwv_bond_5y_bp` (bp WoW)
    - `fedwatch-history.csv`: `us10y`, `real_10y` (bp WoW)
-   - `gpu-rent-history.csv`: `settle_{b300,b200,h200}`, `ornn_{b300,h100}`, `otpi_{closed,open}`
-   - `positioning-history.csv`: `vix`, `pm_score`
+   - `gpu-rent-history.csv`: `nebius_b300`, `settle_{b300,b200,h200}`, `ornn_{b300,h100}`, `otpi_{closed,open}`
+   - `positioning-history.csv`: `vix`, `skew`
 
 ## 2. Upstream Column Mapping & Power Fuel Input
 
-- **`positioning-history.csv`:** Maps 6 positioning regimes, `cta_score_effective` (prefers notional-weighted `cta_weighted_score`, legacy `cta_score` fallback), `pm_score` (`-14..+11`) / `pm_call`, `vix`, `skew`, `vix_ratio`, `move`, and `ccc_oas_bp` (also surfaced in AI Credit read-across with `[DISTRESSED]` `>= 1,000 bp` / `[STRESSED]` `>= 850 bp`).
+- **`positioning-history.csv`:** Maps 6 positioning regimes, `cta_score_effective` (prefers notional-weighted `cta_weighted_score`, legacy `cta_score` fallback), `pm_score` (`-14..+11`) / `pm_call`, `vix`, `skew`, `vix_ratio`, `move`, and `ccc_oas_bp` (also surfaced in AI Credit read-across with `[DISTRESSED]` `>= 1,100 bp`).
 - **`fedwatch-history.csv`:** `us10y`, `real_10y`, `be_10y`, `regime` + WoW bp deltas.
 - **`ai-credit-history.csv`:** `crwv_5y_bp`, `orcl_5y_bp`, `ford_5y_bp`, `stress_regime`, `transmission_stage`, `desk_directive` + sparse fallback (`<= 7d`) for `crwv_bond_5y_bp` / `hyperscaler_bond_5y_bp`. Renders `ORCL` tiers (`[ACUTE >=400 bp]` / `[ELEVATED 250–400 bp]`) for `dc_offtaker` (`BE`, `EROC`); for `ai_hyperscaler` (`NVDA`, `AVGO`), renders `CRWV 5Y CDS` as `_(info only)_` with zero single-name penalty/veto.
 - **`gpu-rent-history.csv`:** `nebius_*`, `settle_*`, `coreweave_*`, `ornn_*` (`b300`/`b200`/`h200`/`h100`), `otpi_{closed,open}`. Renders `GPU Pricing Power` (`NBIS`) and `AI Compute Demand Pulse` (`BE`/`EROC`/`NVDA`/`AVGO`, preferring Ornn OCPI over Gloom); appends `B300/H100` generational multiple for `ai_semis`/`ai_neocloud` and `AI Inference Token Economics (Ornn OTPI)` (`Closed/Open` multiple) when both OTPI fields exist.
@@ -39,7 +39,7 @@ Cross-row column stitching (attaching an older value to the latest date silently
 
 Optional `peers` override in `watchlist.json` supersedes `PEER_GROUPS`.
 
-**Provenance & Calibration:** `cross_monitor_csvs` is `ok` iff all CSV links in `macro_links` exist and are `<= 7d` (enforced in both live loader and `_build_stock_feed_states` fallback); `"energy"` maps to `energy_fuel`. Tier A: row coherence, `col_date`, `wow_deltas`, `cta_weighted_score`. Tier B: `10Y + 1.75%–2.15%` 30Y mortgage band. Tier C: `7d` TTL, `10Y >= 4.75%` / `Real 10Y >= 2.50%`, `CRWV >= 1,000/1,300 bp`, `ORCL >= 250/400 bp`, `CCC >= 850/1,000 bp`, fuel `<= -8%` / `>= +12%`.
+**Provenance & Calibration:** `cross_monitor_csvs` is `ok` iff all CSV links in `macro_links` exist and are `<= 7d` (enforced in both live loader and `_build_stock_feed_states` fallback); `"energy"` maps to `energy_fuel`. Tier A: row coherence, `col_date`, `wow_deltas`, `cta_weighted_score`. Tier B: `10Y + 1.75%–2.15%` 30Y mortgage band. Tier C: shared cross-monitor TTL & rates/credit cutoffs ([`pm-decision-framework.md`](../pm-decision-framework.md) §1.1), `CCC >= 1,100 bp` display tag, fuel `<= -8%` / `>= +12%`.
 
 ## 4. Invariants & Test Traceability (`test_monitor_stock_institutional.py`)
 

@@ -6,13 +6,13 @@ Normative for [`monitor_gpu_rent.py`](../../../scripts/monitors/monitor_gpu_rent
 
 ## 1. Model Tiers & Architecture
 
-| Tier | Inputs / Rules |
+| Tier *(definitions: [`pm-decision-framework.md`](../pm-decision-framework.md) §1)* | Inputs / Rules |
 | :--- | :--- |
-| **A — Direct** | Ornn OCPI volume-weighted winsorized transacted neocloud settles (6 institutional GPUs: `B300`, `B200`, `H200 SXM`, `H100 SXM`, `A100 SXM4`, `RTX PRO 6000 WS`; consumer `RTX 5090` excluded); Ornn OTPI OpenRouter-backed `$/Mtok` output pricing (`closed` 3-lab, `open` 8-lab, 4 frontier labs); Gloom multi-cloud list index & settle (`b300`/`b200`/`h200`/`h100`); Nebius (`NBIS`) OD; CoreWeave (`CRWV`) OD/Spot/`GB200`/`GB300 NVL72`. |
-| **B — Spreads & Drift** | Ornn OCPI 5D-median `30D` drift + `1D`/`1W`/`1M`/`3M` deltas; Ornn OTPI 5D-median `1W`/`1M`/`3M` deltas + `Closed/Open` moat ratio; same-vendor Gloom `List→Settle` spread (never mixing vendors); YoY vs. Dec 2025 base; Nebius vs. Ornn/Gloom/CoreWeave %. |
-| **C — Desk Heuristics** | `evaluate_gpu_collateral_regime` (`-8%`/`-30%` impaired, `-5%`/`-20%` softening), OTPI diagnostic callouts (`Frontier Warning`, `Bifurcated`, `Firm`, `Softening`), and `_build_pricing_signals` bullets (no empirical backtest; public rates/OpenRouter are proxies, not private multi-year cluster or enterprise API deals). |
+| **Tier A** | Ornn OCPI volume-weighted winsorized transacted neocloud settles (6 institutional GPUs: `B300`, `B200`, `H200 SXM`, `H100 SXM`, `A100 SXM4`, `RTX PRO 6000 WS`; consumer `RTX 5090` excluded); Ornn OTPI OpenRouter-backed `$/Mtok` output pricing (`closed` 3-lab, `open` 8-lab, 4 frontier labs); Gloom multi-cloud list index & settle (`b300`/`b200`/`h200`/`h100`); Nebius (`NBIS`) OD; CoreWeave (`CRWV`) OD/Spot/`GB200`/`GB300 NVL72`. |
+| **Tier B** | Ornn OCPI 5D-median `30D` drift + `1D`/`1W`/`1M`/`3M` deltas; Ornn OTPI 5D-median `1W`/`1M`/`3M` deltas + `Closed/Open` moat ratio; same-vendor Gloom `List→Settle` spread (never mixing vendors); YoY vs. Dec 2025 base; Nebius vs. Ornn/Gloom/CoreWeave %. |
+| **Tier C** | `evaluate_gpu_collateral_regime` (`-8%`/`-30%` impaired, `-5%`/`-20%` softening), OTPI diagnostic callouts (`Frontier Warning`, `Bifurcated`, `Firm`, `Softening`), and `_build_pricing_signals` bullets (public rates/OpenRouter are proxies, not private multi-year cluster or enterprise API deals). |
 
-- **Runtime & Rendering:** Python 3.12 (`uv` 5-package allowlist), `GpuRentConfig` / `config_from_env`, concurrent 5-feed fetch (`collect_feeds_parallel`), view-model builders in [`gpu_rent/report_context.py`](../../../scripts/monitors/gpu_rent/report_context.py), rendered through [`gpu_rent_report.md.j2`](../../../scripts/templates/gpu_rent_report.md.j2) with `### Feed Provenance & Health` (`FEED_PROVENANCE_ORDER`: `ornn`, `ornn_otpi`, `gloom_index`, `nebius`, `coreweave`) placed directly before `### Coverage Boundary`.
+- **Runtime & Rendering:** Python 3.12 ([`pyproject.toml`](../../../pyproject.toml)), `GpuRentConfig` / `config_from_env`, concurrent 5-feed fetch (`collect_feeds_parallel`), view-model builders in [`gpu_rent/report_context.py`](../../../scripts/monitors/gpu_rent/report_context.py), rendered through [`gpu_rent_report.md.j2`](../../../scripts/templates/gpu_rent_report.md.j2) with `### Feed Provenance & Health` (`FEED_PROVENANCE_ORDER`: `ornn`, `ornn_otpi`, `gloom_index`, `nebius`, `coreweave`) placed directly before `### Coverage Boundary`.
 - **Schedule & Persistence:** Scheduled via [`daily-monitors-dag.yml`](../../../.github/workflows/daily-monitors-dag.yml) (see [`workflow-loops-and-architecture-spec.md`](../../architecture/workflow-loops-and-architecture-spec.md) §2.1 for wave order & cadence); [`gpu-rent-daily-monitor.yml`](../../../.github/workflows/gpu-rent-daily-monitor.yml) is `workflow_dispatch`-only. Prior CSVs pull from and updated CSVs/SVGs/reports push to **Firestore** via `sync-monitor-firestore` ([`sync_firestore.py`](../../../scripts/ops/sync_firestore.py)); nothing generated is committed to Git.
 
 ```mermaid
@@ -79,15 +79,7 @@ Drift priority across benchmark GPUs (`B300`, `B200`, `H100 SXM`): (1) **Ornn OC
 - **SVGs ([`gpu_rent/charts.py`](../../../scripts/monitors/gpu_rent/charts.py)):**
   - `data/gpu-rent-trend.svg` (`generate_trend_svg` → `/api/gpu-trend.svg`): **`920 × 640`** dual-panel (Top: Ornn OCPI 90D daily + Nebius OD diamonds; Bottom: Gloom list index `2025-01+` + Ornn squares/Nebius diamonds); falls back to **`880 × 390`** single-panel without Ornn history.
   - `data/gpu-rent-otpi-trend.svg` (`generate_otpi_trend_svg` → `/api/gpu-rent-otpi-trend.svg`): **`920 × 560`** dual-panel 5D-rolling-median SVG (Top: Closed Frontier labs + composite; Bottom: Open-Weight + `Closed/Open` moat; max 90 pts, no-op if `< 2`).
-- **Web Summary Regexes (`web/server.js` `extractSummaryMetrics`, unscoped first-match-wins):**
-
-```text
-b200   /\|\s*\*\*B200\*\*\s*\|\s*\*\*\$([\d.]+)\*\*/
-h200   /\|\s*\*\*H200 SXM\*\*\s*\|\s*\*\*\$([\d.]+)\*\*/
-h100   /\|\s*\*\*H100 SXM\*\*\s*\|\s*\*\*\$([\d.]+)\*\*/
-```
-
-  *Non-Collision Invariant:* Ornn OCPI formats col 2 as `**$x.xx/hr**` and OTPI uses non-GPU labels (`**$0.xxxx/Mtok**`), so unscoped regexes skip both Ornn tables and extract **Nebius** OD rows.
+- **Web Summary Contract (`extractSummaryMetrics` in [`web/server.js`](../../../web/server.js), regex SSoT; enforced by [`check_summary_contract.js`](../../../tests/web/check_summary_contract.js)):** Unscoped first-match extraction for `b200`, `h200`, and `h100` (`| **B200** | **$x.xx** |`, `| **H200 SXM** | **$x.xx** |`, `| **H100 SXM** | **$x.xx** |`). *Non-Collision Invariant:* Ornn OCPI formats col 2 as `**$x.xx/hr**` and OTPI uses non-GPU labels (`**$0.xxxx/Mtok**`), so unscoped matches skip both Ornn tables and extract **Nebius** OD rows.
 - **Interactive Dashboard Proxies (`web/server.js`):** 15-min cached `$0` proxies with stale-while-error fallback: `GET /api/ornn-ocpi-trend` (OCPI 6 GPUs + Nebius overlay) and `GET /api/ornn-otpi-trend` (OTPI weight-class + 4 labs).
 
 ## 4. Failure Modes & Coverage Boundary

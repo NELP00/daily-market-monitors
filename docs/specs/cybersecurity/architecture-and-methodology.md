@@ -1,30 +1,24 @@
-# Cybersecurity Theme Monitor (`v2`) — Architecture, Methodology & Provenance Spec
+# Cybersecurity Theme Monitor — Architecture, Methodology & Provenance Spec
 
-**Document Version:** `2.0`  
-**Effective Date:** `2026-12-29`  
-**Status:** Normative peer-review specification for [`scripts/monitors/monitor_cybersecurity.py`](../../../scripts/monitors/monitor_cybersecurity.py) and [`.github/workflows/cybersecurity-daily-monitor.yml`](../../../.github/workflows/cybersecurity-daily-monitor.yml)  
-**Verified By:** [`tests/python/monitors/test_monitor_cybersecurity.py`](../../../tests/python/monitors/test_monitor_cybersecurity.py), [`tests/web/check_summary_contract.js`](../../../tests/web/check_summary_contract.js), [`scripts/ops/verify_gates.py`](../../../scripts/ops/verify_gates.py)  
-**Consumer Contract:** [`web/server.js`](../../../web/server.js) (`extractSummaryMetrics`, `MACRO_MONITORS[].scheduleHkt` synced to the daily DAG in [`workflow-loops-and-architecture-spec.md`](../../architecture/workflow-loops-and-architecture-spec.md) §2.1)
+Normative for [`monitor_cybersecurity.py`](../../../scripts/monitors/monitor_cybersecurity.py) and [`cybersecurity-daily-monitor.yml`](../../../.github/workflows/cybersecurity-daily-monitor.yml). Tests: [`test_monitor_cybersecurity.py`](../../../tests/python/monitors/test_monitor_cybersecurity.py), [`check_summary_contract.js`](../../../tests/web/check_summary_contract.js), [`verify_gates.py`](../../../scripts/ops/verify_gates.py). Consumer: [`web/server.js`](../../../web/server.js) (`extractSummaryMetrics`, `MACRO_MONITORS[].scheduleHkt` synced to [`workflow-loops-and-architecture-spec.md`](../../architecture/workflow-loops-and-architecture-spec.md) §2.1).
 
 ---
 
-## 1. Single Purpose, Model Tiers & Validation Disclosure
+## 1. Single Purpose & Model Tiers
 
-`monitor_cybersecurity.py` delivers a daily institutional briefing on the 14-stock Cybersecurity equity universe, ETF relative strength (`CIBR`, `HACK`, `BUG` vs. `IGV` & `QQQ`), valuation-vs-growth dispersion, threat-demand telemetry (CISA KEV, ransomware.live leak sites, SEC EDGAR `8-K` Item 1.05 / 8.01), implied estimate revisions, and a 9-signal PM sizing scorecard.
+`monitor_cybersecurity.py` delivers a daily institutional briefing on the 14-stock Cybersecurity equity universe, ETF relative strength (`CIBR`, `HACK`, `BUG` vs. `IGV` & `QQQ`), valuation-vs-growth dispersion, threat-demand telemetry (CISA KEV, ransomware.live leak sites, SEC EDGAR `8-K` Item 1.05 / 8.01), implied estimate revisions, and a 9-signal PM sizing scorecard. *(Model Tier A/B/C definitions & non-backtest disclosure: [`pm-decision-framework.md`](../pm-decision-framework.md) §1.)*
 
-| Tier | Definition | Examples in `monitor_cybersecurity.py` |
-| :--- | :--- | :--- |
-| **Tier A — Direct Public / Regulatory Telemetry** | Exact counts and quoted fundamentals | 14-stock Finviz snapshot & ETF prices, CISA KEV catalog dates/vendors, ransomware.live monthly victim counts, SEC EFTS `8-K` Item `1.05` / `8.01` hits, 3 history CSVs. |
-| **Tier B — Literature / Street-Standard Approximations** | Standard equity comps & proxy derivations | Rule of 40 (`Sales Growth + FCF/Margin proxy`), `EV/Sales ÷ Growth`, implied Fwd EPS proxy (`Price ÷ Fwd P/E`), 4W revision delta across `>= 28D` comps snapshots, batch-adjusted KEV velocity (vendor-day clustering to dampen bulk dumps). |
-| **Tier C — Discretionary PM Heuristics** | Desk-calibrated regime & scorecard rules | 5 theme regimes (`±4% / -5%` vs `IGV`, `>= 20%` breakout, `>= 1.35x` KEV spike), 9-signal scorecard (`max = 14`, threat capped at `±1`), macro discount-rate veto (`Real 10Y >= 2.50%`, `+20 bp` 4W jump, fragile positioning regex). |
-
-> **Validation Status Disclosure:** Deterministically verified by 6 unit-test suites in [`tests/python/monitors/test_monitor_cybersecurity.py`](../../../tests/python/monitors/test_monitor_cybersecurity.py), `verify_gates.py`, and `check_summary_contract.js`. No multi-year historical backtest of scorecard weights or implied-EPS revision proxies has been performed.
+| Tier | Examples in `monitor_cybersecurity.py` |
+| :--- | :--- |
+| **Tier A** | 14-stock Finviz snapshot & ETF prices, CISA KEV catalog dates/vendors, ransomware.live monthly victim counts, SEC EFTS `8-K` Item `1.05` / `8.01` hits, 3 history CSVs. |
+| **Tier B** | Rule of 40 (`Sales Growth + FCF/Margin proxy`), `EV/Sales ÷ Growth`, implied Fwd EPS proxy (`Price ÷ Fwd P/E`), 4W revision delta across `>= 28D` comps snapshots, batch-adjusted KEV velocity (vendor-day clustering to dampen bulk dumps). |
+| **Tier C** | 5 theme regimes (`±4% / -5%` vs `IGV`, `>= 20%` breakout, `>= 1.35x` KEV spike), 9-signal scorecard (`max = 14`, threat capped at `±1`), macro discount-rate veto (shared cross-monitor cutoffs in [`pm-decision-framework.md`](../pm-decision-framework.md) §1.1, `+20 bp` 4W jump, fragile positioning regex). |
 
 ---
 
 ## 2. Architecture & Data Flow
 
-- **Runtime:** Python 3.12 via locked [`uv`](../../../pyproject.toml) 5-package runtime allowlist (`httpx`, `tenacity`, `pydantic`, `beautifulsoup4`, `jinja2`). Uses `CybersecurityConfig` / `config_from_env` and delegates `_parse_float`, `_median`, `_f`, `HysteresisPolicy` / `replay_hysteresis_note`, `fetch_finviz_screener_views`, `rss.py`, `render_svg_document(..., background=None)`, `HKT`, and `emit_report_output` to [`scripts/common/`](../../../scripts/common/__init__.py) while retaining `statistics` for `pstdev` and `compute_universe_stats`.
+- **Runtime:** Python 3.12 via locked `uv` runtime allowlist ([`pyproject.toml`](../../../pyproject.toml)). Uses `CybersecurityConfig` / `config_from_env` and delegates `_parse_float`, `_median`, `_f`, `HysteresisPolicy` / `replay_hysteresis_note`, `fetch_finviz_screener_views`, `rss.py`, `render_svg_document(..., background=None)`, `HKT`, and `emit_report_output` to [`scripts/common/`](../../../scripts/common/__init__.py) while retaining `statistics` for `pstdev` and `compute_universe_stats`.
 - **Modular Renderers:** `build_markdown()` packs `CyberReportContext` and delegates to `_render_cyber_executive_and_scorecard(ctx)`, `_render_cyber_etf_and_subsector_sections`, `_render_cyber_comps_and_threat_sections`, and `_render_cyber_vendor_news_and_boundary`.
 - **Schedule & Persistence:** Scheduled via [`daily-monitors-dag.yml`](../../../.github/workflows/daily-monitors-dag.yml) downstream of `fedwatch` and `positioning` (see [`workflow-loops-and-architecture-spec.md`](../../architecture/workflow-loops-and-architecture-spec.md) §2.1 for wave order & cadence); [`cybersecurity-daily-monitor.yml`](../../../.github/workflows/cybersecurity-daily-monitor.yml) is `workflow_dispatch`-only. CSVs, SVG, and report sync via **Firestore** (`sync-monitor-firestore`, not Git).
 
@@ -129,17 +123,17 @@ All 3 CSVs sync via **Firestore** (not tracked in Git):
 
 ## 5. Downstream Web Contract (`web/server.js`)
 
-Verbatim regexes executed by `extractSummaryMetrics` in [`web/server.js`](../../../web/server.js#L371-L386):
+Regex SSoT lives in `extractSummaryMetrics` ([`web/server.js`](../../../web/server.js)) and is enforced live by [`check_summary_contract.js`](../../../tests/web/check_summary_contract.js). Producer Markdown must emit these 7 summary tokens:
 
-| Summary Field | Exact Regex in `web/server.js` | Producer Output |
-| :--- | :--- | :--- |
-| `regime` | `/\*\*Theme Regime:\s*`([^`]+)`\*\*/` | `**Theme Regime: \`<LABEL>\`**` |
-| `cibr1m` | ``/`CIBR`\s+\*\*([+-]?[\d.]+%)\*\*\s+1M/`` | `` `CIBR` **+x.x%** 1M `` |
-| `vsIgv1m` | ``/vs\s+`IGV`\s+\*\*([+-]?[\d.]+%)\*\*\s+1M/`` | `` vs `IGV` **+x.x%** 1M `` |
-| `kev30d` | `/\*\*30D:\s*(\d+)\*\*/` | `**30D: <N>**` |
-| `medPs` | `/Median P\/S\s+\*\*([\d.]+x)\*\*/` | `Median P/S **x.xx**` |
-| `pmCall` | `/\*\*PM Sizing Call:\s*`([^`]+)`\*\*/` | `**PM Sizing Call: \`<CALL>\`**` |
-| `pmScore` | `/Scorecard\s+\*\*([+-]?\d+)\*\*/` | `Scorecard **+N**` |
+| Summary Field | CI-Required | Required Producer Output |
+| :--- | :-: | :--- |
+| `regime` | Yes | `**Theme Regime: \`<LABEL>\`**` |
+| `cibr1m` | Yes | `` `CIBR` **+x.x%** 1M `` |
+| `vsIgv1m` | No | `` vs `IGV` **+x.x%** 1M `` |
+| `kev30d` | Yes | `**30D: <N>**` |
+| `medPs` | No | `Median P/S **x.xx**` |
+| `pmCall` | No | `**PM Sizing Call: \`<CALL>\`**` |
+| `pmScore` | No | `Scorecard **+N**` |
 
 ---
 
