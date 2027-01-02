@@ -35,6 +35,8 @@ class FedWatchRatesDeps:
 NYFED_EFFR_URL = "https://markets.newyorkfed.org/api/rates/unsecured/effr/last/5.json"
 NYFED_SOFR_URL = "https://markets.newyorkfed.org/api/rates/secured/sofr/last/5.json"
 NYFED_RRP_URL = "https://markets.newyorkfed.org/api/rp/reverserepo/all/results/last/5.json"
+FRED_IORB_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=IORB"
+FRED_NFCI_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=NFCI"
 
 
 def _parse_ust_date(raw: str) -> str:
@@ -238,6 +240,20 @@ def fetch_treasury_curves(
                 detail="nominal ok; real yields & breakevens unavailable",
             )
 
+    def _tenor_chg_bp(rows_src: list[dict[str, str]], col: str, idx: int) -> float | None:
+        if len(rows_src) <= idx:
+            return None
+        cur_v = _parse_float(rows_src[0].get(col))
+        old_v = _parse_float(rows_src[idx].get(col))
+        if cur_v is None or old_v is None:
+            return None
+        return round((cur_v - old_v) * 100.0, 1)
+
+    us10y_chg_63d_bp = _tenor_chg_bp(nom_rows, "10 Yr", 63)
+    us10y_chg_126d_bp = _tenor_chg_bp(nom_rows, "10 Yr", 126)
+    real10_chg_63d_bp = _tenor_chg_bp(real_rows, "10 YR", 63)
+    real10_chg_126d_bp = _tenor_chg_bp(real_rows, "10 YR", 126)
+
     return {
         "date": latest.get("Date", latest_iso),
         "iso_date": latest_iso,
@@ -250,6 +266,10 @@ def fetch_treasury_curves(
         "fwd_5y5y": fwd_5y5y,
         "curve_move_1w": curve_move_1w,
         "curve_move_1m": curve_move_1m,
+        "us10y_chg_63d_bp": us10y_chg_63d_bp,
+        "us10y_chg_126d_bp": us10y_chg_126d_bp,
+        "real10_chg_63d_bp": real10_chg_63d_bp,
+        "real10_chg_126d_bp": real10_chg_126d_bp,
         "series_60d": series_60d[-60:],
     }
 
@@ -259,7 +279,7 @@ def fetch_nyfed_plumbing(
     deps: FedWatchRatesDeps,
     feed_states: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Fetch official NY Fed EFFR, Target Range, SOFR, and ON RRP balance."""
+    """Fetch official NY Fed EFFR, Target Range, SOFR (5-session history), and ON RRP balance."""
     out: dict[str, Any] = {}
     missing: list[str] = []
     retryables: list[bool] = []
@@ -290,6 +310,14 @@ def fetch_nyfed_plumbing(
             out["sofr"] = _parse_float(lat.get("percentRate"))
             out["sofr_p99"] = _parse_float(lat.get("percentPercentile99"))
             out["sofr_vol_bn"] = _parse_float(lat.get("volumeInBillions"))
+            sofr_hist: list[tuple[str, float, float | None]] = []
+            for row in rates:
+                d_s = str(row.get("effectiveDate") or "")[:10]
+                s_v = _parse_float(row.get("percentRate"))
+                p99_v = _parse_float(row.get("percentPercentile99"))
+                if d_s and s_v is not None:
+                    sofr_hist.append((d_s, s_v, p99_v))
+            out["sofr_history"] = sofr_hist
         else:
             missing.append("SOFR (empty)")
     except Exception as exc:
@@ -343,5 +371,90 @@ def fetch_nyfed_plumbing(
                 retryable=any(retryables) if retryables else True,
             )
     return out
+
+
+def _parse_fred_csv_series(raw_bytes: bytes, *, tail: int = 40) -> list[tuple[str, float]]:
+    """Parse a 2-column FRED CSV (`observation_date,VALUE`) into chronological `(date, float)` pairs."""
+    text = raw_bytes.decode("utf-8", errors="replace").lstrip("\ufeff").strip()
+    out: list[tuple[str, float]] = []
+    for row in csv.reader(io.StringIO(text)):
+        if len(row) < 2:
+            continue
+        d_s = row[0].strip()[:10]
+        if not d_s or d_s.lower().startswith("date") or d_s.lower().startswith("observation"):
+            continue
+        val = _parse_float(row[1])
+        if val is not None:
+            out.append((d_s, val))
+    return out[-tail:] if tail > 0 else out
+
+
+def fetch_fred_iorb_and_nfci(
+    *,
+    deps: FedWatchRatesDeps,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Fetch official $0 FRED IORB (reserve-balance rate) and weekly Chicago Fed NFCI."""
+    out: dict[str, Any] = {}
+    missing: list[str] = []
+    retryables: list[bool] = []
+    cosd = (dt.date.today() - dt.timedelta(days=540)).isoformat()
+
+    try:
+        iorb_series = _parse_fred_csv_series(
+            deps.http_get(f"{FRED_IORB_URL}&cosd={cosd}", timeout=14), tail=10
+        )
+        if iorb_series:
+            out["iorb_date"], out["iorb"] = iorb_series[-1]
+        else:
+            missing.append("IORB (empty)")
+    except Exception as exc:
+        print(f"[warn] FRED IORB unavailable: {exc}", file=sys.stderr)
+        r, ret = deps.classify_fetch_error(exc)
+        missing.append(f"IORB ({r})")
+        retryables.append(ret)
+
+    try:
+        nfci_series = _parse_fred_csv_series(
+            deps.http_get(f"{FRED_NFCI_URL}&cosd={cosd}", timeout=14), tail=40
+        )
+        if nfci_series:
+            out["nfci_series"] = nfci_series
+            out["nfci_date"], out["nfci"] = nfci_series[-1]
+        else:
+            missing.append("NFCI (empty)")
+    except Exception as exc:
+        print(f"[warn] FRED NFCI unavailable: {exc}", file=sys.stderr)
+        r, ret = deps.classify_fetch_error(exc)
+        missing.append(f"NFCI ({r})")
+        retryables.append(ret)
+
+    if feed_states is not None:
+        as_of = out.get("iorb_date") or out.get("nfci_date") or ""
+        if not missing:
+            feed_states["fred_plumbing_fci"] = make_feed_state(
+                "FRED (`IORB + Chicago Fed NFCI`)",
+                "ok",
+                as_of=as_of,
+                detail=f"IORB {out['iorb']:.2f}% · NFCI {out['nfci']:+.3f}",
+            )
+        elif out.get("iorb") is not None or out.get("nfci") is not None:
+            feed_states["fred_plumbing_fci"] = make_feed_state(
+                "FRED (`IORB + Chicago Fed NFCI`)",
+                "degraded",
+                as_of=as_of,
+                reason="; ".join(missing),
+                retryable=any(retryables),
+                detail="1/2 sub-feeds ok",
+            )
+        else:
+            feed_states["fred_plumbing_fci"] = make_feed_state(
+                "FRED (`IORB + Chicago Fed NFCI`)",
+                "unavailable",
+                reason="; ".join(missing) or "fred_unavailable",
+                retryable=any(retryables) if retryables else True,
+            )
+    return out
+
 
 

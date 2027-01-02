@@ -295,6 +295,93 @@ class TestMonitorCybersecurity(unittest.TestCase):
         self.assertRegex(md, r"vs\s+`IGV`\s+\*\*([+-]?[\d.]+%)\*\*\s+1M")
         self.assertIn("Coverage **0/14** names", md)
 
+    def test_phase4_fy_rollover_guard_and_63d_universe_quadrants(self) -> None:
+        start_d = dt.date(2026, 9, 25)
+        d = start_d
+        dates: list[dt.date] = []
+        while len(dates) < 65:
+            if d.weekday() < 5:
+                dates.append(d)
+            d += dt.timedelta(days=1)
+        ref_date = dates[-1]
+
+        rows: list[dict[str, str]] = []
+        for i, pd in enumerate(dates):
+            frac = i / max(1, len(dates) - 1)
+            # CRWD: true EARNINGS-LED COMPRESSION (+12% EPS, +5% price)
+            crwd_px = 300.0 + 15.0 * frac
+            crwd_eps = 4.0 + 0.48 * frac
+            rows.append(
+                {
+                    "date": pd.isoformat(),
+                    "ticker": "CRWD",
+                    "price": f"{crwd_px:.2f}",
+                    "fwd_pe": f"{crwd_px / crwd_eps:.2f}",
+                    "fwd_eps": f"{crwd_eps:.4f}",
+                    "target": "360",
+                }
+            )
+            # S: DRAWDOWN DE-RATING (-18% price, flat EPS -> MUST NOT spoof compression)
+            s_px = 25.0 - 4.5 * frac
+            s_eps = 0.50 + 0.005 * frac
+            rows.append(
+                {
+                    "date": pd.isoformat(),
+                    "ticker": "S",
+                    "price": f"{s_px:.2f}",
+                    "fwd_pe": f"{s_px / s_eps:.2f}",
+                    "fwd_eps": f"{s_eps:.4f}",
+                    "target": "28",
+                }
+            )
+            # PANW: mechanical +24% FY rollover jump on quiet price day within the 28D window
+            panw_px = 180.0 + 2.0 * frac
+            panw_eps = 3.0 * (1.24 if i >= 55 else 1.0)
+            rows.append(
+                {
+                    "date": pd.isoformat(),
+                    "ticker": "PANW",
+                    "price": f"{panw_px:.2f}",
+                    "fwd_pe": f"{panw_px / panw_eps:.2f}",
+                    "fwd_eps": f"{panw_eps:.4f}",
+                    "target": "210",
+                }
+            )
+
+        revs = mc.compute_revisions(rows, ref_date, lookback_days=28)
+        self.assertTrue(revs["PANW"]["fy_rollover"])
+        self.assertIsNone(revs["PANW"]["fwd_eps_chg"])
+        self.assertFalse(revs["CRWD"]["fy_rollover"])
+        self.assertIsNotNone(revs["CRWD"]["fwd_eps_chg"])
+
+        quads = mc.compute_universe_quadrants(rows, ref_date, min_sessions=63)
+        self.assertEqual(quads["ready_count"], 3)
+        self.assertEqual(quads["by_ticker"]["CRWD"]["quadrant"], "EARNINGS-LED COMPRESSION")
+        self.assertEqual(quads["by_ticker"]["S"]["quadrant"], "DRAWDOWN DE-RATING")
+        self.assertEqual(quads["by_ticker"]["PANW"]["quadrant"], "FY ROLLOVER GUARD")
+
+        now_utc = dt.datetime.combine(ref_date, dt.time(0, 0), tzinfo=dt.timezone.utc)
+        md, _ = mc.build_markdown(
+            etfs={"CIBR": {"perf4w": "3.0", "sma200": "5.0", "sma50": "2.0"}, "IGV": {"perf4w": "1.0"}},
+            stocks={
+                "CRWD": {"price": "315", "PS": "12", "forwardPE": "70", "rsi": "55", "sma50": "2", "sma200": "5"},
+                "PANW": {"price": "182", "PS": "10", "forwardPE": "49", "rsi": "52", "sma50": "1", "sma200": "4"},
+                "S": {"price": "20.5", "PS": "6", "forwardPE": "41", "rsi": "42", "sma50": "-5", "sma200": "-8"},
+            },
+            kev=None,
+            sec=[],
+            macro_rates={},
+            news=[],
+            now_utc=now_utc,
+            revisions=revs,
+            eps_pe_quadrants=quads,
+        )
+        self.assertIn("⚠️ FY roll", md)
+        self.assertIn("63D Valuation-vs-Revision Quadrants", md)
+        self.assertIn("**EARNINGS-LED COMPRESSION** (1): `CRWD`", md)
+        self.assertIn("**DRAWDOWN DE-RATING** (1): `S`", md)
+        self.assertIn("**FY ROLLOVER GUARD** (1): `PANW`", md)
+
 
 if __name__ == "__main__":
     unittest.main()

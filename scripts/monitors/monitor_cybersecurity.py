@@ -45,6 +45,10 @@ from scripts.common.core_analysis.hysteresis import HysteresisPolicy, replay_hys
 from scripts.common.core_analysis.parsing import fmt_num, safe_median
 from scripts.common.core_analysis.parsing import parse_float as _common_parse_float
 from scripts.common.core_analysis.time_utils import HKT, iso_date_age_days, us_market_date
+from scripts.common.core_analysis.valuation_earnings import (
+    classify_eps_pe_quadrant,
+    detect_fy_rollover_step,
+)
 from scripts.common.io.csv_history import load_csv_by_date
 from scripts.common.io.csv_history import upsert_csv_rows as _common_upsert_csv_rows
 from scripts.common.io.monitor_io import emit_report_output
@@ -543,9 +547,21 @@ def compute_revisions(rows: list[dict[str, str]], ref_date: dt.date, lookback_da
         base = next((r for r in reversed(rs) if r["date"] <= cutoff), None)
         if not cur or not base:
             continue
+        win_series: list[tuple[str, float, float]] = []
+        for r in rs:
+            if base["date"] <= r["date"] <= cur["date"]:
+                px_v = _parse_float(r.get("price"))
+                eps_v = _parse_float(r.get("fwd_eps"))
+                if px_v is not None and px_v > 0 and eps_v is not None and eps_v > 0:
+                    win_series.append((r["date"], px_v, eps_v))
+        rollover = detect_fy_rollover_step(win_series)
         e0, e1 = _parse_float(base.get("fwd_eps")), _parse_float(cur.get("fwd_eps"))
         t0, t1 = _parse_float(base.get("target")), _parse_float(cur.get("target"))
-        eps_chg = round((e1 / e0 - 1.0) * 100.0, 1) if (e0 and e1 and e0 > 0) else None
+        eps_chg = (
+            None
+            if rollover["detected"]
+            else (round((e1 / e0 - 1.0) * 100.0, 1) if (e0 and e1 and e0 > 0) else None)
+        )
         tgt_chg = round((t1 / t0 - 1.0) * 100.0, 1) if (t0 and t1 and t0 > 0) else None
         if eps_chg is not None and abs(eps_chg) > 150.0:
             eps_chg = None
@@ -555,8 +571,61 @@ def compute_revisions(rows: list[dict[str, str]], ref_date: dt.date, lookback_da
             "base_date": base["date"],
             "fwd_eps_chg": eps_chg,
             "target_chg": tgt_chg,
+            "fy_rollover": bool(rollover["detected"]),
+            "rollover_date": str(rollover.get("date") or ""),
         }
     return out
+
+
+def compute_universe_quadrants(
+    rows: list[dict[str, str]],
+    ref_date: dt.date,
+    *,
+    min_sessions: int = 63,
+) -> dict[str, Any]:
+    """Classify each cybersecurity ticker's 63D ΔFwd EPS vs. ΔFwd P/E quadrant (FY-rollover & trend guarded)."""
+    by_tk: dict[str, list[dict[str, str]]] = {}
+    today = ref_date.isoformat()
+    for r in rows:
+        tk = (r.get("ticker") or "").strip().upper()
+        d_s = (r.get("date") or "").strip()[:10]
+        if tk and d_s and d_s <= today:
+            by_tk.setdefault(tk, []).append(r)
+
+    by_ticker: dict[str, dict[str, Any]] = {}
+    groups: dict[str, list[str]] = {}
+    max_sessions = 0
+    ready_count = 0
+
+    for tk, _name, _sub in CYBER_UNIVERSE:
+        rs = by_tk.get(tk)
+        if not rs:
+            continue
+        series = [
+            (
+                str(r.get("date") or "")[:10],
+                _parse_float(r.get("price")),
+                _parse_float(r.get("fwd_eps")),
+                _parse_float(r.get("fwd_pe")),
+            )
+            for r in rs
+        ]
+        q = classify_eps_pe_quadrant(series, min_sessions=min_sessions)
+        by_ticker[tk] = q
+        sess = int(q.get("sessions_available") or 0)
+        if sess > max_sessions:
+            max_sessions = sess
+        if q.get("status") in ("OK", "FY_ROLLOVER_GUARD"):
+            ready_count += 1
+            groups.setdefault(str(q["quadrant"]), []).append(tk)
+
+    return {
+        "by_ticker": by_ticker,
+        "groups": groups,
+        "max_sessions": max_sessions,
+        "min_sessions": min_sessions,
+        "ready_count": ready_count,
+    }
 
 
 # --------------------------------------------------------------------------------------
@@ -844,6 +913,7 @@ def build_markdown(
     revisions: dict[str, dict[str, Any]] | None = None,
     positioning: dict[str, Any] | None = None,
     prior_history_rows: list[dict[str, str]] | None = None,
+    eps_pe_quadrants: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     now_hkt = now_utc.astimezone(HKT)
     ref_date = now_hkt.date()
@@ -931,7 +1001,7 @@ def build_markdown(
         med_rev=med_rev, real_10y=real_10y, us10y=us10y, real_chg=real_chg,
         kev=kev, ransomware=ransomware, sec105_30=sec105_30, sec105_90=sec105_90,
         sec801_30=sec801_30, positioning=positioning, chart_url=chart_url,
-        hysteresis_note=hysteresis_note,
+        hysteresis_note=hysteresis_note, eps_pe_quadrants=eps_pe_quadrants,
     )
     md = render_cyber_markdown(
         report_ctx,
@@ -1077,9 +1147,11 @@ def main() -> int:
     positioning = read_latest_positioning(Path(cfg.positioning_csv_path), ref_date=mkt_date)
 
     revisions: dict[str, dict[str, Any]] = {}
+    eps_pe_quadrants: dict[str, Any] | None = None
     if cfg.comps_history_path and stocks:
         rows = update_comps_history(Path(cfg.comps_history_path), hkt_today.isoformat(), stocks)
         revisions = compute_revisions(rows, hkt_today)
+        eps_pe_quadrants = compute_universe_quadrants(rows, hkt_today)
 
     prior_history_rows: list[dict[str, str]] = []
     if cfg.history_path and Path(cfg.history_path).exists():
@@ -1102,6 +1174,7 @@ def main() -> int:
         revisions=revisions,
         positioning=positioning,
         prior_history_rows=prior_history_rows,
+        eps_pe_quadrants=eps_pe_quadrants,
     )
 
     if cfg.history_path:

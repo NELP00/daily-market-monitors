@@ -22,6 +22,7 @@ from scripts.common.core_analysis.parsing import parse_float as _common_parse_fl
 from scripts.common.core_analysis.time_utils import iso_date_age_days
 from scripts.common.tauric.client import parse_tauric_http_error as _common_parse_tauric_http_error
 from scripts.common.tauric.feeds import (
+    extract_chain_25d_skew,
     extract_options_breakdown_totals,
     fetch_tauric_options_bundle,
     fetch_tauric_security_enrichment,
@@ -141,16 +142,8 @@ def parse_tauric_options_chain_greeks(
         if ba_vals:
             atm_ba_pct = round(sum(ba_vals) / len(ba_vals), 1)
 
-        # 25-delta Put minus 25-delta Call IV skew (in vol points); guard delta proximity within ±0.15
-        c_delta = [r for r in calls if _parse_float(r.get("delta")) is not None]
-        p_delta = [r for r in puts if _parse_float(r.get("delta")) is not None]
-        if c_delta and p_delta:
-            c25 = min(c_delta, key=lambda r: abs(float(r["delta"]) - 0.25))
-            p25 = min(p_delta, key=lambda r: abs(float(r["delta"]) + 0.25))
-            if abs(float(c25["delta"]) - 0.25) <= 0.15 and abs(float(p25["delta"]) + 0.25) <= 0.15:
-                skew_25d_pts = round(
-                    (float(p25["implied_volatility"]) - float(c25["implied_volatility"])) * 100.0, 1
-                )
+        # 25-delta Put minus 25-delta Call IV skew (in vol points); delegated to shared Layer 1 helper
+        skew_25d_pts = extract_chain_25d_skew(chain_payload, spot_fallback=spot).get("skew_25d_pts")
 
     # Unsigned OI-GEX ($M per 1% spot move): sum(gamma * OI * multiplier * spot^2 * 0.01) / 1e6
     gex_usd = 0.0
@@ -251,6 +244,17 @@ def parse_tauric_options_positioning(
         if lv is not None and spot > 0 and abs((lv / spot) - 1.0) <= 0.03:
             pin_notes.append(f"near {lbl} ${lv:g} ({((lv / spot) - 1.0) * 100.0:+.1f}%)")
 
+    front_dte: int | None = None
+    if near_exp and session_date:
+        try:
+            d_exp = dt.date.fromisoformat(near_exp[:10])
+            d_ses = dt.date.fromisoformat(session_date[:10])
+            diff = (d_exp - d_ses).days
+            if diff >= 0:
+                front_dte = diff
+        except ValueError:
+            front_dte = None
+
     pc_oi_ratio = round(tot_put_oi / tot_call_oi, 2) if tot_call_oi > 0 else None
     return {
         "symbol": symbol.upper(),
@@ -261,6 +265,7 @@ def parse_tauric_options_positioning(
         "pc_oi_ratio": pc_oi_ratio,
         "nearest_expiry": near_exp,
         "next_expiry": next_exp,
+        "front_dte": front_dte,
         "nearest_vol_share_pct": near_share_pct,
         "max_pain": max_pain,
         "max_pain_dist_pct": max_pain_dist_pct,

@@ -28,13 +28,14 @@ Normative architecture docs and domain-level institutional specifications for **
 - [`regime-scorecard.md`](./specs/ai-credit/regime-scorecard.md) — Fail-closed regime, recalibrated 8-signal `-10..+5` scorecard, transmission matrix, 5 `PM Directives` & `web/` contract
 - [`data-audit-and-paid-roadmap.md`](./specs/ai-credit/data-audit-and-paid-roadmap.md) — 12-feed audit, mode-aware Coverage Boundary & paid-data ROI roadmap
 
-### Systematic Positioning (`v4.1`) — [`scripts/monitors/monitor_positioning.py`](../scripts/monitors/monitor_positioning.py)
-- [`architecture-provenance.md`](./specs/positioning/architecture-provenance.md) — System architecture, `uv` allowlist & modular renderers, 50-col CSV schema, 11-feed provenance, FMEA & worked trace
-- [`scorecard.md`](./specs/positioning/scorecard.md) — 9-signal `[-17, +12]` PM Gross/Net sizing scorecard & circuit breaker
+### Systematic Positioning (`v4.3`) — [`scripts/monitors/monitor_positioning.py`](../scripts/monitors/monitor_positioning.py)
+- [`architecture-provenance.md`](./specs/positioning/architecture-provenance.md) — System architecture, `uv` allowlist & modular renderers, 78-col CSV schema, 12-feed provenance, FMEA & worked trace
+- [`scorecard.md`](./specs/positioning/scorecard.md) — 9-signal `[-14, +11]` PM Gross/Net sizing scorecard, MECE 5-pillar breakdown, 7-item healing checklist & circuit breaker
 - [`regime.md`](./specs/positioning/regime.md) — Headline regime classification, dynamic drivers & parity
 - [`cta-shock.md`](./specs/positioning/cta-shock.md) — CTA trend, directional cliffs, TSMOM & 5-scenario shock matrix
 - [`vol-control.md`](./specs/positioning/vol-control.md) — Exact 21D C2C roll-off Vol-Control & Risk-Parity
-- [`vol-options.md`](./specs/positioning/vol-options.md) — 19-series CBOE vol curve, live-VIX guard, VRP, hedge selector & options walls
+- [`vol-options.md`](./specs/positioning/vol-options.md) — 19-series CBOE vol curve, live-VIX guard, roll-off Post-Crush VRP, 42D Spot-Up/Vol-Up, `25Δ` skew, `OVX` alert, 4-tier banner precedence & options walls
+- [`market-internals.md`](./specs/positioning/market-internals.md) — Hardened `RSP−SPY` & Cyclicals−Defensives rotational breadth, 1Y-pct Kaufman ER, `RSP/QQQ` RSI/200D, `SMH`/`IGV` factor-shock containment & chunked Finviz batching
 - [`cot-calendar.md`](./specs/positioning/cot-calendar.md) — CFTC COT caveats, `VIXpiration`/US-market calendar & cross-CSV staleness
 - [`data-audit-and-paid-roadmap.md`](./specs/positioning/data-audit-and-paid-roadmap.md) — Source grades, Coverage Boundaries & free-vs-paid roadmap
 
@@ -64,7 +65,7 @@ Normative architecture docs and domain-level institutional specifications for **
 | **`gpu-rent`** | `v2.3` | `22:20` / `06:20` (Wave 1) | 19-col + 6-col index | `920×640` / `880×390` | 3 regexes | [`test_monitor_gpu_rent.py`](../tests/python/monitors/test_monitor_gpu_rent.py) |
 | **`fedwatch`** | `v2.1` | `22:20` / `06:20` (Wave 1) | 21-col | `840×440` | 6 regexes | [`test_monitor_fedwatch.py`](../tests/python/monitors/test_monitor_fedwatch.py) |
 | **`ai-credit`** | `v4.1` | `22:20` / `06:20` (Wave 2) | 46-col | dual/compact | summary contract | [`test_monitor_ai_credit.py`](../tests/python/monitors/test_monitor_ai_credit.py) |
-| **`positioning`** | `v4.1` | `22:20` / `06:20` (Wave 3) | 50-col | `820×460` / `300` | 7 regexes | [`test_monitor_positioning.py`](../tests/python/monitors/test_monitor_positioning.py) |
+| **`positioning`** | `v4.3` | `22:20` / `06:20` (Wave 3) | 78-col | `820×460` / `300` | 7 regexes | [`test_monitor_positioning.py`](../tests/python/monitors/test_monitor_positioning.py) |
 | **`cybersecurity`** | `v2.0` | `22:20` / `06:20` (Wave 4) | 33-col + 10-col + 4-col | `840×440` | 7 regexes | [`test_monitor_cybersecurity.py`](../tests/python/monitors/test_monitor_cybersecurity.py) |
 | **`stocks`** | `v4.1` | `22:20` / `06:20` (Wave 5) | 35-col | — | summary contract | [`test_monitor_stock_institutional.py`](../tests/python/monitors/test_monitor_stock_institutional.py) |
 

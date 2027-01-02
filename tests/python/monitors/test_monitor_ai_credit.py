@@ -1415,6 +1415,38 @@ class TestMonitorAiCredit(unittest.TestCase):
         self.assertFalse(any("/oas.bb/" in p for p in seen))
         self.assertIn("4 hist", fs_bf["tauric_credit_oas"]["detail"])
 
+    def test_phase5_igv_private_credit_spillover_watch(self):
+        self.assertIn("IGV", [t for t, _, _ in mac.CREDIT_MARKET_ETFS])
+        now_utc = dt.datetime(2026, 12, 31, 0, 0, tzinfo=dt.timezone.utc)
+        series_calm = {
+            "ORCL": {"latest": {"date": "2026-12-30", "spread_bp": 110.0, "trades": 5}, "daily": {"2026-12-30": {"spread_bp": 110.0, "trades": 5}}, "sorted_dates": ["2026-12-30"]},
+            "CRWV": {"latest": {"date": "2026-12-30", "spread_bp": 480.0, "trades": 5}, "daily": {"2026-12-30": {"spread_bp": 480.0, "trades": 5}}, "sorted_dates": ["2026-12-30"]},
+            "F": {"latest": {"date": "2026-12-30", "spread_bp": 100.0, "trades": 5}, "daily": {"2026-12-30": {"spread_bp": 100.0, "trades": 5}}, "sorted_dates": ["2026-12-30"]},
+        }
+        proxies_spill = {
+            "IGV": {"price": "95.00", "perf1w": "-3.5%", "perf4w": "-9.2%", "perfYtd": "-12.0%", "sma200": "-6.5%"},
+            "BIZD": {"price": "15.10", "perf1w": "-2.0%", "perf4w": "-5.4%", "perfYtd": "-8.0%", "sma200": "-4.0%"},
+            "OWL": {"price": "18.00", "perf1w": "-4.0%", "perf4w": "-11.2%", "perfYtd": "-15.0%", "sma200": "-8.0%"},
+            "OBDC": {"price": "13.50", "perf1w": "-2.5%", "perf4w": "-6.1%", "perfYtd": "-9.0%", "sma200": "-5.0%"},
+        }
+        md_sp = mac.build_markdown(
+            series_calm, [], None, [], "", now_utc=now_utc, market_proxies=proxies_spill
+        )
+        self.assertIn("Software → Private-Credit Spillover Watch", md_sp)
+        self.assertIn("⚠️ **Software → Private-Credit Spillover Watch:** **`SOFTWARE → PRIVATE-CREDIT SPILLOVER`**", md_sp)
+        self.assertIn("`IGV`", md_sp)
+
+        proxies_contained = {
+            "IGV": {"price": "95.00", "perf1w": "-3.5%", "perf4w": "-8.5%", "perfYtd": "-10.0%", "sma200": "-6.0%"},
+            "BIZD": {"price": "16.50", "perf1w": "+0.5%", "perf4w": "+1.0%", "perfYtd": "+2.0%", "sma200": "+1.5%"},
+            "OWL": {"price": "22.00", "perf1w": "+1.0%", "perf4w": "+2.0%", "perfYtd": "+5.0%", "sma200": "+3.0%"},
+            "OBDC": {"price": "15.00", "perf1w": "+0.2%", "perf4w": "+0.5%", "perfYtd": "+1.0%", "sma200": "+1.0%"},
+        }
+        md_ct = mac.build_markdown(
+            series_calm, [], None, [], "", now_utc=now_utc, market_proxies=proxies_contained
+        )
+        self.assertIn("**`SOFTWARE DRAWDOWN (CREDIT CONTAINED)`**", md_ct)
+
 
 if __name__ == "__main__":
     unittest.main()

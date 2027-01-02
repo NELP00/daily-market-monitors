@@ -253,3 +253,37 @@ COMMANDS I CAN USE ANYTIME:
     Next Spaced Review Target: [pillar or canary metric to re-test unannounced]
 - `resume from:` — restore the pasted `THESIS STATE` block, check it against today's newly pasted briefing, and open immediately with one unannounced spaced-review question on `Next Spaced Review Target` or `Original Invalidation`.
 ```
+
+---
+
+### F. Forced-Flow Morning Check (4 GMI Desk Questions) & Quarterly Marginal-Buyer Audit
+
+Click **`📋 Positioning`** (`/brief/positioning`) or **`📋 All Monitors`** (`/brief/all`) on `https://daily-market-monitors.cloud.run` and paste into Gemini inside `gemini.google.com` whenever you need a 2-minute forced-flow regime check before adding gross or sizing hedges:
+
+```text
+Using ONLY today's pasted briefing above (never ask for raw IBKR CSVs; cite every number inline as `[report.md · YYYY-MM-DD]` and flag any `DEGRADED`/`UNAVAILABLE` feed or Coverage Boundary blind spot), answer these 4 forced-flow desk questions concisely:
+
+1. **Rotational vs. Systemic Drawdown?**
+   - Check `positioning.md` Section 3.1 (`RSP−SPY` 1D, Cyclicals−Defensives 1D/1M, `RSP/QQQ` 14D RSI, `SPY` Kaufman `ER21` 1Y pct, `SMH`/`IGV` factor-shock containment) and Tier 1–4 Active Desk Regime Banners.
+   - Cross-check `ai-credit.md` (`Software → Private-Credit Spillover Watch`: `IGV` vs. `BIZD`/`OWL`/`OBDC`) and `fedwatch.md` (`SOFR − IORB` calendar-filtered repo stress & `30Y ≥ 5.0%` / `NFCI` 13W impulse).
+   - Verdict: Is tape pressure rotational (hold/selectively add) or systemic (cut gross)?
+
+2. **Are Hedges Cheap, Expensive, or Post-Crush Healing?**
+   - Read `positioning.md` Section 2 (`VIX − RV21` VRP, roll-off-linked **Post-Crush VRP Healing** tag, `21D Vol-Control` shock roll-off schedule, `Spot-Up / Vol-Up` 42D pct + `25Δ` skew, `VXN − VIX` / `RVX − VIX` divergence, and `OVX` energy-vol alert).
+   - Distinguish pre-crash complacency from post-crush Vol-Control re-leveraging fuel.
+
+3. **Which Scorecard Pillar Is Binding — and What Must Heal First?**
+   - Inspect `positioning.md` **5-Pillar Scorecard Breakdown** (with 5D deltas) and the **7-Item Mechanical Healing Checklist** (when active). Name the single binding pillar and the exact gate(s) still `OPEN`.
+
+4. **Earnings & Valuation Hygiene Across Active Names (`nbis`/`nvda`/`avgo`/`be`/`eroc`/`rkt` + `cybersecurity`):**
+   - Check `63D EPS/PE` quadrants (`EARNINGS-LED COMPRESSION` vs. `DRAWDOWN DE-RATING` vs. `FY ROLLOVER GUARD`) and `Front Straddle (DTE)` / `Var-Stripped Earnings` or `Post-Earnings Realized/Implied` asymmetry.
+   - End with 3 concrete "If X → Do Y" execution rules (never override Level 1/2 gross caps).
+```
+
+#### Quarterly Structural Marginal-Buyer Checklist *(Run Once per Quarter after Fed Z.1 Release)*
+Because structural ownership data updates quarterly (not daily), review these 4 public indicators manually once per quarter and log them in your pinned Positioning Skill chat:
+1. **Fed Financial Accounts (`Z.1` / DFA):** Household & Nonprofit equity allocation as `%` of total financial assets (watch historical upper-decile crowding `~48–50%+`) vs. household cash/checkable deposits `%` (dry-powder floor `~12–13%`).
+2. **ICI / Public ETF vs. Mutual Fund Flows:** Passive ETF inflows vs. active mutual-fund outflows (confirms mechanical index-level bid vs. discretionary dispersion).
+3. **FINRA Margin Debt / US Equity Market Cap:** Normalize headline FINRA margin debt by Wilshire 5000 / US total market cap before calling retail leverage extended (raw dollar records rise mechanically with market cap).
+4. **Pension Funded Ratio & Corporate Buyback Authorizations:** Overfunded DB pensions (`>105–110%`) create systematic quarter-end equity-to-fixed-income de-gliding supply; track net corporate buyback authorizations vs. AI hyperscaler CapEx drawdowns.
+

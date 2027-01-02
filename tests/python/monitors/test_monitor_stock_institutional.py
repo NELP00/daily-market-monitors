@@ -2801,6 +2801,130 @@ class TestInstitutionalStockMonitor(unittest.TestCase):
         self.assertEqual(res_pag["total_vol"], 10000)
         self.assertEqual(res_pag["total_oi"], 75000)
 
+    def test_phase4_earnings_straddle_persistence_and_63d_quadrant(self) -> None:
+        import csv
+        import tempfile
+
+        self.assertEqual(len(ms.STOCK_HISTORY_COLUMNS), 40)
+        for col in ("front_straddle_pct", "front_dte", "earnings_implied_pct", "eps_pe_quadrant"):
+            self.assertIn(col, ms.STOCK_HISTORY_COLUMNS)
+
+        # Build 65 sessions of EARNINGS-LED COMPRESSION + pre-event straddle on T-1
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = Path(tmp) / "stocks-history.csv"
+            start_d = dt.date(2026, 9, 25)
+            d = start_d
+            dates: list[dt.date] = []
+            while len(dates) < 65:
+                if d.weekday() < 5:
+                    dates.append(d)
+                d += dt.timedelta(days=1)
+            # Final date is post-earnings session; prior 64 dates go into CSV
+            cur_date = dates[-1]
+            prior_dates = dates[:-1]
+            with csv_path.open("w", encoding="utf-8", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=ms.STOCK_HISTORY_COLUMNS)
+                w.writeheader()
+                for i, pd in enumerate(prior_dates):
+                    frac = i / max(1, len(prior_dates) - 1)
+                    px = round(100.0 + 4.0 * frac, 2)
+                    eps = round(5.0 + 0.60 * frac, 4)
+                    fpe = round(px / eps, 2)
+                    row = {c: "" for c in ms.STOCK_HISTORY_COLUMNS}
+                    row.update(
+                        {
+                            "date": pd.isoformat(),
+                            "ticker": "NVDA",
+                            "price": str(px),
+                            "fwd_eps": str(eps),
+                            "fwd_pe": str(fpe),
+                            "rv_1m_pct": "50.0",
+                            "front_straddle_pct": "9.0" if i == len(prior_dates) - 1 else "",
+                            "front_dte": "5" if i == len(prior_dates) - 1 else "",
+                        }
+                    )
+                    w.writerow(row)
+
+            prior = ms.load_prior_stock_snapshot(csv_path, "NVDA", cur_date.isoformat())
+            self.assertEqual(len(prior["history_stats"]["valuation_rows"]), 64)
+
+            now_utc = dt.datetime.combine(cur_date, dt.time(21, 0), tzinfo=dt.timezone.utc)
+            cfg = ms.StockConfig(ticker="NVDA", company_name="NVIDIA", sec_cik="0001045810")
+            pos = {
+                "Price": "105.00",
+                "Change": "+13.50%",
+                "Market Cap": "2500.00B",
+                "Forward P/E": "18.58",
+                "EPS next Y": "5.65",
+                "Short Float": "1.20%",
+                "SMA50": "5.0%",
+                "SMA200": "15.0%",
+                "Volatility": "3.0% 3.15%",
+            }
+            # 1. Post-earnings day (reported yesterday) -> UPSIDE BREAKOUT + EARNINGS-LED COMPRESSION
+            cal_post = {"earnings_date": (cur_date - dt.timedelta(days=1)).isoformat()}
+            md_post = ms.build_markdown(
+                quote={"price": 105.0, "change_pct": 13.5},
+                positioning=pos,
+                options_flow={"opt_volume": "50000", "iv_30d": "45.0%"},
+                sentiment={},
+                filings=[],
+                news_items=[],
+                now_utc=now_utc,
+                config=cfg,
+                tauric_calendar=cal_post,
+                tauric_options={
+                    "front_straddle_pct": 4.2,
+                    "front_dte": 4,
+                    "nearest_expiry": (cur_date + dt.timedelta(days=4)).isoformat(),
+                },
+                prior_snapshot=prior,
+            )
+            self.assertIn("63D EPS/PE: **`EARNINGS-LED COMPRESSION`**", md_post)
+            self.assertIn("Post-Earnings Realized/Implied: **+13.5%**", md_post)
+            self.assertIn("UPSIDE BREAKOUT (>1.5x implied)", md_post)
+            self.assertIn("(4DTE)", md_post)
+
+            # 2. Pre-earnings day (earnings in 2d, front_dte=5) -> Var-Stripped Earnings move
+            cal_pre = {"earnings_date": (cur_date + dt.timedelta(days=2)).isoformat()}
+            md_pre = ms.build_markdown(
+                quote={"price": 105.0, "change_pct": 0.8},
+                positioning=pos,
+                options_flow={"opt_volume": "50000", "iv_30d": "65.0%"},
+                sentiment={},
+                filings=[],
+                news_items=[],
+                now_utc=now_utc,
+                config=cfg,
+                tauric_calendar=cal_pre,
+                tauric_options={
+                    "front_straddle_pct": 9.0,
+                    "front_dte": 5,
+                    "nearest_expiry": (cur_date + dt.timedelta(days=5)).isoformat(),
+                },
+                prior_snapshot=prior,
+            )
+            self.assertIn("Front Straddle **±9.0%** (5DTE)", md_pre)
+            self.assertIn("→ Var-Stripped Earnings **±", md_pre)
+
+            # 3. History row persistence writes all 4 Phase 4 columns cleanly
+            row_out = ms.build_stock_history_row(
+                market_date=cur_date,
+                ticker="NVDA",
+                quote={"price": 105.0, "change_pct": 0.8},
+                positioning=pos,
+                options_flow={},
+                exec_m={"price": 105.0, "rv_1m": 50.0},
+                tauric_analyst=None,
+                setup_trend="UPTREND",
+                tauric_options={"front_straddle_pct": 9.0, "front_dte": 5},
+                eps_pe_quadrant={"status": "OK", "quadrant": "EARNINGS-LED COMPRESSION"},
+            )
+            self.assertEqual(row_out["front_straddle_pct"], 9.0)
+            self.assertEqual(row_out["front_dte"], 5)
+            self.assertAlmostEqual(row_out["earnings_implied_pct"], 8.09, places=1)
+            self.assertEqual(row_out["eps_pe_quadrant"], "EARNINGS-LED COMPRESSION")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -31,6 +31,10 @@ if str(_REPO_ROOT) not in sys.path:
 from scripts.common.adapters.finviz import fetch_finviz_screener_views
 from scripts.common.adapters.kalshi import fetch_kalshi_macro_expectations as _kalshi_fetch_macro_expectations
 from scripts.common.adapters.rss import build_google_news_rss_url, parse_rss_feed
+from scripts.common.core_analysis.macro_plumbing import (
+    evaluate_long_end_and_fci_impulse,
+    evaluate_repo_funding_stress,
+)
 from scripts.common.core_analysis.move import MoveRegime, classify_move_regime
 from scripts.common.core_analysis.parsing import parse_float as _common_parse_float
 from scripts.common.core_analysis.time_utils import HKT, iso_date_age_days, us_market_date
@@ -54,6 +58,7 @@ from scripts.monitors.fedwatch.fomc import fetch_polymarket_fomc_odds as _fomc_f
 from scripts.monitors.fedwatch.fomc import parse_polymarket_fomc_payload as parse_polymarket_fomc_payload
 from scripts.monitors.fedwatch.rates import FedWatchRatesDeps
 from scripts.monitors.fedwatch.rates import classify_curve_move as classify_curve_move
+from scripts.monitors.fedwatch.rates import fetch_fred_iorb_and_nfci as _rates_fetch_fred_iorb_and_nfci
 from scripts.monitors.fedwatch.rates import fetch_nyfed_plumbing as _rates_fetch_nyfed_plumbing
 from scripts.monitors.fedwatch.rates import fetch_treasury_curves as _rates_fetch_treasury_curves
 from scripts.monitors.fedwatch.render import (
@@ -106,6 +111,11 @@ HISTORY_COLUMNS = [
     "cpi_yoy_implied",
     "nfp_implied_k",
     "u3_implied",
+    # Phase 5 (P2.1): calendar-adjusted SOFR-IORB & Chicago Fed NFCI (append-only)
+    "iorb",
+    "sofr_iorb_bp",
+    "nfci",
+    "nfci_13w_chg",
 ]
 
 NOISE_HEADLINE_SUBSTRINGS = (
@@ -124,6 +134,7 @@ FEED_PROVENANCE_ORDER = (
     "polymarket_fomc",
     "treasury_curves",
     "nyfed_plumbing",
+    "fred_plumbing_fci",
     "tauric_move",
     "finviz_tape",
     "fed_news",
@@ -136,12 +147,13 @@ def _classify_fetch_error(exc: Exception) -> tuple[str, bool]:
 
 
 def http_get(url: str, timeout: int = 16, max_bytes: int | None = None) -> bytes:
+    is_fred = "fred.stlouisfed.org" in url
     return _common_http_get_bytes(
         url,
         timeout=timeout,
         max_bytes=max_bytes,
-        user_agent=USER_AGENT,
-        accept="application/json, application/xml, text/xml, text/csv, */*",
+        user_agent="DailyMarketMonitors/1.0 (+https://github.com/NELP00/daily-market-monitors)" if is_fred else USER_AGENT,
+        accept="text/csv, */*" if is_fred else "application/json, application/xml, text/xml, text/csv, */*",
     )
 
 
@@ -210,6 +222,14 @@ def fetch_nyfed_plumbing(
 ) -> dict[str, Any]:
     """Fetch official NY Fed EFFR, Target Range, SOFR, and ON RRP balance."""
     return _rates_fetch_nyfed_plumbing(deps=_make_rates_deps(), feed_states=feed_states)
+
+
+def fetch_fred_iorb_and_nfci(
+    *,
+    feed_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Fetch official $0 FRED IORB and Chicago Fed NFCI series."""
+    return _rates_fetch_fred_iorb_and_nfci(deps=_make_rates_deps(), feed_states=feed_states)
 
 
 def _fetch_finviz_batch(tickers: list[str]) -> dict[str, dict[str, str]]:
@@ -633,6 +653,7 @@ def build_markdown(
     polymarket: list[dict[str, Any]] | None = None,
     move_data: dict[str, Any] | None = None,
     macro_odds: dict[str, Any] | None = None,
+    fred_data: dict[str, Any] | None = None,
     feed_states: dict[str, dict[str, Any]] | None = None,
     credit_stress: bool = False,
 ) -> tuple[str, dict[str, Any]]:
@@ -641,6 +662,7 @@ def build_markdown(
     tape = tape or {}
     polymarket = polymarket or []
     macro_odds = macro_odds or {}
+    fred_data = fred_data or {}
     resolved_states = (
         feed_states
         if feed_states is not None
@@ -653,6 +675,21 @@ def build_markdown(
     effr = plumbing.get("effr")
     sofr = plumbing.get("sofr")
     rrp_bn = plumbing.get("rrp_bn")
+    iorb = fred_data.get("iorb")
+
+    sofr_hist_raw = plumbing.get("sofr_history")
+    if isinstance(sofr_hist_raw, list) and sofr_hist_raw:
+        sofr_history = sofr_hist_raw
+    elif sofr is not None:
+        s_date = plumbing.get("sofr_date") or us_market_date(now_utc).isoformat()
+        sofr_history = [(s_date, sofr, plumbing.get("sofr_p99"))]
+    else:
+        sofr_history = []
+    repo_stress = evaluate_repo_funding_stress(
+        sofr_history,
+        iorb_rate=iorb,
+        effr_rate=effr,
+    )
 
     cum_path: list[float] = []
     running = 0.0
@@ -666,10 +703,21 @@ def build_markdown(
 
     y10 = treasury["yields"]["10 Yr"]["cur"] if treasury else None
     y2 = treasury["yields"]["2 Yr"]["cur"] if treasury else None
+    y30 = treasury["yields"]["30 Yr"]["cur"] if (treasury and "30 Yr" in treasury["yields"]) else None
     real10 = treasury["yields"]["10 Yr"]["real_cur"] if treasury else None
+    real30 = treasury["yields"]["30 Yr"]["real_cur"] if (treasury and "30 Yr" in treasury["yields"]) else None
     be10 = treasury["yields"]["10 Yr"]["be_cur"] if treasury else None
     fwd5y5y = treasury.get("fwd_5y5y") if treasury else None
     y2_mom = treasury["yields"]["2 Yr"]["mom_bps"] if treasury else None
+
+    long_end_fci = evaluate_long_end_and_fci_impulse(
+        y30,
+        real30,
+        fci_series=fred_data.get("nfci_series") or (),
+        real10_chg_63d_bp=treasury.get("real10_chg_63d_bp") if treasury else None,
+        real10_chg_126d_bp=treasury.get("real10_chg_126d_bp") if treasury else None,
+        us10y_chg_63d_bp=treasury.get("us10y_chg_63d_bp") if treasury else None,
+    )
 
     rec_quote = macro_odds.get("recession")
     liquid_recession_prob = (
@@ -692,7 +740,8 @@ def build_markdown(
         rrp_bn=rrp_bn, implied_terminal=implied_terminal, peak_cum_bps=peak_cum_bps,
         peak_label=peak_label, y2=y2, y10=y10, real10=real10, be10=be10,
         fwd5y5y=fwd5y5y, treasury=treasury, move_data=move_data, chart_url=chart_url,
-        venue_cmp=venue_cmp, macro_odds=macro_odds,
+        venue_cmp=venue_cmp, macro_odds=macro_odds, iorb=iorb,
+        repo_stress=repo_stress, long_end_fci=long_end_fci,
     )
     lines = render_fedwatch_markdown(
         report_ctx,
@@ -718,11 +767,11 @@ def build_markdown(
     lines.append("### 6. Coverage Boundary — What Free Public Data Cannot Observe")
     lines.append("- **Institutional SOFR Futures / OIS Curve & Macro Swaps (Proxied):** Kalshi (`KXFEDDECISION`, `KXRECSSNBER`, `KXCPIYOY`, `KXCPI`, `KXPAYROLLS`, `KXU3`) and Polymarket (`gamma-api`, live snapshot only with no historical odds archive) are retail/event-contract venues whose far-dated or thin-strike books can exhibit wide spreads or venue basis; institutional desks price exact cuts/hikes and inflation fixings via CME Fed Funds / SOFR futures (`ZQ`, `SR3`), OIS swaps, OTC CPI fixing swaps, and Bloomberg economist consensus surveys.")
     lines.append("- **Live MBS Primary-Secondary Spread & Mortgage Lock Volume (Invisible):** `MBB`/`RKT` market proxies do not show live UMBS 30Y current-coupon OAS, dealer MSR convexity hedging flows, or weekly MBA refi-application/lock volumes on release.")
-    lines.append("- **Intraday Treasury Auction Tails, Dealer Inventory & Repo Fails (Invisible):** EOD U.S. Treasury par yields and NY Fed `EFFR`/`SOFR`/`ON RRP` miss intraday 2Y/10Y/30Y auction tails, primary-dealer net Treasury inventory (FR 2004), and specials repo / settlement-fail stress.")
+    lines.append("- **Intraday Treasury Auction Tails, Dealer Inventory & Repo Fails (Invisible):** EOD U.S. Treasury par yields, FRED `IORB`/`NFCI`, and NY Fed `EFFR`/`SOFR`/`ON RRP` miss intraday 2Y/10Y/30Y auction tails, primary-dealer net Treasury inventory (FR 2004), and specials repo / settlement-fail stress.")
     lines.append("- **OTC Swaption Skew & Rates Vol Surface (Partially Proxied):** Optional Tauric API provides daily ICE BofA `MOVE` index history when `TAURIC_API_KEY` is configured (falling back to `TLT` RV when unset), but OTC 1m10y/3m10y swaption implied vol and payer/receiver skew remain invisible in public feeds.")
     lines.append("")
     lines.append("---")
-    lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitors/monitor_fedwatch.py`). Sources: Kalshi (`KXFEDDECISION`, `KXRECSSNBER`, `KXCPIYOY`, `KXCPI`, `KXPAYROLLS`, `KXU3`), Polymarket (`gamma-api`), U.S. Treasury Nominal & Real (TIPS) curves, NY Fed Markets API (EFFR/SOFR/ON RRP), optional Tauric API (`MOVE`), Finviz, Google News RSS._")
+    lines.append("_Automated daily monitor via GitHub Actions (`scripts/monitors/monitor_fedwatch.py`). Sources: Kalshi (`KXFEDDECISION`, `KXRECSSNBER`, `KXCPIYOY`, `KXCPI`, `KXPAYROLLS`, `KXU3`), Polymarket (`gamma-api`), U.S. Treasury Nominal & Real (TIPS) curves, NY Fed Markets API (EFFR/SOFR/ON RRP), FRED (`IORB`/`NFCI`), optional Tauric API (`MOVE`), Finviz, Google News RSS._")
 
     cpi_yoy_snap = macro_odds.get("cpi_yoy")
     payrolls_snap = macro_odds.get("payrolls")
@@ -742,6 +791,10 @@ def build_markdown(
         "cpi_yoy_implied": f"{cpi_yoy_med:.2f}" if cpi_yoy_med is not None else "",
         "nfp_implied_k": f"{nfp_med / 1000.0:.1f}" if nfp_med is not None else "",
         "u3_implied": f"{u3_med:.2f}" if u3_med is not None else "",
+        "iorb": f"{iorb:.2f}" if iorb is not None else "",
+        "sofr_iorb_bp": f"{repo_stress['sofr_iorb_bp']:.1f}" if repo_stress.get("sofr_iorb_bp") is not None else "",
+        "nfci": f"{long_end_fci['fci_latest']:.3f}" if long_end_fci.get("fci_latest") is not None else "",
+        "nfci_13w_chg": f"{long_end_fci['fci_13w_chg']:.3f}" if long_end_fci.get("fci_13w_chg") is not None else "",
     }
     return "\n".join(lines) + "\n", overlay
 
@@ -800,7 +853,7 @@ def _collect_fedwatch_feeds(
     now_utc: dt.datetime,
     feed_states: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    """Fetch all independent FedWatch, Kalshi macro, Treasury, NY Fed, Tauric, Finviz, and news feeds concurrently."""
+    """Fetch all independent FedWatch, Kalshi macro, Treasury, NY Fed, FRED, Tauric, Finviz, and news feeds concurrently."""
     fetched, merged_states = collect_feeds_parallel(
         {
             "meetings": lambda fs: fetch_fomc_probabilities(max_meetings=8, feed_states=fs),
@@ -808,11 +861,12 @@ def _collect_fedwatch_feeds(
             "polymarket": lambda fs: fetch_polymarket_fomc_odds(max_meetings=8, feed_states=fs),
             "treasury": lambda fs: fetch_treasury_curves(now_utc, feed_states=fs),
             "plumbing": lambda fs: fetch_nyfed_plumbing(feed_states=fs),
+            "fred_data": lambda fs: fetch_fred_iorb_and_nfci(feed_states=fs),
             "move_data": lambda fs: fetch_tauric_move(cfg.tauric_api_key, feed_states=fs),
             "tape": lambda fs: fetch_rates_transmission_tape(tauric_api_key=cfg.tauric_api_key, feed_states=fs),
             "news": lambda fs: fetch_fed_news(limit=6, feed_states=fs),
         },
-        max_workers=8,
+        max_workers=9,
     )
     feed_states.update(merged_states)
     return fetched
@@ -847,6 +901,7 @@ def main() -> int:
     polymarket = fetched["polymarket"]
     treasury = fetched["treasury"]
     plumbing = fetched["plumbing"]
+    fred_data = fetched["fred_data"]
     move_data = fetched["move_data"]
     tape = fetched["tape"]
     news = fetched["news"]
@@ -865,6 +920,7 @@ def main() -> int:
         polymarket=polymarket,
         move_data=move_data,
         macro_odds=macro_odds,
+        fred_data=fred_data,
         feed_states=feed_states,
         credit_stress=credit_stress,
     )

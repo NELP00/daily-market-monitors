@@ -153,15 +153,19 @@ Every feed produces `{source, status, as_of, reason, retryable, detail}` where `
 
 ---
 
-## 5. History CSV Persistence Schema (`HISTORY_COLUMNS`, 50 Columns)
+## 5. History CSV Persistence Schema (`HISTORY_COLUMNS`, 78 Columns)
 
-`update_history_csv(history_path, row)` reads existing rows keyed by `date` (`YYYY-MM-DD`, anchored to `vix_date`, fallback HKT run date), preserves all older rows across schema upgrades (backfilling newly added columns with `""`), upserts today's row idempotently, and writes sorted ascending by `date`. Missing numerics serialize as `""` (never `"None"` or `"NaN"`).
+`update_history_csv(history_path, row)` reads existing rows keyed by `date` (`YYYY-MM-DD`, anchored to `vix_date`, fallback HKT run date), preserves all older rows across schema upgrades (backfilling newly added columns with `""`), upserts today's row idempotently, and writes sorted ascending by `date`. Missing numerics serialize as `""` (never `"None"` or `"NaN"`). All rows stay strictly point-in-time; offline forward-return calibration (`T+5` / `T+21` on `SPY`/`QQQ`/`SMH`) runs via the read-only CLI [`scripts/ops/eval_positioning_signals.py`](../../../scripts/ops/eval_positioning_signals.py).
 
 | Schema Era | Columns (Exact Order) | Format / Units |
 | :--- | :--- | :--- |
 | **v2 Core (1–19)** | `date`, `vix`, `vix3m`, `vix_ratio`, `vix9d`, `vvix`, `skew`, `spy_price`, `qqq_price`, `cta_score`, `rv_1w`, `rv_1m`, `vol_ctrl_alloc_pct`, `vol_ctrl_flow`, `smh_sma200`, `mtum_sma200`, `es_lev_net`, `nq_lev_net`, `regime` | `date`: `YYYY-MM-DD`; vols/prices/SMAs: `.2f`; `vix_ratio`: `.3f`; `rv_1w`/`rv_1m`/`alloc`: `.1f` (`%`; C2C when OHLCV present, else Parkinson); `cta_score`: int (Eq-Wt); COT nets: int contracts; `vol_ctrl_flow`/`regime`: canonical strings |
 | **v3 Institutional (20–38)** | `vix1d`, `vix6m`, `cor1m`, `cor3m`, `dspx`, `disp_spread`, `vxn`, `rvx`, `pc_total`, `pc_equity`, `pc_spx`, `pc_vix`, `vix_cot_lev_net`, `jpy_cot_lev_net`, `sphb_splv_1w`, `iwf_iwd_1w`, `cta_weighted_score`, `pm_score`, `pm_call` | Vols/corrs/spreads/P/C/style spreads: `.2f`; `cta_weighted_score`/`pm_score`: int; `pm_call`: canonical directive string |
 | **v4 Institutional (39–50)** | `vix1y`, `vxtlt`, `vixeq`, `gvz`, `ovx`, `move`, `ccc_oas_bp`, `rv_21d_c2c`, `vrp_c2c`, `spy_tlt_corr63`, `spy_call_wall`, `spy_put_wall` | `vix1y`..`move`, `rv_21d_c2c`, `spy_tlt_corr63`: `.2f`; `vrp_c2c`: `.1f` (vol pts, strictly `vix - rv_21d_c2c`, blank when Tauric OHLCV absent); `ccc_oas_bp`, `spy_call_wall`, `spy_put_wall`: `.0f` |
+| **v5 Logic v2 (51–55)** | `vol_ctrl_delta_21d_pp`, `rv_ewma`, `vrp_fwd`, `cta_tsmom_weighted`, `tsmom_5d_chg` | `vol_ctrl_delta_21d_pp`/`vrp_fwd`: `.1f`; `rv_ewma`: `.2f`; `cta_tsmom_weighted`/`tsmom_5d_chg`: int |
+| **v6 Phase 1 Diagnostics (56–65)** | `smh_price`, `vix_5d_chg`, `days_vix_backwardation`, `post_crush_vrp_healing`, `spot_up_vol_up_spy_pct`, `spot_up_vol_up_qqq_pct`, `vxn_spread_pct`, `vol_divergence_regime`, `spy_skew_25d`, `qqq_skew_25d` | `smh_price`/`vix_5d_chg`: `.2f`; `days_vix_backwardation`: int; `post_crush_vrp_healing`: `"1"`/`"0"`; pcts/skews: `.1f`; `vol_divergence_regime`: canonical string |
+| **v7 Phase 2 Pillars (66–70)** | `pillar_vol_carry`, `pillar_dispersion_options`, `pillar_systematic_flows`, `pillar_factor_futures`, `pillar_macro_credit` | Signed integer MECE scorecard subtotals (`sum(pillars) + vol_cluster_adj == pm_score`) |
+| **v8 Phase 3 Internals (71–78)** | `rsp_qqq_rsi14`, `rsp_qqq_ma200_pct`, `rsp_spy_1d`, `cyc_def_1d`, `sector_above_50d_pct`, `breadth_state`, `spy_kaufman_er21`, `spy_er21_pct_1y` | `rsp_qqq_rsi14`/`sector_above_50d_pct`/`spy_er21_pct_1y`: `.1f`; spreads/ma200: `.2f`; `spy_kaufman_er21`: `.3f` (`[0, 1]`); `breadth_state`: canonical string |
 
 ---
 

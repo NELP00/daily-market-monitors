@@ -540,7 +540,7 @@ class TestMonitorFedwatch(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["recession_prob_pct"], "37.5")
             self.assertEqual(rows[0]["nfp_implied_k"], "83.7")
-            self.assertEqual(len(mf.HISTORY_COLUMNS), 21)
+            self.assertEqual(len(mf.HISTORY_COLUMNS), 25)
 
             # Verify Positioning & AI Credit read-across picks up new columns cleanly
             from scripts.monitors import monitor_ai_credit as mac
@@ -554,6 +554,88 @@ class TestMonitorFedwatch(unittest.TestCase):
             ac_ctx = mac.load_upstream_macro_context(csv_p, None, ref_date=dt.date(2027, 1, 1))
             self.assertEqual(ac_ctx["fedwatch"]["recession_prob_pct"], 37.5)
             self.assertEqual(ac_ctx["fedwatch"]["nfp_implied_k"], 83.7)
+
+    def test_phase5_sofr_iorb_calendar_filter_30y_and_fci(self) -> None:
+        now_utc = dt.datetime(2026, 12, 31, 0, 0, tzinfo=dt.timezone.utc)
+        treasury = {
+            "date": "12/30/2026",
+            "iso_date": "2026-12-30",
+            "prev_1w_date": "12/23/2026",
+            "prev_1m_date": "11/30/2026",
+            "yields": {
+                "1 Mo": {"cur": 4.20, "wow_bps": 0.0, "mom_bps": 0.0, "real_cur": None, "real_wow_bps": None, "real_mom_bps": None, "be_cur": None, "be_mom_bps": None},
+                "3 Mo": {"cur": 4.18, "wow_bps": 0.0, "mom_bps": 0.0, "real_cur": None, "real_wow_bps": None, "real_mom_bps": None, "be_cur": None, "be_mom_bps": None},
+                "1 Yr": {"cur": 4.10, "wow_bps": 0.0, "mom_bps": 0.0, "real_cur": None, "real_wow_bps": None, "real_mom_bps": None, "be_cur": None, "be_mom_bps": None},
+                "2 Yr": {"cur": 4.15, "wow_bps": 2.0, "mom_bps": 5.0, "real_cur": None, "real_wow_bps": None, "real_mom_bps": None, "be_cur": None, "be_mom_bps": None},
+                "5 Yr": {"cur": 4.35, "wow_bps": 3.0, "mom_bps": 8.0, "real_cur": 2.05, "real_wow_bps": 1.0, "real_mom_bps": 4.0, "be_cur": 2.30, "be_mom_bps": 4.0},
+                "10 Yr": {"cur": 4.65, "wow_bps": 4.0, "mom_bps": 10.0, "real_cur": 2.25, "real_wow_bps": 2.0, "real_mom_bps": 6.0, "be_cur": 2.40, "be_mom_bps": 4.0},
+                "30 Yr": {"cur": 5.06, "wow_bps": 6.0, "mom_bps": 14.0, "real_cur": 2.64, "real_wow_bps": 3.0, "real_mom_bps": 9.0, "be_cur": 2.42, "be_mom_bps": 5.0},
+            },
+            "spread_2s10s": 50.0,
+            "spread_3m10y": 47.0,
+            "spread_5s30s": 71.0,
+            "fwd_5y5y": 2.50,
+            "curve_move_1w": "Range-Bound",
+            "curve_move_1m": "Bear Steepener (Term-Premium / Fiscal Selloff)",
+            "real10_chg_63d_bp": -28.0,
+            "real10_chg_126d_bp": -42.0,
+            "us10y_chg_63d_bp": -20.0,
+            "series_60d": [{"date": "2026-12-30", "us2y": 4.15, "us5y": 4.35, "us10y": 4.65, "us30y": 5.06, "spread_2s10s_bp": 50.0, "real_5y": 2.05, "real_10y": 2.25, "real_30y": 2.64, "be_5y": 2.30, "be_10y": 2.40, "fwd_5y5y": 2.50}],
+        }
+        # Year-end 1-day SOFR spike (filtered) + FRED IORB/NFCI easing
+        plumbing_turn = {
+            "effr": 4.16,
+            "effr_date": "2026-12-30",
+            "target_low": 4.00,
+            "target_high": 4.25,
+            "sofr": 4.28,
+            "sofr_date": "2026-12-30",
+            "sofr_p99": 4.38,
+            "sofr_effr_spread_bp": 12.0,
+            "sofr_history": [
+                ("2026-12-30", 4.28, 4.38),
+                ("2026-12-29", 4.19, 4.24),
+                ("2026-12-28", 4.18, 4.23),
+            ],
+            "rrp_bn": 32.5,
+        }
+        base_d = dt.date(2026, 6, 1)
+        fred_data = {
+            "iorb": 4.15,
+            "iorb_date": "2026-12-30",
+            "nfci": -0.46,
+            "nfci_date": "2026-12-25",
+            "nfci_series": [
+                ((base_d + dt.timedelta(days=7 * i)).isoformat(), round(-0.20 - 0.01 * i, 3))
+                for i in range(28)
+            ],
+        }
+        md, overlay = mf.build_markdown(
+            [], treasury, [], now_utc, plumbing=plumbing_turn, fred_data=fred_data
+        )
+        self.assertIn("Long-End & FCI Impulse", md)
+        self.assertIn("EQUITY COMPETITION ACTIVE", md)
+        self.assertIn("EASING IMPULSE (TAILWIND)", md)
+        self.assertIn("+13.0 bps vs IORB 4.15%", md)
+        self.assertIn("MONTH/QUARTER-END TURN (FILTERED)", md)
+        self.assertEqual(overlay["iorb"], "4.15")
+        self.assertEqual(overlay["sofr_iorb_bp"], "13.0")
+        self.assertEqual(overlay["nfci"], "-0.470")
+        self.assertEqual(overlay["nfci_13w_chg"], "-0.130")
+
+        # 3-day persistent SOFR >= +10bp vs IORB overrides calendar filter
+        plumbing_3d = {
+            **plumbing_turn,
+            "sofr_history": [
+                ("2026-12-30", 4.28, 4.38),
+                ("2026-12-29", 4.27, 4.37),
+                ("2026-12-28", 4.26, 4.36),
+            ],
+        }
+        md_3d, _ = mf.build_markdown(
+            [], treasury, [], now_utc, plumbing=plumbing_3d, fred_data=fred_data
+        )
+        self.assertIn("REPO FUNDING TIGHTENING", md_3d)
 
 
 if __name__ == "__main__":

@@ -102,15 +102,20 @@ Evaluated strictly top-to-bottom (first match wins):
 - **Cross-Monitor Credit-Stress Handoff (`read_prior_credit_stress`):** `--ai-credit-csv` (default `data/ai-credit-history.csv`) checks the latest fresh row (`<= 7d` vs `us_market_date(now_utc)`) for `ACUTE STRESS`/`HYPERSCALER CONTAGION`, `SYSTEMIC HYPERSCALER CONTAGION`, or spread breaches (`ORCL >= 400`, `CRWV >= 1300`, `hyperscaler >= 85`, `CCC >= 1000`) and passes `credit_stress` into `classify_rates_regime` (flipping `<= -50 bp` cuts to `EASING / RECESSIONARY FLIGHT-TO-SAFETY`).
 - **US-Market-Date Fallback:** When `treasury` is unavailable, `overlay["date"]` falls back to `us_market_date(now_utc).isoformat()` (rather than HKT calendar date).
 
+### 3.4 Calendar-Adjusted Funding Plumbing, Long-End Competition & FCI Impulse (`v2.2`, `0` Regime Override)
+Implemented in Layer 0 [`scripts/common/core_analysis/macro_plumbing.py`](../../../scripts/common/core_analysis/macro_plumbing.py) (`evaluate_repo_funding_stress`, `evaluate_long_end_and_fci_impulse`):
+- **Calendar-Filtered `SOFR − IORB` Repo Stress:** Uses all 5 sessions from already-fetched NY Fed `sofr/last/5.json` anchored against `$0` FRED `IORB` (`EFFR` fallback). Routine month-end/quarter-end turn spikes (`is_calendar_turn_date`, `< 3` sessions) classify as `MONTH/QUARTER-END TURN (FILTERED)` rather than false alarms. `REPO FUNDING TIGHTENING` fires on `>= 3` consecutive sessions `>= +10 bp` (even across calendar turns) OR non-turn `>= +10 bp` with `>= 2d` persistence or `p99 − anchor >= +20 bp`.
+- **Long-End Equity Competition (`30Y >= 5.00%` / `30Y Real >= 2.60%`) & 63D/126D FCI Impulse:** Tracks 30Y nominal/real equity competition (`EQUITY COMPETITION ACTIVE` / `LONG-END WATCH` / `CONTAINED`) alongside weekly Chicago Fed `NFCI` (`13W`/`26W` change) and 63D/126D 10Y Real Yield change derived from the existing 2-year Treasury curve CSVs.
+
 ---
 
 ## 4. Persistence & Chart Schemas
 
-### 4.1 `data/fedwatch-history.csv` (21 Columns, Allowlisted via `!data/fedwatch-history.csv`)
+### 4.1 `data/fedwatch-history.csv` (25 Columns, Allowlisted via `!data/fedwatch-history.csv`)
 ```text
-date,us2y,us5y,us10y,us30y,spread_2s10s_bp,real_5y,real_10y,real_30y,be_5y,be_10y,fwd_5y5y,effr,sofr,rrp_bn,implied_terminal,regime,recession_prob_pct,cpi_yoy_implied,nfp_implied_k,u3_implied
+date,us2y,us5y,us10y,us30y,spread_2s10s_bp,real_5y,real_10y,real_30y,be_5y,be_10y,fwd_5y5y,effr,sofr,rrp_bn,implied_terminal,regime,recession_prob_pct,cpi_yoy_implied,nfp_implied_k,u3_implied,iorb,sofr_iorb_bp,nfci,nfci_13w_chg
 ```
-Updated idempotently by `date` via `load_csv_by_date` / `write_csv_rows` (`scripts/common/io/csv_history.py`). Downstream waves (`monitor_ai_credit.py`, `monitor_positioning.py`) read `recession_prob_pct`, `cpi_yoy_implied`, and `nfp_implied_k` with zero extra API calls.
+Updated idempotently by `date` via `load_csv_by_date` / `write_csv_rows` (`scripts/common/io/csv_history.py`). Downstream waves (`monitor_ai_credit.py`, `monitor_positioning.py`) read `recession_prob_pct`, `cpi_yoy_implied`, and `nfp_implied_k` with zero extra API calls; columns `22–25` append `iorb`, `sofr_iorb_bp`, `nfci`, and `nfci_13w_chg`.
 
 ### 4.2 Dual-Panel SVG (`data/fedwatch-trend.svg`, `render_rates_svg`)
 - Dimensions: `840 × 440 px`, dark-slate card rendered via `render_svg_document` ([`scripts/common/io/svg.py`](../../../scripts/common/io/svg.py)).
@@ -126,10 +131,11 @@ Ordered table emitted via `render_feed_provenance_markdown(..., preferred_order=
 2. `kalshi_macro` — Kalshi macro event & recession expectations (`KXRECSSNBER`, `KXCPIYOY`, `KXCPI`, `KXPAYROLLS`, `KXU3`)
 3. `polymarket_fomc` — Polymarket FOMC odds & volume cross-check
 4. `treasury_curves` — U.S. Treasury nominal + TIPS real par curves
-5. `nyfed_plumbing` — NY Fed `EFFR`, `SOFR`, and ON `RRP`
-6. `tauric_move` — Optional Tauric `ICE BofA MOVE` 60D history (`fetch_tauric_move_series` w/ injectable `tauric_get=tauric_http_get`)
-7. `finviz_tape` — Rates-transmission equity/ETF tape
-8. `fed_news` — Fed / monetary-policy RSS headlines
+5. `nyfed_plumbing` — NY Fed `EFFR`, `SOFR` (5-session history), and ON `RRP`
+6. `fred_plumbing_fci` — FRED `$0` `IORB` and weekly Chicago Fed `NFCI`
+7. `tauric_move` — Optional Tauric `ICE BofA MOVE` 60D history (`fetch_tauric_move_series` w/ injectable `tauric_get=tauric_http_get`)
+8. `finviz_tape` — Rates-transmission equity/ETF tape
+9. `fed_news` — Fed / monetary-policy RSS headlines
 
 All network failures are classified via `scripts.common.transport.errors.classify_fetch_error` (`style="standard"`). Missing `TAURIC_API_KEY` records `unavailable` with `retryable=False` without issuing an HTTP call.
 
@@ -154,6 +160,7 @@ Verbatim regexes executed by `extractSummaryMetrics` in [`web/server.js`](../../
 | :--- | :--- |
 | Polymarket returns HTTP error or malformed JSON | Caught per venue; Kalshi remains active, `polymarket_fomc` logs exact error + `retryable` flag in provenance table. |
 | Kalshi macro series partially fails or goes thin | Per-series fault isolation logs `[warn]` and marks `kalshi_macro` `degraded`; thin recession books (`<50k OI` or `>3¢` spread) stay informational only and never trigger regime gates. |
+| FRED `IORB`/`NFCI` rate-limited or offline | Non-fatal: `evaluate_repo_funding_stress` falls back transparently to `EFFR` anchor and `evaluate_long_end_and_fci_impulse` falls back to 63D 10Y Real Yield impulse. |
 | `TAURIC_API_KEY` unset or Tauric rate-limited | Skips or degrades `tauric_move` gracefully without affecting rates regime or CSV persistence. |
 | Treasury CSV missing recent print / weekend | Retains last valid trading date, marks freshness in report, prevents `None` crash in `classify_curve_move`. |
 | Cron delay causes concurrent `git push` | Handled by `.github/actions/commit-monitor-data` 5-attempt rebase/push loop with `[skip ci]`. |
@@ -174,5 +181,6 @@ Free public data cannot observe live CME FedWatch SOFR futures order-book depth,
 | Polymarket malformed/HTTP error provenance | `test_polymarket_malformed_and_http_error_provenance` in [`test_monitor_fedwatch.py`](../../../tests/python/monitors/test_monitor_fedwatch.py) |
 | Markdown v2 structure, provenance, SVG & Coverage Boundary | `test_build_markdown_v2_polymarket_provenance_and_svg` in [`test_monitor_fedwatch.py`](../../../tests/python/monitors/test_monitor_fedwatch.py) |
 | Prior AI credit stress handoff, Venue Divergence Alert & US market date fallback | `test_p2_credit_stress_venue_alert_and_market_date` in [`test_monitor_fedwatch.py`](../../../tests/python/monitors/test_monitor_fedwatch.py) |
-| Kalshi macro odds, recession liquidity gate, 21-col CSV & downstream read-across | `test_kalshi_macro_odds_regime_gate_markdown_and_csv` + [`test_core_analysis_event_odds.py`](../../../tests/python/test_core_analysis_event_odds.py) + [`test_kalshi_adapter.py`](../../../tests/python/test_kalshi_adapter.py) |
+| Kalshi macro odds, recession liquidity gate, 25-col CSV & downstream read-across | `test_kalshi_macro_odds_regime_gate_markdown_and_csv` + [`test_core_analysis_event_odds.py`](../../../tests/python/test_core_analysis_event_odds.py) + [`test_kalshi_adapter.py`](../../../tests/python/test_kalshi_adapter.py) |
+| Calendar-filtered `SOFR − IORB` (`>=3d`), `30Y >= 5%` competition & `NFCI` / 63D real impulse | [`test_core_analysis_macro_plumbing.py`](../../../tests/python/test_core_analysis_macro_plumbing.py) + `test_phase5_sofr_iorb_calendar_filter_30y_and_fci` in [`test_monitor_fedwatch.py`](../../../tests/python/monitors/test_monitor_fedwatch.py) |
 | `web/server.js` summary regexes (6 fields) | `node tests/web/check_summary_contract.js` |

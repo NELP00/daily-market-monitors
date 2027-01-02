@@ -58,6 +58,8 @@ class StockSnapshotContext:
     own_val: dict[str, Any] | None = None
     insider_signals: dict[str, Any] | None = None
     profile: dict[str, Any] | None = None
+    earnings_diag: dict[str, Any] | None = None
+    eps_pe_quadrant: dict[str, Any] | None = None
 
 
 def _build_stock_price_and_fundamental_rows(
@@ -122,6 +124,21 @@ def _build_stock_price_and_fundamental_rows(
         val_parts.append(f"P/S {positioning['P/S']}x")
     if positioning.get("P/B"):
         val_parts.append(f"P/B {positioning['P/B']}x{ov_tag('pb')}")
+    quad = ctx.eps_pe_quadrant or {}
+    if quad.get("status") == "OK":
+        val_parts.append(
+            f"63D EPS/PE: **`{quad['quadrant']}`** "
+            f"(EPS {quad['delta_eps_pct']:+.1f}% · P/E {quad['delta_pe_pct']:+.1f}% · Px {quad['delta_price_pct']:+.1f}%)"
+        )
+    elif quad.get("status") == "FY_ROLLOVER_GUARD":
+        val_parts.append(
+            f"63D EPS/PE: ⚠️ **`FY ROLLOVER GUARD`** "
+            f"(EPS step {quad.get('rollover_eps_step_pct', 0.0):+.1f}% on {quad.get('rollover_date', '')} — suppressed)"
+        )
+    elif quad.get("status") == "BUILDING_HISTORY" and (quad.get("sessions_available") or 0) > 0:
+        val_parts.append(
+            f"63D EPS/PE: _building ({quad['sessions_available']}/{quad['sessions_required']}d)_"
+        )
     if val_parts:
         rows.append(("Valuation & EV", " · ".join(val_parts)))
 
@@ -436,7 +453,9 @@ def _build_stock_options_and_tape_rows(
             flow_str += f" · Put/Call Vol **{opt_flow['pc_vol_ratio']}**{thin_opt}"
         rows.append(("Options Flow", flow_str))
 
-    if opt_flow.get("total_oi") or opt_flow.get("iv_30d") or tauric_options:
+    e_diag = ctx.earnings_diag or {}
+    post_asym = e_diag.get("post_asymmetry") if isinstance(e_diag.get("post_asymmetry"), dict) else {}
+    if opt_flow.get("total_oi") or opt_flow.get("iv_30d") or tauric_options or post_asym.get("available"):
         oi_parts = []
         if opt_flow.get("total_oi"):
             oi_str = f"OI **{opt_flow['total_oi']}**"
@@ -478,15 +497,36 @@ def _build_stock_options_and_tape_rows(
                 tr_lbl = "backwardation" if tr >= 1.10 else ("contango" if tr <= 0.95 else "flat")
                 g_bits.append(f"IV Term **{tr:.2f}x** ({tr_lbl})")
             if tauric_options.get("front_straddle_pct") is not None:
+                dte_bit = f" ({tauric_options['front_dte']}DTE)" if tauric_options.get("front_dte") is not None else ""
                 ba_bit = ""
                 if tauric_options.get("front_atm_ba_pct") is not None:
                     ba_w = " ⚠️" if tauric_options["front_atm_ba_pct"] >= 12.0 else ""
                     ba_bit = f", spread {tauric_options['front_atm_ba_pct']:.1f}%{ba_w}"
-                g_bits.append(f"Front Straddle **±{tauric_options['front_straddle_pct']:.1f}%**{ba_bit}")
+                s_txt = f"Front Straddle **±{tauric_options['front_straddle_pct']:.1f}%**{dte_bit}{ba_bit}"
+                live_st = e_diag.get("live_stripped") if isinstance(e_diag.get("live_stripped"), dict) else {}
+                if e_diag.get("pre_earnings_active") and live_st:
+                    if live_st.get("baseline_dominates"):
+                        s_txt += " → Var-Stripped Earnings: _baseline RV dominates (expiry too wide)_"
+                    elif live_st.get("earnings_implied_pct") is not None:
+                        sh = live_st.get("event_variance_share_pct")
+                        sh_bit = f", {sh:.0f}% event var" if sh is not None else ""
+                        s_txt += f" → Var-Stripped Earnings **±{live_st['earnings_implied_pct']:.1f}%**{sh_bit}"
+                g_bits.append(s_txt)
             if tauric_options.get("pin_notes"):
                 g_bits.append("Pin: " + ", ".join(tauric_options["pin_notes"]))
             if g_bits:
                 oi_parts.append(" · ".join(g_bits))
+        if post_asym.get("available"):
+            basis_lbl = (
+                "var-stripped"
+                if post_asym.get("basis") in ("variance_stripped", "single_session_straddle")
+                else "raw straddle"
+            )
+            oi_parts.append(
+                f"Post-Earnings Realized/Implied: **{post_asym['realized_1d_pct']:+.1f}%** vs "
+                f"**±{post_asym['effective_implied_pct']:.1f}%** ({basis_lbl}, "
+                f"**{post_asym['realized_to_implied_ratio']:.2f}x** — **`{post_asym['verdict']}`**)"
+            )
         rows.append(("Options OI & IV", " · ".join(oi_parts)))
 
     if positioning.get("RSI (14)") or positioning.get("Rel Volume") or exec_m.get("rel_vol") is not None or factor_beta:

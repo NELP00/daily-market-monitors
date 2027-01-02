@@ -114,22 +114,24 @@ Every run **MUST** emit a `### Feed Provenance & Health` table containing determ
 
 ## 5. Daily Snapshot Persistence (`data/stocks-history.csv`)
 
-### 5.1 Schema (`STOCK_HISTORY_COLUMNS`, 35 Columns)
-`data/stocks-history.csv` (allowlisted via `!data/stocks-history.csv` in `.gitignore`) stores one row per `(date, ticker)` where `date` is the US-Eastern market date (`YYYY-MM-DD`). `v4.0` appends 9 institutional quantitative columns (`27`–`35`) with 100% backward-compatible schema evolution:
+### 5.1 Schema (`STOCK_HISTORY_COLUMNS`, 40 Columns)
+`data/stocks-history.csv` (allowlisted via `!data/stocks-history.csv` in `.gitignore`) stores one row per `(date, ticker)` where `date` is the US-Eastern market date (`YYYY-MM-DD`). Append-only schema evolution adds `v4.0` (`27–35`), `sizing_score` (`36`), and Phase 4 (`37–40`) columns with 100% backward compatibility:
 
 ```text
-date,ticker,price,change_pct,mkt_cap_bn,ev_bn,ev_sales,fwd_pe,pb,sales_qoq_pct,gross_margin_pct,short_float_pct,short_ratio,rel_vol,iv_30d_pct,iv_rank,rv_1m_pct,vrp_pct,pc_vol,pc_oi,target_mean,target_upside_pct,fwd_eps,setup_trend,sizing_directive,alert_count,beta_60d_spy,beta_60d_theme,r2_theme,idio_z_1d,skew_25d_pts,oi_gex_m,xbrl_cash_m,xbrl_rpo_m,xbrl_fcf_m
+date,ticker,price,change_pct,mkt_cap_bn,ev_bn,ev_sales,fwd_pe,pb,sales_qoq_pct,gross_margin_pct,short_float_pct,short_ratio,rel_vol,iv_30d_pct,iv_rank,rv_1m_pct,vrp_pct,pc_vol,pc_oi,target_mean,target_upside_pct,fwd_eps,setup_trend,sizing_directive,alert_count,beta_60d_spy,beta_60d_theme,r2_theme,idio_z_1d,skew_25d_pts,oi_gex_m,xbrl_cash_m,xbrl_rpo_m,xbrl_fcf_m,sizing_score,front_straddle_pct,front_dte,earnings_implied_pct,eps_pe_quadrant
 ```
 
-- Columns 27–35:
+- Columns 27–40:
   - `beta_60d_spy`, `beta_60d_theme`, `r2_theme`, `idio_z_1d`: trailing 60D OLS factor decomposition.
   - `skew_25d_pts`, `oi_gex_m`: Tauric near-expiry 25Δ Put–Call IV skew (vol pts) and unsigned OI-GEX (`$M/1%`).
   - `xbrl_cash_m`, `xbrl_rpo_m`, `xbrl_fcf_m`: audited SEC EDGAR XBRL Cash, RPO Backlog, and FCF in `$M` (`""` when untagged).
+  - `sizing_score`: signed integer PM sizing score (`v4.3`).
+  - `front_straddle_pct`, `front_dte`, `earnings_implied_pct`, `eps_pe_quadrant`: Phase 4 (`v4.4`) front ATM straddle %, calendar DTE, variance-stripped 1-day earnings-implied move %, and 63D FY-rollover-guarded EPS/PE quadrant label (`0` scorecard points).
 
 ### 5.2 Upsert & Revision-Delta Rules
 - `update_stocks_history_csv(csv_path, row)` **MUST** be idempotent by `(date, ticker)`: re-running on the same US market date replaces the existing `(date, ticker)` row in place; rows are written sorted by `(date, ticker)`.
-- Schema evolution: existing 26-column rows upgrade seamlessly to 35 columns with `""` defaults while preserving all historical rows.
-- `load_prior_stock_snapshot(csv_path, ticker, current_date)` loads the latest row for `ticker` strictly before `current_date` (and the closest row `>= 5` days prior for WoW revision tracking) so `build_markdown` can surface Target Price, Forward EPS, IV, and Short Interest changes over time.
+- Schema evolution: existing 26/35/36-column rows upgrade seamlessly to 40 columns with `""` defaults while preserving all historical rows.
+- `load_prior_stock_snapshot(csv_path, ticker, current_date)` loads prior rows for `ticker` strictly before `current_date` (`prev`, `recent_rows` last 15 sessions, `wow`, `m1`, `m3`, and `history_stats` including `valuation_rows` for 63D EPS/PE quadrant analysis) so `build_markdown` can surface multi-horizon revisions, post-earnings asymmetry, and own-history valuation context.
 
 ---
 

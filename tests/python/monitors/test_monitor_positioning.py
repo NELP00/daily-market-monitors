@@ -1283,27 +1283,40 @@ class TestMonitorPositioning(unittest.TestCase):
                             ],
                         }
                     ).encode("utf-8")
+                if "/options?" in path and "2027-01-15" in path:
+                    return json.dumps(
+                        {
+                            "underlying": {"close": 700.0},
+                            "data": [
+                                {"contract": {"right": "call", "strike": 720.0, "expiry": "2027-01-15"}, "implied_volatility": 0.14, "delta": 0.25},
+                                {"contract": {"right": "put", "strike": 675.0, "expiry": "2027-01-15"}, "implied_volatility": 0.195, "delta": -0.25},
+                            ],
+                        }
+                    ).encode("utf-8")
                 return json.dumps({"data": []}).encode("utf-8")
 
             return _fake_get
 
-        # 1. Unpaginated -> 3 calls per ticker (6 total for SPY + QQQ), exact totals summed from expiries
+        # 1. Unpaginated two_expiry -> 4 calls per ticker (8 total for SPY + QQQ), exact totals summed from expiries + 25D skew
         st: dict = {}
         with mock.patch.object(mp, "tauric_http_get", side_effect=_make_fake(None)):
             res = mp.fetch_tauric_options_positioning("dummy-key", ("SPY", "QQQ"), feed_states=st)
         self.assertEqual(list(res.keys()), ["SPY", "QQQ"])
-        self.assertEqual(len(seen), 6)
+        self.assertEqual(len(seen), 8)
         self.assertFalse(any(p.endswith("/options/breakdown") for p in seen))
+        self.assertTrue(any("sort=moneyness" in p and "2027-01-15" in p for p in seen))
         self.assertEqual(res["SPY"]["total_vol"], 2000)
         self.assertAlmostEqual(res["SPY"]["oi_pc"], 0.5, places=2)
         self.assertAlmostEqual(res["SPY"]["nearest_vol_share_pct"], 50.0, places=1)
+        self.assertAlmostEqual(res["SPY"]["skew_25d_pts"], 5.5, places=1)
+        self.assertEqual(res["SPY"]["skew_25d_expiry"], "2027-01-15")
         self.assertEqual(st["tauric_options"]["status"], "ok")
 
-        # 2. Paginated -> includes ungrouped /options/breakdown fallback (4 calls for 1 ticker)
+        # 2. Paginated two_expiry -> includes ungrouped /options/breakdown fallback (5 calls for 1 ticker)
         seen.clear()
         with mock.patch.object(mp, "tauric_http_get", side_effect=_make_fake("page-2")):
             res_pag = mp.fetch_tauric_options_positioning("dummy-key", ("SPY",))
-        self.assertEqual(len(seen), 4)
+        self.assertEqual(len(seen), 5)
         self.assertTrue(any(p.endswith("/options/breakdown") for p in seen))
         self.assertEqual(res_pag["SPY"]["total_vol"], 10000)
 
@@ -1442,6 +1455,225 @@ class TestMonitorPositioning(unittest.TestCase):
         self.assertIn("equity selling / bond buying", dict(flags_qe_sell)["Quarter/Year-End Rebalance"])
         flags_qe_buy = mp.compute_mechanical_calendar(dt.date(2026, 12, 29), spy_qtd_pct=-5.0, tlt_qtd_pct=3.0)
         self.assertIn("equity buying / bond selling", dict(flags_qe_buy)["Quarter/Year-End Rebalance"])
+
+    def test_phase1_vol_signals_precedence_csv_and_regex_contract(self):
+        # 1. analyze_vol_term_structure: vix_5d_chg and trailing backwardation streak
+        vix_bk = [
+            ("2026-12-18", 16.0), ("2026-12-21", 17.0), ("2026-12-22", 18.0),
+            ("2026-12-23", 19.0), ("2026-12-24", 22.0), ("2026-12-28", 24.5),
+        ]
+        vix3m_bk = [
+            ("2026-12-18", 19.0), ("2026-12-21", 19.5), ("2026-12-22", 20.0),
+            ("2026-12-23", 20.5), ("2026-12-24", 21.0), ("2026-12-28", 22.0),
+        ]
+        vts_bk = mp.analyze_vol_term_structure(vix_bk, vix3m_bk)
+        self.assertAlmostEqual(vts_bk["vix_5d_chg"], 8.5, places=2)
+        self.assertEqual(vts_bk["days_vix_backwardation"], 2)
+
+        # 2. analyze_dispersion_correlation: VXN-VIX 1Y pct, idiosyncratic tech regime, and OVX >= 90th alert
+        base = dt.date(2026, 1, 2)
+        dates = [(base + dt.timedelta(days=i)).isoformat() for i in range(60)]
+        # Final VIX sits at 15.5 (~33rd pct of 14.5..19.5 range) while VXN-VIX spikes to 100th pct
+        vix_s = [(d, 15.5 if i == 59 else 14.5 + (i % 6) * 1.0) for i, d in enumerate(dates)]
+        vxn_s = [(d, (15.5 if i == 59 else 14.5 + (i % 6) * 1.0) + (8.5 if i == 59 else 3.0)) for i, d in enumerate(dates)]
+        rvx_s = [(d, (15.5 if i == 59 else 14.5 + (i % 6) * 1.0) + 5.0) for i, d in enumerate(dates)]
+        ovx_s = [(d, 30.0 + (i % 5) + (28.0 if i == 59 else 0.0)) for i, d in enumerate(dates)]
+        d_res = mp.analyze_dispersion_correlation(
+            vix_s, [(d, 20.0) for d in dates], [(d, 22.0) for d in dates], [(d, 30.0) for d in dates],
+            vxn_s, rvx_s, ovx_series=ovx_s,
+        )
+        self.assertGreaterEqual(d_res["vxn_spread_pct"], 95.0)
+        self.assertEqual(d_res["vol_divergence_regime"], "IDIOSYNCRATIC TECH/SEMI STRESS")
+        self.assertTrue(d_res["ovx_alert"])
+
+        # 3. recommend_hedge_structure: Post-Crush VRP Healing tag & Spot-Up/Vol-Up branch (preserving INV-VO-5)
+        h_heal = mp.recommend_hedge_structure(
+            vix=15.0, vix_ratio=0.85, vvix=90.0, skew=140.0, vrp=-4.0, vrp_fwd=1.0, vrp_5d=3.0,
+            post_crush_healing=True, vix_5d_chg=-3.5,
+        )
+        self.assertIn("Transitioning VRP", h_heal)
+        self.assertIn("Post-Crush VRP Healing", h_heal)
+        self.assertIn("-3.5 pts", h_heal)
+
+        h_suvu = mp.recommend_hedge_structure(
+            vix=15.5, vix_ratio=0.84, vvix=90.0, skew=138.0, vrp=2.0,
+            spot_up_vol_up=True, skew_25d_flat=True, skew_source_note="`SPY` 25Δ +1.5pts",
+        )
+        self.assertIn("Spot-Up / Vol-Up call chase", h_suvu)
+        self.assertIn("zero-cost collars", h_suvu)
+
+        # 4. End-to-end build_markdown: 65 CSV columns, smh_price, Tier 2/3 banners, Coverage Boundary & web regex non-hijack
+        vix3m_s = [(d, 19.5 + (i % 4) * 0.3) for i, d in enumerate(dates)]
+        skew_s = [(d, 138.0) for d in dates]
+        vvix_s = [(d, 88.0) for d in dates]
+        cta_rows = [
+            {"ticker": "SPY", "label": "S&P 500", "pos": {"Price": "600.00", "SMA20": "+1.0%", "SMA50": "+2.0%", "SMA200": "+5.0%", "Volatility": "0.8% 1.1%", "Rel Volume": "1.00"}, "metrics": mp.compute_cta_metrics({"Price": "600.00", "SMA20": "+1.0%", "SMA50": "+2.0%", "SMA200": "+5.0%", "Volatility": "0.8% 1.1%", "Rel Volume": "1.00"})},
+            {"ticker": "QQQ", "label": "Nasdaq-100", "pos": {"Price": "520.00", "SMA20": "+1.2%", "SMA50": "+2.5%", "SMA200": "+6.0%"}, "metrics": mp.compute_cta_metrics({"Price": "520.00", "SMA20": "+1.2%", "SMA50": "+2.5%", "SMA200": "+6.0%"})},
+        ]
+        factor_rows = [
+            {"ticker": "SMH", "label": "Semis", "role": "AI Beta", "pos": {"Price": "255.50", "SMA50": "+1.0%", "SMA200": "+4.0%"}, "metrics": mp.compute_cta_metrics({"Price": "255.50", "SMA50": "+1.0%", "SMA200": "+4.0%"})},
+        ]
+        t_opt = {
+            "SPY": {"symbol": "SPY", "date": dates[-1], "spot": 600.0, "call_wall": 615.0, "call_wall_dist_pct": 2.5, "put_wall": 585.0, "put_wall_dist_pct": -2.5, "max_pain": 600.0, "max_pain_dist_pct": 0.0, "nearest_vol_share_pct": 38.0, "near_gex_m": 450.0, "skew_25d_pts": 4.2, "skew_25d_expiry": "2026-03-20"},
+            "QQQ": {"symbol": "QQQ", "date": dates[-1], "spot": 520.0, "call_wall": 535.0, "call_wall_dist_pct": 2.9, "put_wall": 505.0, "put_wall_dist_pct": -2.9, "max_pain": 520.0, "max_pain_dist_pct": 0.0, "nearest_vol_share_pct": 41.0, "near_gex_m": 210.0, "skew_25d_pts": 5.8, "skew_25d_expiry": "2026-03-20"},
+        }
+        md, hist = mp.build_markdown(
+            vix_s, vix3m_s, cta_rows, [], dt.datetime(2026, 3, 2, 22, 30, tzinfo=dt.timezone.utc),
+            vvix_series=vvix_s, skew_series=skew_s, cor1m_series=[(d, 20.0) for d in dates],
+            cor3m_series=[(d, 22.0) for d in dates], dspx_series=[(d, 30.0) for d in dates],
+            vxn_series=vxn_s, rvx_series=rvx_s, ovx_series=ovx_s,
+            factor_rows=factor_rows, tauric_options=t_opt,
+        )
+        self.assertEqual(len(mp.HISTORY_COLUMNS), 78)
+        self.assertEqual(set(hist.keys()), set(mp.HISTORY_COLUMNS))
+        self.assertEqual(hist["smh_price"], "255.50")
+        self.assertEqual(hist["vol_divergence_regime"], "IDIOSYNCRATIC TECH/SEMI STRESS")
+        self.assertEqual(hist["spy_skew_25d"], "4.2")
+        self.assertEqual(hist["qqq_skew_25d"], "5.8")
+        self.assertIn("Desk Signal Alerts (Precedence)", md)
+        self.assertIn("capped by Tier 2 macro/energy veto", md)
+        self.assertIn("Spot-Up / Vol-Up (`42D`) & `25Δ` Skew", md)
+        self.assertIn("unsigned EOD `25Δ` Put−Call IV skew snapshot", md)
+        # Verify web/server.js regexes extract the exact Snapshot VIX/SKEW/COR1M without banner hijacking
+        self.assertEqual(re.search(r"VIX\s+\*\*([\d.]+)\*\*", md).group(1), f"{vix_s[-1][1]:.2f}")
+        self.assertEqual(re.search(r"SKEW\s+\*\*([\d.]+)\*\*", md).group(1), "138.0")
+        self.assertEqual(re.search(r"COR1M\s+\*\*([\d.]+%)\*\*", md).group(1), "20.0%")
+
+        # 5. Tier 1 forced unwind (VIX/VIX3M >= 1.0) suppresses Tier 3 constructive idiosyncratic alert
+        vix3m_inv = list(vix3m_s)
+        vix3m_inv[-1] = (dates[-1], 14.0)
+        md_t1, _ = mp.build_markdown(
+            vix_s, vix3m_inv, cta_rows, [], dt.datetime(2026, 3, 2, 22, 30, tzinfo=dt.timezone.utc),
+            vvix_series=vvix_s, skew_series=skew_s, cor1m_series=[(d, 20.0) for d in dates],
+            cor3m_series=[(d, 22.0) for d in dates], dspx_series=[(d, 30.0) for d in dates],
+            vxn_series=vxn_s, rvx_series=rvx_s, ovx_series=ovx_s,
+            factor_rows=factor_rows, tauric_options=t_opt,
+        )
+        self.assertIn("Tier 1 suppressed: idiosyncratic_tech_vol", md_t1)
+
+    def test_phase2_mece_pillars_5d_delta_and_healing_checklist(self):
+        vix_s = [("2026-12-23", 17.0), ("2026-12-24", 16.5), ("2026-12-28", 16.0), ("2026-12-29", 15.8), ("2026-12-30", 15.5), ("2026-12-31", 15.0)]
+        vix3m_s = [(d, 19.0) for d, _ in vix_s]
+        cta_rows = [
+            {"ticker": "SPY", "label": "S&P 500", "pos": {"Price": "600.00", "SMA20": "+0.5%", "SMA50": "-0.5%", "SMA200": "-1.0%", "Volatility": "0.8% 1.1%", "Rel Volume": "1.00"}, "metrics": mp.compute_cta_metrics({"Price": "600.00", "SMA20": "+0.5%", "SMA50": "-0.5%", "SMA200": "-1.0%", "Volatility": "0.8% 1.1%", "Rel Volume": "1.00"})},
+        ]
+        factor_rows = [
+            {"ticker": "SMH", "label": "Semis", "role": "AI Beta", "pos": {"Price": "250.00", "SMA50": "-5.0%", "SMA200": "-12.0%"}, "metrics": mp.compute_cta_metrics({"Price": "250.00", "SMA50": "-5.0%", "SMA200": "-12.0%"})},
+        ]
+        prior_rows = [
+            {
+                "date": "2026-12-24",
+                "pm_score": "-2",
+                "pm_call": "NEUTRAL / SELECTIVE — CAP GROSS, TIGHT NET, OWN INDEX HEDGES",
+                "pillar_vol_carry": "0",
+                "pillar_dispersion_options": "0",
+                "pillar_systematic_flows": "-1",
+                "pillar_factor_futures": "-1",
+                "pillar_macro_credit": "0",
+            }
+        ]
+        md, hist = mp.build_markdown(
+            vix_s, vix3m_s, cta_rows, [], dt.datetime(2026, 12, 31, 22, 30, tzinfo=dt.timezone.utc),
+            vvix_series=[(d, 85.0) for d, _ in vix_s],
+            skew_series=[(d, 138.0) for d, _ in vix_s],
+            cor1m_series=[(d, 22.0) for d, _ in vix_s],
+            cor3m_series=[(d, 24.0) for d, _ in vix_s],
+            dspx_series=[(d, 30.0) for d, _ in vix_s],
+            factor_rows=factor_rows,
+            prior_history_rows=prior_rows,
+        )
+        # All 5 pillar CSV columns populated and reconcile with pm_score (when vol_cluster_adj == 0 here)
+        pillar_cols = (
+            "pillar_vol_carry",
+            "pillar_dispersion_options",
+            "pillar_systematic_flows",
+            "pillar_factor_futures",
+            "pillar_macro_credit",
+        )
+        for col in pillar_cols:
+            self.assertNotEqual(hist[col], "")
+        self.assertIn("#### 5-Pillar Scorecard Breakdown (MECE Subtotals)", md)
+        self.assertIn("Exact reconciliation: 5-pillar sum", md)
+        # 5D delta from 2026-12-24 (vol_carry jumped from 0 to +3 -> **+3**)
+        self.assertIn("| **Vol & Carry** |", md)
+        self.assertIn("| **+3** |", md)
+        # Stress/fragile tape renders the 7-item Healing Checklist with Factor & Pod Tape FAIL
+        self.assertIn("#### Technical Healing & Reset Checklist", md)
+        self.assertIn("| **Factor & Pod Tape** | ❌ `FAIL` |", md)
+        # Verify web/server.js Scorecard regex still hits exact header pm_score
+        self.assertEqual(re.search(r"Scorecard\s+\*\*([+-]?\d+)\*\*", md).group(1), f"{int(hist['pm_score']):+d}")
+
+    def test_phase3_chunked_finviz_internals_breadth_kaufman_and_csv(self):
+        # 1. INV-MI-3: fetch_finviz_etf_batch chunks 29 tickers into 20 + 9 screener calls (4 view calls, 0 quote fallbacks)
+        tickers_29 = [f"T{i:02d}" for i in range(29)]
+        calls: list[tuple[str, int]] = []
+
+        def _fake_view(view: str, tks: list[str]) -> dict[str, dict[str, str]]:
+            calls.append((view, len(tks)))
+            return {tk: {"price": "100.00", "change": "+0.50%", "sma50": "+1.0%", "sma200": "+2.0%", "perf4w": "+2.0%"} for tk in tks}
+
+        with (
+            mock.patch.object(mp, "_parse_finviz_screener_view", side_effect=_fake_view),
+            mock.patch.object(mp, "fetch_finviz_etf") as mock_single,
+            mock.patch.object(mp.time, "sleep"),
+        ):
+            res_batch = mp.fetch_finviz_etf_batch(tickers_29, chunk_size=20)
+        self.assertEqual(len(res_batch), 29)
+        self.assertEqual(calls, [("171", 20), ("141", 20), ("171", 9), ("141", 9)])
+        mock_single.assert_not_called()
+
+        # 2. End-to-end build_markdown (zero-key $0 fallback + 11-sector breadth + IGV + 78-col CSV)
+        vix_s = [("2026-12-28", 16.0), ("2026-12-29", 15.8), ("2026-12-30", 15.5), ("2026-12-31", 15.2)]
+        vix3m_s = [(d, 19.0) for d, _ in vix_s]
+        cta_rows = [
+            {"ticker": "SPY", "label": "S&P 500", "pos": {"Price": "600.00", "Change": "-0.80%", "SMA20": "+0.5%", "SMA50": "+1.0%", "SMA200": "+4.0%", "Perf Month": "+1.0%"}, "metrics": mp.compute_cta_metrics({"Price": "600.00", "Change": "-0.80%", "SMA20": "+0.5%", "SMA50": "+1.0%", "SMA200": "+4.0%", "Perf Month": "+1.0%"})},
+            {"ticker": "QQQ", "label": "Nasdaq-100", "pos": {"Price": "520.00", "Change": "-1.20%", "SMA20": "+0.2%", "SMA50": "+0.5%", "SMA200": "+3.0%", "Perf Week": "-1.5%", "Perf Month": "-0.5%"}, "metrics": mp.compute_cta_metrics({"Price": "520.00", "Change": "-1.20%", "SMA20": "+0.2%", "SMA50": "+0.5%", "SMA200": "+3.0%", "Perf Week": "-1.5%", "Perf Month": "-0.5%"})},
+        ]
+        factor_rows = [
+            {"ticker": "RSP", "label": "Equal-Weight S&P", "role": "Breadth", "pos": {"Price": "180.00", "Change": "-0.20%", "SMA50": "+1.5%", "SMA200": "+4.0%", "Perf Week": "+0.5%", "Perf Month": "+1.8%"}, "metrics": mp.compute_cta_metrics({"Price": "180.00", "Change": "-0.20%", "SMA50": "+1.5%", "SMA200": "+4.0%", "Perf Week": "+0.5%", "Perf Month": "+1.8%"})},
+        ]
+        sector_rows = [
+            {"ticker": sym, "label": lbl, "group": grp, "pos": {"Price": "100.00", "Change": "+0.40%" if grp == "cyclical" else "+0.10%", "SMA50": "+1.5%", "SMA200": "+4.0%", "Perf Month": "+2.0%"}, "metrics": mp.compute_cta_metrics({"Price": "100.00", "Change": "+0.40%" if grp == "cyclical" else "+0.10%", "SMA50": "+1.5%", "SMA200": "+4.0%", "Perf Month": "+2.0%"})}
+            for sym, lbl, grp in mp.SECTOR_ETFS
+        ]
+        igv_row = {"ticker": "IGV", "label": "Software (IGV)", "role": "AI Software", "pos": {"Price": "95.00", "Change": "-1.10%", "SMA50": "-2.0%", "SMA200": "-3.5%", "Perf Month": "-4.2%"}, "metrics": mp.compute_cta_metrics({"Price": "95.00", "Change": "-1.10%", "SMA50": "-2.0%", "SMA200": "-3.5%", "Perf Month": "-4.2%"})}
+        md_free, hist_free = mp.build_markdown(
+            vix_s, vix3m_s, cta_rows, [], dt.datetime(2026, 12, 31, 22, 30, tzinfo=dt.timezone.utc),
+            vvix_series=[(d, 86.0) for d, _ in vix_s],
+            skew_series=[(d, 138.0) for d, _ in vix_s],
+            cor1m_series=[(d, 22.0) for d, _ in vix_s],
+            cor3m_series=[(d, 24.0) for d, _ in vix_s],
+            dspx_series=[(d, 30.0) for d, _ in vix_s],
+            factor_rows=factor_rows,
+            sector_rows=sector_rows,
+            igv_row=igv_row,
+        )
+        self.assertEqual(len(hist_free), 78)
+        self.assertEqual(hist_free["breadth_state"], "ROTATIONAL / NON-SYSTEMIC")
+        self.assertEqual(hist_free["rsp_spy_1d"], "0.60")
+        self.assertEqual(hist_free["cyc_def_1d"], "0.30")
+        self.assertIn("#### 3.1 Market Internals: Rotational vs. Systemic Breadth, Kaufman Efficiency & Factor Containment", md_free)
+        self.assertIn("Finviz spread fallback (Tauric OHLCV unset)", md_free)
+        self.assertIn("Software Factor Proxy (`IGV`)", md_free)
+        self.assertIn("Finviz (`11 SPDR Sectors & IGV`)", md_free)
+        self.assertIn("Constituent-Level `-3σ` Tail Breadth", md_free)
+
+        # 3. INV-MI-4: Under Tier 1 backwardation, Tier 4 constructive rotational_resilience is suppressed
+        vix3m_inv = list(vix3m_s)
+        vix3m_inv[-1] = ("2026-12-31", 14.0)
+        md_t1, _ = mp.build_markdown(
+            vix_s, vix3m_inv, cta_rows, [], dt.datetime(2026, 12, 31, 22, 30, tzinfo=dt.timezone.utc),
+            vvix_series=[(d, 86.0) for d, _ in vix_s],
+            skew_series=[(d, 138.0) for d, _ in vix_s],
+            cor1m_series=[(d, 22.0) for d, _ in vix_s],
+            cor3m_series=[(d, 24.0) for d, _ in vix_s],
+            dspx_series=[(d, 30.0) for d, _ in vix_s],
+            factor_rows=factor_rows,
+            sector_rows=sector_rows,
+            igv_row=igv_row,
+        )
+        self.assertIn("rotational_resilience", md_t1)
+        self.assertIn("Tier 1 suppressed:", md_t1)
 
 
 if __name__ == "__main__":

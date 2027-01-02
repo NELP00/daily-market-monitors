@@ -7,6 +7,7 @@ monitor unit tests can continue patching ``mock.patch.object(mod, "tauric_http_g
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import sys
@@ -287,12 +288,115 @@ def fetch_tauric_ohlcv_tape(
     return tape, errors
 
 
+def extract_chain_25d_skew(
+    chain_payload: Any,
+    *,
+    spot_fallback: float | None = None,
+    delta_tol: float = 0.15,
+) -> dict[str, Any]:
+    """Extract ATM IV (%) and 25-delta Put-minus-Call IV skew (vol pts) from a single-expiry Tauric chain.
+
+    Guards delta proximity within ``±delta_tol`` around ``±0.25`` and requires positive implied volatility.
+    """
+    if not isinstance(chain_payload, dict):
+        return {"atm_iv_pct": None, "skew_25d_pts": None, "expiry": ""}
+    rows = [
+        r
+        for r in (chain_payload.get("data") or [])
+        if isinstance(r, dict) and isinstance(r.get("contract"), dict)
+    ]
+    if not rows:
+        return {"atm_iv_pct": None, "skew_25d_pts": None, "expiry": ""}
+    raw_u = chain_payload.get("underlying")
+    underlying: dict[str, Any] = raw_u if isinstance(raw_u, dict) else {}
+    spot = parse_float(underlying.get("close")) or spot_fallback
+    expiry = ""
+    for r in rows:
+        exp_v = str(r["contract"].get("expiry") or r["contract"].get("expiration") or "").strip()[:10]
+        if exp_v:
+            expiry = exp_v
+            break
+    if not spot or spot <= 0:
+        return {"atm_iv_pct": None, "skew_25d_pts": None, "expiry": expiry}
+
+    calls: list[tuple[dict[str, Any], float, float]] = []
+    puts: list[tuple[dict[str, Any], float, float]] = []
+    for r in rows:
+        right = str(r["contract"].get("right") or "").lower()
+        iv = parse_float(r.get("implied_volatility"))
+        strike = parse_float(r["contract"].get("strike"))
+        if iv is None or iv <= 0 or strike is None:
+            continue
+        if right == "call":
+            calls.append((r, strike, iv))
+        elif right == "put":
+            puts.append((r, strike, iv))
+
+    atm_iv_pct: float | None = None
+    skew_25d_pts: float | None = None
+    if calls and puts:
+        _, _, iv_c = min(calls, key=lambda t: abs(t[1] - spot))
+        _, _, iv_p = min(puts, key=lambda t: abs(t[1] - spot))
+        atm_iv_pct = round(0.5 * (iv_c + iv_p) * 100.0, 1)
+
+        c_delta: list[tuple[float, float]] = []
+        for r, _, iv in calls:
+            d_val = parse_float(r.get("delta"))
+            if d_val is not None:
+                c_delta.append((d_val, iv))
+        p_delta: list[tuple[float, float]] = []
+        for r, _, iv in puts:
+            d_val = parse_float(r.get("delta"))
+            if d_val is not None:
+                p_delta.append((d_val, iv))
+        if c_delta and p_delta:
+            c25_d, c25_iv = min(c_delta, key=lambda t: abs(t[0] - 0.25))
+            p25_d, p25_iv = min(p_delta, key=lambda t: abs(t[0] + 0.25))
+            if abs(c25_d - 0.25) <= delta_tol and abs(p25_d + 0.25) <= delta_tol:
+                skew_25d_pts = round((p25_iv - c25_iv) * 100.0, 1)
+
+    return {"atm_iv_pct": atm_iv_pct, "skew_25d_pts": skew_25d_pts, "expiry": expiry}
+
+
+def _select_second_expiry(
+    exp_dates: Sequence[str],
+    *,
+    session_date: str,
+    min_dte: int,
+    target_dte: int = 30,
+) -> str | None:
+    """Pick second expiry date: immediate next expiry when min_dte<=0, else nearest >=min_dte to target_dte."""
+    if len(exp_dates) < 2:
+        return None
+    if min_dte <= 0:
+        return exp_dates[1]
+    ref_iso = session_date[:10] if len(session_date) >= 10 else exp_dates[0][:10]
+    try:
+        ref_d = dt.date.fromisoformat(ref_iso)
+    except ValueError:
+        return exp_dates[1]
+    eligible: list[tuple[int, str]] = []
+    for ed in exp_dates[1:]:
+        try:
+            dte = (dt.date.fromisoformat(ed[:10]) - ref_d).days
+        except ValueError:
+            continue
+        if dte >= min_dte:
+            eligible.append((abs(dte - target_dte), ed))
+    if eligible:
+        eligible.sort(key=lambda pair: (pair[0], pair[1]))
+        return eligible[0][1]
+    return exp_dates[-1]
+
+
 def fetch_tauric_options_bundle(
     symbol: str,
     api_key: str,
     *,
     chain_mode: str = "two_expiry",
     chain_limit: int = 100,
+    chain_sort: str = "",
+    second_expiry_min_dte: int = 0,
     expiry_limit: int = 50,
     strike_limit: int = 30,
     tauric_get: Callable[[str, str], bytes] = tauric_http_get,
@@ -348,6 +452,7 @@ def fetch_tauric_options_bundle(
     def _make_chain_task(path: str, label: str) -> Callable[[], Any]:
         return lambda: _fetch_chain(path, label)
 
+    sort_q = f"&sort={urllib.parse.quote(chain_sort)}" if chain_sort else ""
     if chain_mode == "nearest":
         near_path = f"/v1/securities/{q_sym}/options?expiry=nearest&sort=moneyness&limit={int(chain_limit)}"
         sub_tasks["near"] = _make_chain_task(near_path, "nearest")
@@ -357,11 +462,15 @@ def fetch_tauric_options_bundle(
         )
         if exp_dates:
             d0 = exp_dates[0]
-            p0 = f"/v1/securities/{q_sym}/options?expiry={urllib.parse.quote(d0)}&limit={int(chain_limit)}"
+            p0 = f"/v1/securities/{q_sym}/options?expiry={urllib.parse.quote(d0)}{sort_q}&limit={int(chain_limit)}"
             sub_tasks["front"] = _make_chain_task(p0, d0)
-        if len(exp_dates) >= 2:
-            d1 = exp_dates[1]
-            p1 = f"/v1/securities/{q_sym}/options?expiry={urllib.parse.quote(d1)}&limit={int(chain_limit)}"
+        d1 = _select_second_expiry(
+            exp_dates,
+            session_date=str(exp_p.get("session_date") or ""),
+            min_dte=int(second_expiry_min_dte),
+        )
+        if d1:
+            p1 = f"/v1/securities/{q_sym}/options?expiry={urllib.parse.quote(d1)}{sort_q}&limit={int(chain_limit)}"
             sub_tasks["next"] = _make_chain_task(p1, d1)
 
     sub_res = run_parallel(sub_tasks, max_workers=len(sub_tasks))

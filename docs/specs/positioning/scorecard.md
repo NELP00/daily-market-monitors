@@ -121,3 +121,15 @@ When `forced_unwind` is `True`, the directive **MUST** immediately override any 
 | **INV-SC-6** | **COT Staleness, Carry Squeeze & `RTY` Context:** `cot_stale=True` scores `0` and marks Signal 8 missing; `jpy_cot_pct = 10` + `fxy_1w = +2.0` deducts `-1`; `rty_cot_pct = 87` with `iwm_sma200 = +3.0` does not falsely penalize, whereas `iwm_sma200 = -2.0` or `rty_cot_pct = 91` does. | `test_v4_scorecard_and_regime_audit_fixes` |
 | **INV-SC-7** | **Free `VXTLT` & Risk-Parity Veto:** With `move_spot = None`, `vxtlt = 16.0` fires Signal 9 (`-1`); `move_spot = 80.0` takes precedence over `vxtlt = 16.5`; `rp_stress = True` fires Signal 9 (`-1`). | `test_v4_scorecard_and_regime_audit_fixes` |
 | **INV-SC-8** | **Directional Monotonicity:** Worsening any bearish risk factor (`vix_ratio`, `skew`, `vvix`, `smh_sma200`, `real_10y`, `move_spot`, `orcl_cds`, `crwv_cds`, `ccc_oas_bp`) never increases `total`. | `test_pm_scorecard_spec_bounds_edge_cases_and_monotonicity` |
+
+---
+
+## 6. Phase 2: MECE 5-Pillar Breakdown & 7-Item Healing Checklist (`positioning_diagnostics.py`)
+
+Implemented in Layer 0 [`scripts/common/core_analysis/positioning_diagnostics.py`](../../../scripts/common/core_analysis/positioning_diagnostics.py) with **zero competing composite index**:
+
+- **MECE 5-Pillar Subtotals (`decompose_scorecard_pillars`):** Strictly partitions the 9 scorecard rows into 5 non-overlapping pillars — **Vol & Carry** (`#1 + #3`, `[-4..+3]`), **Dispersion & Options** (`#2 + #4`, `[-3..+3]`), **Systematic Flows** (`#5 + #6`, `[-4..+4]`), **Factor & Futures** (`#7 + #8`, `[-4..+3]`), and **Macro & Credit Veto** (`#9`, `[-2..0]`). Exact algebraic identity:
+  $$\sum_{p=1}^{5} \text{pillar}_p + \text{vol\_cluster\_adj} \equiv \text{pm\_score["total"]}$$
+  Persisted to `positioning-history.csv` (`pillar_*`) so 5D pillar deltas (`5..10` calendar-day lookback, closest to `7d`) surface which pillars are healing first vs. lagging.
+- **7-Item Mechanical Healing Checklist (`build_healing_checklist`):** Auto-rendered under stress, fragility, crowding, or active-healing regimes (`MECHANICAL FLUSH`, `FRAGILE / TRIGGER CLIFF`, `CROWDED / AIR-POCKET`, `SYSTEMATIC RE-RISKING`, `total < 2`, or `forced_unwind`). Reports `PASS` / `WARN` / `FAIL` / `UNAVAIL` across: (1) Vol Term Structure, (2) Dealer Vol-of-Vol, (3) Vol-Control Roll-Off / Post-Crush Healing, (4) CTA Trend & Cliffs, (5) Factor & Pod Tape, (6) Corporate Buyback Window (single-source-of-truth with `compute_mechanical_calendar`), and (7) Macro & Credit Veto (`Signal 9` + `OVX`).
+

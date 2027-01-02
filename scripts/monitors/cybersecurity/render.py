@@ -180,6 +180,7 @@ class CyberReportContext:
     positioning: dict[str, Any]
     chart_url: str
     hysteresis_note: str = ""
+    eps_pe_quadrants: dict[str, Any] | None = None
 
 
 
@@ -389,6 +390,7 @@ def _render_cyber_comps_and_threat_sections(
     ref_date: dt.date,
     *,
     deps: CyberRenderDeps,
+    eps_pe_quadrants: dict[str, Any] | None = None,
 ) -> list[str]:
     lines: list[str] = [
         "### 3. Institutional Cybersecurity Comps — Growth-Adjusted Valuation & Positioning",
@@ -401,13 +403,43 @@ def _render_cyber_comps_and_threat_sections(
             continue
         d = derived[tk]
         ytd_s = f"{r.get('perfYtd', '—')}{' ⚠️' if d['ytd_suspect'] else ''}"
-        rev = revisions.get(tk, {}).get("fwd_eps_chg")
+        rev_rec = revisions.get(tk, {})
+        rev = rev_rec.get("fwd_eps_chg")
+        rev_cell = "⚠️ FY roll" if rev_rec.get("fy_rollover") else _f(rev, "+.1f", "%")
         r40_s = f"{d['rule40']:.0f}{'ᴼᴹ' if d['rule40_basis'] == 'OM' else ''}" if d["rule40"] is not None else "—"
         mult_s = r.get("evSales") or (f"{r.get('PS')} (P/S)" if r.get("PS") else "—")
         lines.append(
-            f"| **`{tk}`** | {sub} | {r.get('marketCap', '—')} | **${r.get('price', '—')}** ({r.get('perf4w', '—')} / {ytd_s}) | {r.get('sma50', '—')} / {r.get('sma200', '—')} | **{mult_s}** | {r.get('salesQoQ', '—')} | {_f(d['fcf_margin'], '.1f', '%')} | **{r40_s}** | {_f(d['evs_to_growth'], '.2f', 'x')} | {r.get('forwardPE', '—')} | {_f(d['tgt_upside'], '+.1f', '%')} | {_f(rev, '+.1f', '%')} | {r.get('shortInterestShare', '—')} | {r.get('rsi', '—')} | {d['earnings_label']} |"
+            f"| **`{tk}`** | {sub} | {r.get('marketCap', '—')} | **${r.get('price', '—')}** ({r.get('perf4w', '—')} / {ytd_s}) | {r.get('sma50', '—')} / {r.get('sma200', '—')} | **{mult_s}** | {r.get('salesQoQ', '—')} | {_f(d['fcf_margin'], '.1f', '%')} | **{r40_s}** | {_f(d['evs_to_growth'], '.2f', 'x')} | {r.get('forwardPE', '—')} | {_f(d['tgt_upside'], '+.1f', '%')} | {rev_cell} | {r.get('shortInterestShare', '—')} | {r.get('rsi', '—')} | {d['earnings_label']} |"
         )
     lines.append("")
+    if isinstance(eps_pe_quadrants, dict):
+        q_ready = int(eps_pe_quadrants.get("ready_count") or 0)
+        q_max = int(eps_pe_quadrants.get("max_sessions") or 0)
+        q_min = int(eps_pe_quadrants.get("min_sessions") or 63)
+        q_groups = eps_pe_quadrants.get("groups") or {}
+        if q_ready > 0 and isinstance(q_groups, dict):
+            order = (
+                "EARNINGS-LED COMPRESSION",
+                "EARNINGS-LED EXPANSION",
+                "MULTIPLE-ONLY EXPANSION",
+                "DRAWDOWN DE-RATING",
+                "FUNDAMENTAL DETERIORATION",
+                "MIXED / FLAT",
+                "FY ROLLOVER GUARD",
+            )
+            parts: list[str] = []
+            for label in order:
+                tks = q_groups.get(label)
+                if tks:
+                    parts.append(f"**{label}** ({len(tks)}): {', '.join(f'`{t}`' for t in tks)}")
+            if parts:
+                lines.append(f"> **63D Valuation-vs-Revision Quadrants (FY-Rollover & Trend Guarded):** {' · '.join(parts)}")
+                lines.append("")
+        elif q_max > 0:
+            lines.append(
+                f"> **63D Valuation-vs-Revision Quadrants:** _building comps history ({q_max}/{q_min} sessions; requires ≥{q_min} sessions + FY-rollover guard)._"
+            )
+            lines.append("")
     lines.append("_Notes: Sales Gr = latest quarter YoY (Finviz `Sales Q/Q`). FCF Mgn = P/S ÷ P/FCF. Rule of 40 = Sales Gr + FCF Mgn (ᴼᴹ = operating-margin fallback). EV/S÷Gr > 1.0x = paying more than 1 turn of sales per point of growth. vs Target < 0 = trading above mean consensus target. `CYBR` omitted post-acquisition; `RBRK` = AI data-security / cyber resilience._")
     lines.append("")
 
@@ -508,6 +540,7 @@ def render_cyber_markdown(
         _render_cyber_comps_and_threat_sections(
             stocks, ctx.u["derived"], revisions, ctx.kev, ctx.ransomware, sec_n,
             ctx.sec105_30, ctx.sec105_90, ctx.sec801_30, ref_date, deps=deps,
+            eps_pe_quadrants=ctx.eps_pe_quadrants,
         )
     )
     lines.extend(_render_cyber_vendor_news_and_boundary(ctx.kev, news, deps=deps))

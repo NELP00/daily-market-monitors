@@ -118,6 +118,7 @@ class AiCreditReportContext:
     xbrl_fundamentals: Optional[Dict[str, Dict[str, Any]]]
     bonds_eco: Dict[str, Any]
     hysteresis_note: str = ""
+    sw_credit_spillover: Optional[Dict[str, Any]] = None
 
 
 def _render_dual_axis_panel(
@@ -914,6 +915,7 @@ def _render_aic_equity_xbrl_sec(
     xbrl_fundamentals: Optional[Dict[str, Dict[str, Any]]],
     sec_filings: Optional[List[Dict[str, Any]]],
     deps: AiCreditRenderDeps,
+    sw_credit_spillover: Optional[Dict[str, Any]] = None,
 ) -> List[str]:
     bond_effective_spread = deps.bond_effective_spread
     evaluate_credit_equity_divergence = deps.evaluate_credit_equity_divergence
@@ -1023,6 +1025,22 @@ def _render_aic_equity_xbrl_sec(
                 read = f"{role} — Stable"
             lines.append(
                 f"| **`{tk}`** | {name} | ${m.get('price', '—')} | {m.get('perf1w', '—')} | {m.get('perf4w', '—')} | {ytd_dd_cell} | {m.get('sma200', '—')} | {rv_cell} | {read} |"
+            )
+        sw_sp = sw_credit_spillover or {}
+        if sw_sp.get("available"):
+            sp_bits: List[str] = []
+            if sw_sp.get("igv_1m") is not None:
+                sp_bits.append(f"`IGV` 1M **{sw_sp['igv_1m']:+.1f}%**")
+            if sw_sp.get("bizd_1m") is not None:
+                sp_bits.append(f"`BIZD` 1M **{sw_sp['bizd_1m']:+.1f}%**")
+            if sw_sp.get("owl_1m") is not None:
+                sp_bits.append(f"`OWL` 1M **{sw_sp['owl_1m']:+.1f}%**")
+            if sw_sp.get("obdc_1m") is not None:
+                sp_bits.append(f"`OBDC` 1M **{sw_sp['obdc_1m']:+.1f}%**")
+            icon = "⚠️ " if sw_sp.get("spillover_active") else ""
+            tape_str = f" ({' · '.join(sp_bits)})" if sp_bits else ""
+            lines.append(
+                f"> {icon}**Software → Private-Credit Spillover Watch:** **`{sw_sp['state']}`**{tape_str} — {sw_sp['note']}"
             )
         lines.append("")
 
@@ -1521,6 +1539,7 @@ def render_ai_credit_markdown(
             xbrl_fundamentals=ctx.xbrl_fundamentals,
             sec_filings=ctx.sec_filings,
             deps=deps,
+            sw_credit_spillover=ctx.sw_credit_spillover,
         )
     )
     lines.extend(

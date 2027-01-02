@@ -12,9 +12,10 @@ In `v3`:
 ## 2. Normative Invariants
 
 ### `INV-AC-EQ-1` — Expanded 12-Stock Tape, Short-Squeeze Check & Calendar-Invariant `52W DD` Guard
-- `_fetch_finviz_screener_perf` fetches `high52w` and `perf52w` alongside `perfYtd`, `sma200`, `shortInterestShare`, and `relativeVolume` for 12 stocks (`CRWV`, `ORCL`, `NBIS`, `BE`, `EROC`, `OWL`, `OBDC`, `EQIX`, `DLR`, `CEG`, `VST`, `TLN`) and 4 ETFs (`LQD`, `HYG`, `BKLN`, `BIZD`) in separate calls.
+- `_fetch_finviz_screener_perf` fetches `high52w` and `perf52w` alongside `perfYtd`, `sma200`, `shortInterestShare`, and `relativeVolume` for 12 stocks (`CRWV`, `ORCL`, `NBIS`, `BE`, `EROC`, `OWL`, `OBDC`, `EQIX`, `DLR`, `CEG`, `VST`, `TLN`) and 5 ETFs (`LQD`, `HYG`, `BKLN`, `BIZD`, `IGV`) in separate calls.
 - `OWL` flags SPV stress when `perfYtd <= -20%` **OR `high52w <= -25%`**; `BIZD` and credit ETFs flag stress when `sma200 <= -3%` OR `perfYtd <= -10%` **OR `high52w <= -15%`** — immune to the Jan-1 YTD reset.
 - Dynamic reads integrate live cash bond spreads for `OBDC` (`OBDC − ARCC`), `EQIX`, `DLR`, `CEG`, `VST`, and `TLN`.
+- **Software → Private-Credit Spillover Watch (`evaluate_software_private_credit_spillover`, `0` scorecard points):** Tracks `IGV` 1M / 200-DMA drawdown alongside `BIZD`, `OWL`, `OBDC`, and `OBDC − ARCC` co-movement to separate equity-only software de-ratings (`SOFTWARE DRAWDOWN (CREDIT CONTAINED)`) from direct-lending contagion (`SOFTWARE → PRIVATE-CREDIT SPILLOVER`).
 
 ### `INV-AC-XBRL-1` — Audited SEC EDGAR XBRL Balance Sheet & 12M Maturity Wall (`ORCL` / `CRWV`)
 - `parse_sec_xbrl_fundamentals(ticker, issuer_name, cik, payload)` reads `facts.us-gaap` anchored on the latest `10-Q`/`10-K` `period_end` (preventing stale legacy tags such as `ORCL` 2022 `LongTermDebt`):
@@ -38,4 +39,4 @@ In `v3`:
 - Adds `[COUNTERPARTY / RPO]` and broadens `[SPV / PRIVATE CREDIT]`, `[CDS / SPREADS]`, `[ISSUANCE]`, and `[REFI / COVENANT]` keyword matching.
 
 ## 3. Verification
-- Unit tests `test_wave3_equity_spv_sec_debt_tauric_staleness_and_news`, `test_v4_sec_xbrl_fundamentals_and_maturity_wall_override`, and `test_v4_tauric_oas_history_attribution_jan1_drawdown_gpu_fallback_and_scorecard` in [`tests/python/monitors/test_monitor_ai_credit.py`](../../../tests/python/monitors/test_monitor_ai_credit.py) verify all invariants.
+- Unit tests `test_wave3_equity_spv_sec_debt_tauric_staleness_and_news`, `test_v4_sec_xbrl_fundamentals_and_maturity_wall_override`, `test_v4_tauric_oas_history_attribution_jan1_drawdown_gpu_fallback_and_scorecard`, and `test_phase5_igv_private_credit_spillover_watch` in [`tests/python/monitors/test_monitor_ai_credit.py`](../../../tests/python/monitors/test_monitor_ai_credit.py) plus [`tests/python/test_core_analysis_macro_plumbing.py`](../../../tests/python/test_core_analysis_macro_plumbing.py) verify all invariants.

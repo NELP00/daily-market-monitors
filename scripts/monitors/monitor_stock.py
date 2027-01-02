@@ -42,6 +42,11 @@ from scripts.common.core_analysis.parsing import parse_float as _common_parse_fl
 from scripts.common.core_analysis.parsing import safe_median
 from scripts.common.core_analysis.time_utils import HKT, iso_date_age_days, us_market_date
 from scripts.common.core_analysis.timeseries import compute_percentile
+from scripts.common.core_analysis.valuation_earnings import (
+    classify_eps_pe_quadrant,
+    compute_post_earnings_asymmetry,
+    strip_baseline_straddle_variance,
+)
 from scripts.common.io.csv_history import load_latest_csv_snapshot, write_csv_rows
 from scripts.common.io.monitor_io import dispatch_webhook_safe, emit_report_output
 from scripts.common.tauric.client import TAURIC_MAX_BYTES
@@ -374,6 +379,11 @@ STOCK_HISTORY_COLUMNS: list[str] = [
     "xbrl_rpo_m",
     "xbrl_fcf_m",
     "sizing_score",
+    # Phase 4 (P1.3): variance-stripped earnings move & 63D valuation-vs-revision quadrant (append-only)
+    "front_straddle_pct",
+    "front_dte",
+    "earnings_implied_pct",
+    "eps_pe_quadrant",
 ]
 
 
@@ -3385,13 +3395,109 @@ def load_prior_stock_snapshot(
                 vals.append(v)
         return vals
 
+    valuation_rows: list[tuple[str, float | None, float | None, float | None]] = []
+    for r in rows_365:
+        d_k = (r.get("date") or "").strip()[:10]
+        if not d_k:
+            continue
+        valuation_rows.append(
+            (
+                d_k,
+                _parse_float(r.get("price", "")),
+                _parse_float(r.get("fwd_eps", "")),
+                _parse_float(r.get("fwd_pe", "")),
+            )
+        )
+
     out["history_stats"] = {
         "obs_count": len(rows_365),
         "ev_sales_series": _pos_series("ev_sales"),
         "fwd_pe_series": _pos_series("fwd_pe"),
         "pb_series": _pos_series("pb"),
+        "valuation_rows": valuation_rows,
     }
     return out
+
+
+def compute_earnings_move_diagnostics(
+    *,
+    mkt_date: dt.date,
+    spot_chg_pct: float | None,
+    earnings_info: dict[str, Any] | None,
+    tauric_options: dict[str, Any] | None,
+    exec_m: dict[str, Any],
+    prior_snapshot: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Compute variance-stripped pre-earnings implied move & post-earnings realized/implied asymmetry.
+
+    Normative spec: docs/specs/stock/execution-vol-options.md §5.4.
+    """
+    ea = earnings_info or {}
+    t_opt = tauric_options or {}
+    days_to = ea.get("days_to_earnings")
+    label_low = str(ea.get("label") or "").lower()
+
+    front_straddle = t_opt.get("front_straddle_pct")
+    front_dte = t_opt.get("front_dte")
+    baseline_rv = exec_m.get("rv_1m")
+
+    stripped_live = strip_baseline_straddle_variance(
+        front_straddle,
+        front_dte,
+        baseline_rv,
+        earnings_days=1.0,
+    )
+    pre_earnings_active = (
+        isinstance(days_to, int)
+        and 0 <= days_to <= 14
+        and front_straddle is not None
+        and (front_dte is None or front_dte >= days_to)
+    )
+
+    post_asym: dict[str, Any] = {"available": False}
+    is_post_window = (
+        (isinstance(days_to, int) and -3 <= days_to <= 0)
+        or "reported yesterday" in label_low
+    )
+    recent_rows = (
+        prior_snapshot.get("recent_rows")
+        if isinstance(prior_snapshot, dict)
+        else None
+    )
+    if is_post_window and spot_chg_pct is not None and isinstance(recent_rows, list):
+        for prev_r in reversed(recent_rows):
+            if not isinstance(prev_r, dict):
+                continue
+            p_date_s = str(prev_r.get("date") or "")[:10]
+            try:
+                p_date = dt.date.fromisoformat(p_date_s)
+            except ValueError:
+                continue
+            age = (mkt_date - p_date).days
+            if age < 1 or age > 5:
+                continue
+            p_straddle = _parse_float(prev_r.get("front_straddle_pct", ""))
+            if p_straddle is None or p_straddle <= 0:
+                continue
+            p_dte = _parse_float(prev_r.get("front_dte", ""))
+            p_rv = _parse_float(prev_r.get("rv_1m_pct", ""))
+            if p_rv is None:
+                p_rv = baseline_rv
+            post_asym = compute_post_earnings_asymmetry(
+                spot_chg_pct,
+                p_straddle,
+                pre_event_dte=p_dte,
+                baseline_rv_ann_pct=p_rv,
+                pre_event_date=p_date_s,
+            )
+            if post_asym.get("available"):
+                break
+
+    return {
+        "live_stripped": stripped_live,
+        "pre_earnings_active": pre_earnings_active,
+        "post_asymmetry": post_asym,
+    }
 
 
 def build_stock_history_row(
@@ -3410,6 +3516,8 @@ def build_stock_history_row(
     tauric_options: dict[str, Any] | None = None,
     sec_xbrl: dict[str, Any] | None = None,
     sizing_score: int | None = None,
+    earnings_diag: dict[str, Any] | None = None,
+    eps_pe_quadrant: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a normalized STOCK_HISTORY_COLUMNS dict for daily snapshot persistence."""
     spot_px = exec_m.get("price") or (quote.get("price") if quote else None) or _parse_float(positioning.get("Price", ""))
@@ -3443,6 +3551,25 @@ def build_stock_history_row(
     fb_prim = fb.get("primary") or {}
     t_opt = tauric_options or {}
     xb = sec_xbrl or {}
+
+    front_straddle = t_opt.get("front_straddle_pct")
+    front_dte = t_opt.get("front_dte")
+    if isinstance(earnings_diag, dict) and isinstance(earnings_diag.get("live_stripped"), dict):
+        live_stripped = earnings_diag["live_stripped"]
+    else:
+        live_stripped = strip_baseline_straddle_variance(
+            front_straddle,
+            front_dte,
+            exec_m.get("rv_1m"),
+            earnings_days=1.0,
+        )
+    earn_imp = live_stripped.get("earnings_implied_pct")
+    if live_stripped.get("baseline_dominates"):
+        earn_imp = None
+
+    quad_val = ""
+    if isinstance(eps_pe_quadrant, dict) and eps_pe_quadrant.get("status") in ("OK", "FY_ROLLOVER_GUARD"):
+        quad_val = str(eps_pe_quadrant.get("quadrant") or "")
 
     return {
         "date": market_date.isoformat(),
@@ -3481,6 +3608,10 @@ def build_stock_history_row(
         "xbrl_rpo_m": round(xb["rpo"] / 1e6, 1) if xb.get("rpo") is not None else "",
         "xbrl_fcf_m": round(xb["fcf"] / 1e6, 1) if xb.get("fcf") is not None else "",
         "sizing_score": sizing_score if sizing_score is not None else "",
+        "front_straddle_pct": round(front_straddle, 2) if isinstance(front_straddle, (int, float)) else "",
+        "front_dte": int(front_dte) if isinstance(front_dte, (int, float)) else "",
+        "earnings_implied_pct": round(earn_imp, 2) if isinstance(earn_imp, (int, float)) else "",
+        "eps_pe_quadrant": quad_val,
     }
 
 
@@ -3902,12 +4033,43 @@ def _compute_stock_analytics_bundle(
     cur_fwd_pe = _parse_float(positioning.get("Forward P/E", ""))
     if cur_fwd_pe is None:
         cur_fwd_pe = rel_val.get("subj_fpe")
+    cur_fwd_eps = (
+        tauric_analyst.get("forward_eps")
+        if (tauric_analyst and tauric_analyst.get("forward_eps") is not None)
+        else (
+            None
+            if "%" in (positioning.get("EPS next Y") or "")
+            else _parse_float(positioning.get("EPS next Y", ""))
+        )
+    )
     cur_pb = _parse_float(positioning.get("P/B", ""))
+    hist_stats = (prior_snapshot or {}).get("history_stats") if isinstance(prior_snapshot, dict) else None
     own_val = compute_own_valuation_context(
         cur_ev_sales,
         cur_fwd_pe,
         cur_pb,
-        (prior_snapshot or {}).get("history_stats") if isinstance(prior_snapshot, dict) else None,
+        hist_stats,
+    )
+    eps_pe_quadrant = classify_eps_pe_quadrant(
+        (hist_stats or {}).get("valuation_rows") or (),
+        cur_date=mkt_date.isoformat(),
+        cur_price=spot_px,
+        cur_fwd_eps=cur_fwd_eps,
+        cur_fwd_pe=cur_fwd_pe,
+        min_sessions=63,
+    )
+    spot_chg_pct = (
+        quote.get("change_pct")
+        if (quote and quote.get("change_pct") is not None)
+        else _parse_float(positioning.get("Change", ""))
+    )
+    earnings_diag = compute_earnings_move_diagnostics(
+        mkt_date=mkt_date,
+        spot_chg_pct=spot_chg_pct,
+        earnings_info=earnings_info,
+        tauric_options=tauric_options,
+        exec_m=exec_m,
+        prior_snapshot=prior_snapshot,
     )
     consensus = reconcile_analyst_consensus(spot_px, positioning, sentiment, tauric_analyst, prior_snapshot)
     scorecard = evaluate_stock_scorecard(
@@ -3959,6 +4121,8 @@ def _compute_stock_analytics_bundle(
         "fund_health": fund_health,
         "rel_val": rel_val,
         "own_val": own_val,
+        "eps_pe_quadrant": eps_pe_quadrant,
+        "earnings_diag": earnings_diag,
         "consensus": consensus,
         "scorecard": scorecard,
         "trade_expression": trade_expr,
@@ -4073,6 +4237,8 @@ def build_markdown(
         own_val=bundle.get("own_val"),
         insider_signals=bundle.get("insider_signals"),
         profile=profile,
+        earnings_diag=bundle.get("earnings_diag"),
+        eps_pe_quadrant=bundle.get("eps_pe_quadrant"),
     )
     return render_stock_markdown(
         ticker=ticker,
@@ -4515,6 +4681,8 @@ def run_stock_monitor(
             tauric_options=feeds["tauric_options"],
             sec_xbrl=feeds["sec_xbrl"],
             sizing_score=analytics["scorecard"]["sizing_score"],
+            earnings_diag=analytics.get("earnings_diag"),
+            eps_pe_quadrant=analytics.get("eps_pe_quadrant"),
         )
         update_stocks_history_csv(Path(history_csv), hist_row)
 

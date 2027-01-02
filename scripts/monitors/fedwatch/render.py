@@ -133,6 +133,9 @@ class FedWatchReportContext:
     chart_url: str
     venue_cmp: dict[str, dict[str, Any]] | None = None
     macro_odds: dict[str, Any] | None = None
+    iorb: float | None = None
+    repo_stress: dict[str, Any] | None = None
+    long_end_fci: dict[str, Any] | None = None
 
 
 def _format_nfp_k(val: float) -> str:
@@ -314,14 +317,59 @@ def _render_executive_snapshot(ctx: FedWatchReportContext) -> list[str]:
         lines.append(
             f"| **Curve Shape & Regime** | {' · '.join(parts)} | 1M: **{treasury['curve_move_1m']}** (1W: {treasury['curve_move_1w']}) |"
         )
+    le_fci = ctx.long_end_fci or {}
+    if (
+        le_fci.get("us30y") is not None
+        or le_fci.get("real30y") is not None
+        or le_fci.get("fci_latest") is not None
+        or le_fci.get("real10_chg_63d_bp") is not None
+    ):
+        lf_parts: list[str] = []
+        lf_reads: list[str] = []
+        if le_fci.get("us30y") is not None:
+            r30_s = f" (Real **{le_fci['real30y']:.2f}%**)" if le_fci.get("real30y") is not None else ""
+            lf_parts.append(f"30Y **{le_fci['us30y']:.2f}%**{r30_s}")
+            if le_fci.get("equity_competition_active"):
+                lf_reads.append("**`EQUITY COMPETITION ACTIVE`** (`30Y ≥ 5.0%` or `Real ≥ 2.6%`)")
+            elif le_fci.get("long_end_state") == "LONG-END WATCH":
+                lf_reads.append("Long-end watch (approaching `5.0%` / `2.6%` real threshold)")
+            else:
+                lf_reads.append("Long-end competition contained")
+        if le_fci.get("fci_latest") is not None:
+            d13 = f", 13W **{le_fci['fci_13w_chg']:+.3f}**" if le_fci.get("fci_13w_chg") is not None else ""
+            d26 = f" / 26W {le_fci['fci_26w_chg']:+.3f}" if le_fci.get("fci_26w_chg") is not None else ""
+            lf_parts.append(f"NFCI **{le_fci['fci_latest']:+.3f}**{d13}{d26}")
+        if le_fci.get("real10_chg_63d_bp") is not None:
+            r126_s = f" / 126D {le_fci['real10_chg_126d_bp']:+.0f}bp" if le_fci.get("real10_chg_126d_bp") is not None else ""
+            lf_parts.append(f"10Y Real Δ 63D **{le_fci['real10_chg_63d_bp']:+.0f}bp**{r126_s}")
+        if le_fci.get("fci_impulse_state") and le_fci["fci_impulse_state"] != "UNAVAILABLE":
+            lf_reads.append(f"FCI: **`{le_fci['fci_impulse_state']}`**")
+        lines.append(
+            f"| **Long-End & FCI Impulse** | {' · '.join(lf_parts)} | {' · '.join(lf_reads) or 'Diagnostic context'} |"
+        )
     if sofr is not None or rrp_bn is not None:
         p_parts = []
         p_reads = []
+        rs = ctx.repo_stress or {}
         if sofr is not None:
+            iorb_bit = ""
+            if ctx.iorb is not None and rs.get("sofr_iorb_bp") is not None:
+                iorb_bit = f" ({rs['sofr_iorb_bp']:+.1f} bps vs IORB {ctx.iorb:.2f}%)"
             spr_s = f" ({sofr_spr:+.0f} bps vs EFFR)" if sofr_spr is not None else ""
             p99_s = f", p99 {sofr_p99:.2f}%" if sofr_p99 is not None else ""
-            p_parts.append(f"SOFR **{sofr:.2f}%**{spr_s}{p99_s}")
-            if sofr_spr is not None and sofr_spr >= 10:
+            p_parts.append(f"SOFR **{sofr:.2f}%**{iorb_bit}{spr_s}{p99_s}")
+            if rs.get("available"):
+                if rs.get("alert_active"):
+                    p_reads.append(f"⚠️ **`{rs['state']}`** — {rs['note']}")
+                elif rs.get("state") == "MONTH/QUARTER-END TURN (FILTERED)":
+                    p_reads.append(f"`{rs['state']}` — {rs['note']}")
+                elif rs.get("state") == "WATCH — 1D ELEVATED":
+                    p_reads.append(f"**{rs['state']}** — {rs['note']}")
+                elif rs.get("state") in ("MILD RESERVE TIGHTNESS", "MONTH/QUARTER-END TURN"):
+                    p_reads.append(rs["note"])
+                else:
+                    p_reads.append("Orderly repo funding")
+            elif sofr_spr is not None and sofr_spr >= 10:
                 p_reads.append("**Elevated repo funding stress**")
             elif sofr_spr is not None and sofr_spr >= 4:
                 p_reads.append("Mild quarter/year-end repo pressure")

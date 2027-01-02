@@ -11,7 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -109,6 +109,12 @@ class PositioningReportContext:
     weighted_tsmom: int | None = None
     vrp_fwd: float | None = None
     vrp_5d: float | None = None
+    vol_signals: dict[str, Any] = field(default_factory=dict)
+    desk_alerts: dict[str, Any] = field(default_factory=dict)
+    pillar_breakdown: dict[str, Any] = field(default_factory=dict)
+    healing_checklist: dict[str, Any] = field(default_factory=dict)
+    market_internals: dict[str, Any] = field(default_factory=dict)
+    sector_rows: list[dict[str, Any]] = field(default_factory=list)
 
 
 def render_vix_term_svg(
@@ -275,6 +281,13 @@ def _render_pos_exec_and_scorecard(
     ]
     if hysteresis_note:
         lines.append(f"> **Hysteresis / Confirmation:** {hysteresis_note}")
+    desk_alerts = ctx.desk_alerts or {}
+    t1_t3_alerts = [a for a in (desk_alerts.get("active") or []) if int(a.get("tier", 4)) <= 3]
+    if t1_t3_alerts:
+        sup = desk_alerts.get("suppressed_codes") or []
+        sup_note = f" _(Tier 1 suppressed: {', '.join(sup)})_" if sup else ""
+        alert_str = " · ".join(f"[T{a['tier']}] {a['text']}" for a in t1_t3_alerts)
+        lines.append(f"> **Desk Signal Alerts (Precedence):** {alert_str}{sup_note}")
     if pm_score.get("execution_flags"):
         lines.append(f"> **Tactical Execution Timing:** {' · '.join(pm_score['execution_flags'])}")
     if vts["vix_live_spike"] and vts["vix_live"] is not None and vts["vix_live_gap"] is not None:
@@ -301,8 +314,10 @@ def _render_pos_exec_and_scorecard(
         live_gap_note = ""
         if vts["vix_live_is_newer"] and vts["vix_live"] is not None and vts["vix_live_gap"] is not None:
             live_gap_note = f" · Live VIX **{vts['vix_live']:.2f}** ({vts['vix_live_gap']:+.2f} vs EOD)"
+        bk_days = int(vts.get("days_vix_backwardation") or 0)
+        bk_note = f" · Backw. Day **{bk_days}**" if bk_days > 0 else ""
         lines.append(
-            f"| **Vol Term Structure** | VIX **{vix:.2f}**{vix_delta_str} · VIX3M **{vix3m:.2f}** · Ratio **{vix_ratio:.3f}**{v9_part}{v1_part}{v6_part}{v1y_part} | **{term_label}** (1Y VIX: {_fmt_pct_rank(vix_pct_1y)} pct){live_gap_note} |"
+            f"| **Vol Term Structure** | VIX **{vix:.2f}**{vix_delta_str} · VIX3M **{vix3m:.2f}** · Ratio **{vix_ratio:.3f}**{v9_part}{v1_part}{v6_part}{v1y_part} | **{term_label}** (1Y VIX: {_fmt_pct_rank(vix_pct_1y)} pct){bk_note}{live_gap_note} |"
         )
     if disp["cor1m"] is not None or disp["dspx"] is not None:
         c_parts: list[str] = []
@@ -344,15 +359,19 @@ def _render_pos_exec_and_scorecard(
                 continue
             gex_v = op.get("near_gex_m")
             gex_s = f" · OI-GEX {'+' if gex_v >= 0 else '-'}${abs(gex_v):,.0f}M/1%" if gex_v is not None else ""
+            sk25_v = op.get("skew_25d_pts")
+            sk25_s = f" · 25Δ Skew **{sk25_v:+.1f}pts**" if sk25_v is not None else ""
             opt_bits.append(
                 f"`{sym}` CW **${_f(op.get('call_wall'), '.0f')}** ({_f(op.get('call_wall_dist_pct'), '+.1f', '%')}) / "
                 f"PW **${_f(op.get('put_wall'), '.0f')}** ({_f(op.get('put_wall_dist_pct'), '+.1f', '%')}) · "
-                f"MaxPain **${_f(op.get('max_pain'), '.0f')}** · NearExp **{_f(op.get('nearest_vol_share_pct'), '.1f', '%')}**{gex_s}"
+                f"MaxPain **${_f(op.get('max_pain'), '.0f')}** · NearExp **{_f(op.get('nearest_vol_share_pct'), '.1f', '%')}**{gex_s}{sk25_s}"
             )
         if opt_bits:
             lines.append(
-                f"| **Options OI Walls & Pin (`SPY`/`QQQ`)** | {' ; '.join(opt_bits)} | Unsigned OI-convention walls & near-expiry concentration (Tauric; not signed customer flow) |"
+                f"| **Options OI Walls & Pin (`SPY`/`QQQ`)** | {' ; '.join(opt_bits)} | Unsigned OI-convention walls & EOD 25Δ IV skew (Tauric; not signed customer flow) |"
             )
+    vsig = ctx.vol_signals or {}
+    post_crush = vsig.get("post_crush") or {}
     if vol_ctrl_alloc is not None:
         rv_tag = "C2C" if vc_details["vol_source"].startswith("c2c_") else "Parkinson"
         rv_split = (
@@ -384,8 +403,9 @@ def _render_pos_exec_and_scorecard(
         )
         pipe_lbl = vc_details.get("pipeline_flow")
         pipe_note = f" · Pipeline: `{pipe_lbl}`" if (pipe_lbl and pipe_lbl != "NEUTRAL") else ""
+        heal_suffix = " · **Post-Crush VRP Healing** _(roll-off re-leveraging fuel)_" if post_crush.get("active") else ""
         lines.append(
-            f"| **Vol-Control (10% Target)** | Alloc **{vol_ctrl_alloc:.0f}%** (Fast 1M: {_f(vc_details['fast_alloc'], '.0f', '%')}) · Flow **`{vol_ctrl_flow}`**{pipe_note} ({rv_split}{pk_gap_str}{vrp_str}{proj_str}) | {vol_ctrl_flow_note} |"
+            f"| **Vol-Control (10% Target)** | Alloc **{vol_ctrl_alloc:.0f}%** (Fast 1M: {_f(vc_details['fast_alloc'], '.0f', '%')}) · Flow **`{vol_ctrl_flow}`**{pipe_note} ({rv_split}{pk_gap_str}{vrp_str}{proj_str}) | {vol_ctrl_flow_note}{heal_suffix} |"
         )
     primary_cta_val = ctx.weighted_tsmom if ctx.weighted_tsmom is not None else weighted_cta
     cta_label = "Max Long" if primary_cta_val >= 60 else ("Long" if primary_cta_val >= 15 else ("Neutral / Mixed" if primary_cta_val > -15 else "Short / De-risking"))
@@ -411,8 +431,10 @@ def _render_pos_exec_and_scorecard(
         if disp["vxtlt"] is not None:
             rp_parts.append(f"VXTLT **{disp['vxtlt']:.1f}** ({_fmt_pct_rank(disp['vxtlt_pct'])} 1Y)")
         if disp["gvz"] is not None or disp["ovx"] is not None:
-            rp_parts.append(f"GVZ **{_f(disp['gvz'], '.1f')}** · OVX **{_f(disp['ovx'], '.1f')}**")
-        lines.append(f"| **Risk-Parity & Cross-Asset Vol** | {' · '.join(rp_parts)} | {rp['read']} |")
+            ovx_p_s = f" ({_fmt_pct_rank(disp['ovx_pct'])})" if disp.get("ovx_pct") is not None else ""
+            rp_parts.append(f"GVZ **{_f(disp['gvz'], '.1f')}** · OVX **{_f(disp['ovx'], '.1f')}**{ovx_p_s}")
+        ovx_flag = f" · **Energy Vol Shock (`OVX` {_fmt_pct_rank(disp['ovx_pct'])} 1Y)**" if disp.get("ovx_alert") else ""
+        lines.append(f"| **Risk-Parity & Cross-Asset Vol** | {' · '.join(rp_parts)} | {rp['read']}{ovx_flag} |")
     if smh_row or mtum_row:
         fb_parts: list[str] = []
         if smh_row and smh_sma200 is not None:
@@ -427,6 +449,34 @@ def _render_pos_exec_and_scorecard(
             "**Fast 1W high-beta pod liquidation active**" if (sphb_splv_1w is not None and sphb_splv_1w <= -3.5) else "Factor & breadth tape constructive"
         )
         lines.append(f"| **Factor & AI-Beta Tape** | {' · '.join(fb_parts)} | {fb_read} |")
+    mi = ctx.market_internals or {}
+    mi_br = mi.get("breadth") or {}
+    mi_rot = mi.get("rsp_qqq") or {}
+    mi_er = mi.get("kaufman") or {}
+    if mi_br.get("state") not in (None, "", "UNAVAILABLE") or mi_rot.get("rsi_14") is not None or mi_er.get("er_21d") is not None:
+        mi_parts: list[str] = []
+        if mi_br.get("rsp_spy_1d") is not None:
+            mi_parts.append(f"RSP−SPY 1D **{mi_br['rsp_spy_1d']:+.2f}%**")
+        if mi_br.get("cyc_def_1d") is not None:
+            mi_parts.append(f"Cyc−Def 1D **{mi_br['cyc_def_1d']:+.2f}%**")
+        if mi_br.get("pct_above_50d") is not None:
+            mi_parts.append(f"Sectors >50D **{mi_br['above_50d_count']}/{mi_br['above_50d_total']}** ({mi_br['pct_above_50d']:.0f}%)")
+        if mi_rot.get("rsi_14") is not None:
+            mi_parts.append(f"RSP/QQQ RSI **{mi_rot['rsi_14']:.1f}** (200D {_f(mi_rot.get('ma200_dist_pct'), '+.1f', '%')})")
+        if mi_er.get("er_21d") is not None:
+            er_p = f", {_fmt_pct_rank(mi_er['er_21d_pct_1y'])} 1Y" if mi_er.get("er_21d_pct_1y") is not None else ""
+            mi_parts.append(f"SPY ER21 **{mi_er['er_21d']:.2f}**{er_p}")
+        mi_verdicts: list[str] = []
+        if mi_br.get("state") not in (None, "", "UNAVAILABLE"):
+            mi_verdicts.append(f"`{mi_br['state']}`")
+        if mi_rot.get("state") not in (None, "", "UNAVAILABLE", "NEUTRAL"):
+            mi_verdicts.append(f"`{mi_rot['state']}`")
+        if mi_er.get("state") not in (None, "", "UNAVAILABLE", "TWO-WAY / NORMAL"):
+            mi_verdicts.append(f"`{mi_er['state']}`")
+        if mi_parts:
+            lines.append(
+                f"| **Market Internals & Breadth** | {' · '.join(mi_parts)} | {' · '.join(mi_verdicts) or mi_br.get('note', 'Balanced internals')} |"
+            )
     if es_cot:
         nq_str = f" · NQ **{nq_cot['lev_net']:+,}**" if nq_cot else ""
         vix_str = f" · VIX **{vix_cot['lev_net']:+,}** ({_f(vix_cot.get('lev_52w_pct'), '.0f')}th)" if vix_cot else ""
@@ -496,6 +546,45 @@ def _render_pos_exec_and_scorecard(
         f"| **Net Book Call** | **`{pm_score['call']}`** | **{pm_score['total']:+d}** | ≥+5 press beta · +2..+4 add on dips · −2..+1 cap gross/own hedges · −9..−3 defensive/hedged · ≤−10 or forced unwind = max defensive/de-gross |"
     )
     lines.append("")
+
+    # MECE 5-Pillar Scorecard Decomposition (exact partition of the 9 signals above — zero competing composite)
+    p_brk = ctx.pillar_breakdown or {}
+    pillars = p_brk.get("pillars") or []
+    if pillars:
+        lines.append("#### 5-Pillar Scorecard Breakdown (MECE Subtotals)")
+        lines.append("| Pillar | Component Signals | Subtotal (Bounds) | 5D Δ | State |")
+        lines.append("| :--- | :--- | :---: | :---: | :---: |")
+        for p in pillars:
+            sc_v = int(p["score"])
+            icon = "🟢" if sc_v > 0 else ("🔴" if sc_v < 0 else "⚪")
+            sig_str = " · ".join(f"{nm} ({sv:+d})" for nm, sv in p["signals"])
+            d5_v = p.get("delta_5d")
+            d5_str = f"**{d5_v:+d}**" if d5_v is not None else "—"
+            lines.append(
+                f"| **{p['label']}** | {sig_str} | {icon} **{sc_v:+d}** (`{p['min_score']:+d}..{p['max_score']:+d}`) | {d5_str} | `{p['status']}` |"
+            )
+        adj_v = int(p_brk.get("vol_cluster_adj", 0))
+        adj_s = f" + Vol-Cluster Cap `{adj_v:+d}`" if adj_v else ""
+        lines.append(
+            f"_Exact reconciliation: 5-pillar sum `{p_brk['raw_sum']:+d}`{adj_s} = `{p_brk['total']:+d}` (no separate index). {p_brk.get('divergence_note', '')}._"
+        )
+        lines.append("")
+
+    # Conditional 7-Item Mechanical Healing & Reset Checklist
+    chk = ctx.healing_checklist or {}
+    if chk.get("show") and chk.get("items"):
+        status_icon = {"PASS": "✅", "WARN": "⚠️", "FAIL": "❌", "UNAVAIL": "—"}
+        lines.append(
+            f"#### Technical Healing & Reset Checklist ({chk.get('passed', 0)}/{chk.get('evaluable', 0)} Gates Clear)"
+        )
+        lines.append("| Healing Gate | Status | Live Diagnostic |")
+        lines.append("| :--- | :---: | :--- |")
+        for it in chk["items"]:
+            st = str(it.get("status") or "UNAVAIL")
+            lines.append(f"| **{it['gate']}** | {status_icon.get(st, '—')} `{st}` | {it['reading']} |")
+        if chk.get("verdict"):
+            lines.append(f"_Healing verdict: {chk['verdict']}._")
+        lines.append("")
     return lines
 
 
@@ -644,18 +733,71 @@ def _render_pos_vol_and_options(
         lines.append(
             f"| **Implied Correlation & Dispersion (`COR1M` / `DSPX`)** | **{_f(disp['cor1m'], '.1f', '%')}** / **{_f(disp['dspx'], '.1f')}** | {cor_curve} · DSPX−VIX **{_f(disp['disp_spread'], '+.1f')}**{vixeq_s} | COR1M {_fmt_pct_rank(disp['cor1m_pct'])} pct | {disp['read']} |"
         )
+    vsig = ctx.vol_signals or {}
+    vdiv = vsig.get("vol_div") or {}
+    vdiv_regime = str(vdiv.get("regime") or disp.get("vol_divergence_regime") or "NORMAL")
+    vdiv_note = str(vdiv.get("note") or disp.get("vol_divergence_note") or "")
     if disp["vxn"] is not None or disp["rvx"] is not None:
+        pct_bits: list[str] = []
+        if disp.get("vxn_spread_pct") is not None:
+            pct_bits.append(f"VXN−VIX {_fmt_pct_rank(disp['vxn_spread_pct'])}")
+        if disp.get("rvx_spread_pct") is not None:
+            pct_bits.append(f"RVX−VIX {_fmt_pct_rank(disp['rvx_spread_pct'])}")
+        pct_cell = " · ".join(pct_bits) if pct_bits else "—"
+        reg_prefix = f"**`{vdiv_regime}`** — " if vdiv_regime != "NORMAL" else ""
         lines.append(
-            f"| **Cross-Index Equity Vol (`VXN` Nasdaq / `RVX` Russell)** | **{_f(disp['vxn'], '.2f')}** / **{_f(disp['rvx'], '.2f')}** | vs VIX: **{_f(disp['vxn_spread'], '+.2f')}** / **{_f(disp['rvx_spread'], '+.2f')}** | — | {'Tech/AI vol premium elevated over S&P' if (disp['vxn_spread'] or 0) >= 4.5 else 'Normal cross-index vol spread'} |"
+            f"| **Cross-Index Equity Vol (`VXN` Nasdaq / `RVX` Russell)** | **{_f(disp['vxn'], '.2f')}** / **{_f(disp['rvx'], '.2f')}** | vs VIX: **{_f(disp['vxn_spread'], '+.2f')}** / **{_f(disp['rvx_spread'], '+.2f')}** | {pct_cell} | {reg_prefix}{vdiv_note or ('Tech/AI vol premium elevated over S&P' if (disp['vxn_spread'] or 0) >= 4.5 else 'Normal cross-index vol spread')} |"
         )
     if disp["vxtlt"] is not None or disp["gvz"] is not None or disp["ovx"] is not None:
-        xvol_read = (
-            "**Duration vol elevated (`VXTLT >= 15.5`)** — risk-parity & long-duration growth headwind"
-            if (disp["vxtlt"] is not None and disp["vxtlt"] >= 15.5)
-            else "Cross-asset bond/gold/oil implied vol contained"
-        )
+        xvol_notes: list[str] = []
+        if disp["vxtlt"] is not None and disp["vxtlt"] >= 15.5:
+            xvol_notes.append("**Duration vol elevated (`VXTLT >= 15.5`)** — risk-parity & long-duration growth headwind")
+        if disp.get("ovx_alert"):
+            xvol_notes.append(f"**Energy/geopolitical vol shock (`OVX` {_fmt_pct_rank(disp['ovx_pct'])} 1Y >= 90th)** — inflation/margin alert")
+        xvol_read = " · ".join(xvol_notes) if xvol_notes else "Cross-asset bond/gold/oil implied vol contained"
         lines.append(
             f"| **Cross-Asset Implied Vol (`VXTLT` / `GVZ` / `OVX`)** | **{_f(disp['vxtlt'], '.2f')}** / **{_f(disp['gvz'], '.2f')}** / **{_f(disp['ovx'], '.2f')}** | Bond / Gold / Oil Vol | VXTLT {_fmt_pct_rank(disp['vxtlt_pct'])} · GVZ {_fmt_pct_rank(disp['gvz_pct'])} · OVX {_fmt_pct_rank(disp['ovx_pct'])} | {xvol_read} |"
+        )
+    sv_spy = vsig.get("spot_vol_spy") or {}
+    sv_qqq = vsig.get("spot_vol_qqq") or {}
+    spy_sk25 = vsig.get("spy_skew_25d")
+    qqq_sk25 = vsig.get("qqq_skew_25d")
+    if (
+        sv_spy.get("rate_pct") is not None
+        or sv_qqq.get("rate_pct") is not None
+        or spy_sk25 is not None
+        or qqq_sk25 is not None
+    ):
+        def _fmt_suvu(lbl: str, rec: dict[str, Any]) -> str:
+            if rec.get("rate_pct") is None:
+                return f"{lbl} —"
+            p_s = f", {_fmt_pct_rank(rec['pct_1y'])} 1Y" if rec.get("pct_1y") is not None else ""
+            b_s = " ⚡burst" if rec.get("latest_burst") else ""
+            return f"{lbl} **{rec['rate_pct']:.0f}%** ({rec.get('up_vol_up_days', 0)}/{rec.get('up_days', 0)}{p_s}){b_s}"
+
+        spot_cell = f"{_fmt_suvu('SPY', sv_spy)} · {_fmt_suvu('QQQ', sv_qqq)}"
+        sk_parts: list[str] = []
+        if spy_sk25 is not None:
+            sp = f" ({_fmt_pct_rank(vsig['spy_skew_25d_pct'])})" if vsig.get("spy_skew_25d_pct") is not None else ""
+            sk_parts.append(f"SPY **{spy_sk25:+.1f}**{sp}")
+        if qqq_sk25 is not None:
+            qp = f" ({_fmt_pct_rank(vsig['qqq_skew_25d_pct'])})" if vsig.get("qqq_skew_25d_pct") is not None else ""
+            sk_parts.append(f"QQQ **{qqq_sk25:+.1f}**{qp}")
+        if sk_parts:
+            exp_tag = vsig.get("spy_skew_25d_expiry") or vsig.get("qqq_skew_25d_expiry") or ""
+            exp_s = f" (`{exp_tag}`)" if exp_tag else ""
+            bench_cell = f"25Δ Put−Call: {' / '.join(sk_parts)} pts{exp_s}"
+        else:
+            bench_cell = f"CBOE SKEW fallback ({_fmt_pct_rank(ctx.skew_pct_1y)} 1Y)"
+        diff_sk = vdiv.get("skew_25d_diff")
+        pct_cell = f"QQQ−SPY 25Δ **{diff_sk:+.1f}** pts" if diff_sk is not None else ("25Δ pct calibrating (<60d)" if sk_parts else "—")
+        suvu_read = (
+            "**Spot-Up / Vol-Up Call Chase active** — upside call bidding; favor zero-cost collars or cheap downside put spreads (unsigned EOD chain)"
+            if vsig.get("spot_up_vol_up_active")
+            else "Normal spot-vol correlation & unsigned EOD 25Δ IV skew"
+        )
+        lines.append(
+            f"| **Spot-Up / Vol-Up (`42D`) & `25Δ` Skew** | {spot_cell} | {bench_cell} | {pct_cell} | {suvu_read} |"
         )
     if options_stats.get("equity_pc") is not None:
         lines.append(
@@ -695,7 +837,8 @@ def _render_pos_vol_and_options(
     return lines
 
 
-def _render_pos_factors_and_cot(ctx: PositioningReportContext) -> list[str]:
+def _render_pos_factors_and_cot(ctx: PositioningReportContext, deps: PositioningRenderDeps) -> list[str]:
+    _fmt_pct_rank = deps.fmt_pct_rank
     factor_rows, spy_row, ief_row = ctx.factor_rows, ctx.spy_row, ctx.ief_row
     tauric_ohlcv, tauric_credit, cot_rows = ctx.tauric_ohlcv, ctx.tauric_credit, ctx.cot_rows
     sphb_splv_1w, sphb_splv_1m = ctx.sphb_splv_1w, ctx.sphb_splv_1m
@@ -756,6 +899,74 @@ def _render_pos_factors_and_cot(ctx: PositioningReportContext) -> list[str]:
             )
     else:
         lines.append("_Factor & breadth tape temporarily unavailable._")
+
+    mi = ctx.market_internals or {}
+    mi_br = mi.get("breadth") or {}
+    mi_rot = mi.get("rsp_qqq") or {}
+    mi_er = mi.get("kaufman") or {}
+    mi_ct = mi.get("containment") or {}
+    has_mi = any(
+        [
+            mi_br.get("state") not in (None, "", "UNAVAILABLE"),
+            mi_rot.get("ratio") is not None or mi.get("rsp_qqq_1m") is not None,
+            mi_er.get("er_21d") is not None,
+            mi_ct.get("state") not in (None, "", "UNAVAILABLE") or mi.get("igv_1m") is not None,
+        ]
+    )
+    if has_mi:
+        lines.append("")
+        lines.append("#### 3.1 Market Internals: Rotational vs. Systemic Breadth, Kaufman Efficiency & Factor Containment")
+        lines.append("| Internals Module | Live Signal | Benchmark / Context | Diagnostic Verdict |")
+        lines.append("| :--- | :--- | :--- | :--- |")
+        if mi_br.get("state") not in (None, "", "UNAVAILABLE"):
+            br_live_bits: list[str] = []
+            if mi_br.get("rsp_spy_1d") is not None:
+                br_live_bits.append(f"RSP−SPY 1D **{mi_br['rsp_spy_1d']:+.2f}%**")
+            if mi_br.get("cyc_def_1d") is not None:
+                br_live_bits.append(f"Cyclicals−Defensives 1D **{mi_br['cyc_def_1d']:+.2f}%** (1M {_f(mi_br.get('cyc_def_1m'), '+.2f', '%')})")
+            br_ctx_bits: list[str] = []
+            if mi_br.get("pct_above_50d") is not None:
+                br_ctx_bits.append(f">50D **{mi_br['above_50d_count']}/{mi_br['above_50d_total']}** ({mi_br['pct_above_50d']:.0f}%)")
+            if mi_br.get("pct_above_200d") is not None:
+                br_ctx_bits.append(f">200D **{mi_br['above_200d_count']}/{mi_br['above_200d_total']}** ({mi_br['pct_above_200d']:.0f}%)")
+            if mi_br.get("leaders_1d"):
+                br_ctx_bits.append("Lead: " + ", ".join(f"`{t}` {v:+.1f}%" for t, v in mi_br["leaders_1d"]))
+            if mi_br.get("laggards_1d"):
+                br_ctx_bits.append("Lag: " + ", ".join(f"`{t}` {v:+.1f}%" for t, v in mi_br["laggards_1d"]))
+            lines.append(
+                f"| **Rotational Breadth (`RSP−SPY` & Sectors)** | {' · '.join(br_live_bits) or '—'} | {' · '.join(br_ctx_bits) or '—'} | **`{mi_br['state']}`** — {mi_br.get('note', '')} |"
+            )
+        if mi_rot.get("ratio") is not None:
+            rot_p = f"{_fmt_pct_rank(mi_rot['pct_1y'])} 1Y" if mi_rot.get("pct_1y") is not None else "—"
+            lines.append(
+                f"| **Equal-Weight vs. Tech (`RSP / QQQ`)** | Ratio **{mi_rot['ratio']:.4f}** · RSI(14) **{_f(mi_rot.get('rsi_14'), '.1f')}** | vs 200D **{_f(mi_rot.get('ma200_dist_pct'), '+.2f', '%')}** · 5D {_f(mi_rot.get('chg_5d_pct'), '+.1f', '%')} / 21D {_f(mi_rot.get('chg_21d_pct'), '+.1f', '%')} · {rot_p} | **`{mi_rot['state']}`** |"
+            )
+        elif mi.get("rsp_qqq_1m") is not None or mi.get("rsp_qqq_1w") is not None:
+            lines.append(
+                f"| **Equal-Weight vs. Tech (`RSP − QQQ`)** | 1W **{_f(mi.get('rsp_qqq_1w'), '+.2f', '%')}** · 1M **{_f(mi.get('rsp_qqq_1m'), '+.2f', '%')}** | Finviz spread fallback (Tauric OHLCV unset) | Zero-key rotation context |"
+            )
+        if mi_er.get("er_21d") is not None:
+            er_p = f"{_fmt_pct_rank(mi_er['er_21d_pct_1y'])} 1Y" if mi_er.get("er_21d_pct_1y") is not None else "—"
+            lines.append(
+                f"| **`SPY` Kaufman Efficiency (`ER21`) & Calm** | ER21 **{mi_er['er_21d']:.3f}** ({er_p}) | Calm `<1%`: **{mi_er.get('calm_streak_days', 0)}d** · Since `-1%`: **{mi_er.get('days_since_1pct_drop', 0)}d** · Since `±2%`: **{mi_er.get('days_since_2pct_move', 0)}d** | **`{mi_er['state']}`** |"
+            )
+        if mi_ct.get("factors"):
+            f_bits: list[str] = []
+            sh_bits: list[str] = []
+            for sym, f_rec in mi_ct["factors"].items():
+                f_bits.append(f"`{sym}` 5D **{_f(f_rec.get('ret_5d'), '+.1f', '%')}** / 21D **{_f(f_rec.get('ret_21d'), '+.1f', '%')}**")
+                if f_rec.get("shock_days_60d"):
+                    sh_bits.append(f"`{sym}<=-2.5%` ({f_rec['shock_days_60d']}d): SPY avg **{_f(f_rec.get('avg_index_on_shock_pct'), '+.2f', '%')}**")
+            spy_ref = f"SPY 5D {_f(mi_ct.get('index_ret_5d'), '+.1f', '%')} / 21D {_f(mi_ct.get('index_ret_21d'), '+.1f', '%')}"
+            sh_ctx = f"{spy_ref}" + (f" · {' ; '.join(sh_bits)}" if sh_bits else "")
+            lines.append(
+                f"| **Factor-Shock Containment (`SMH`/`IGV`)** | {' · '.join(f_bits)} | {sh_ctx} | **`{mi_ct['state']}`** |"
+            )
+        elif mi.get("igv_1m") is not None or mi.get("igv_sma200") is not None:
+            lines.append(
+                f"| **Software Factor Proxy (`IGV`)** | 1M **{_f(mi.get('igv_1m'), '+.2f', '%')}** · vs 200D **{_f(mi.get('igv_sma200'), '+.2f', '%')}** | Finviz snapshot (Tauric OHLCV unset) | AI software beta context |"
+            )
+
     if tauric_credit:
         tiers_s = " · ".join(
             f"`{t}` **{tauric_credit['ladder_bp'][t]:,.0f} bp**"
@@ -866,7 +1077,7 @@ def render_positioning_markdown(
         )
     )
     lines.extend(_render_pos_vol_and_options(ctx, deps))
-    lines.extend(_render_pos_factors_and_cot(ctx))
+    lines.extend(_render_pos_factors_and_cot(ctx, deps))
     tlt_oh = ctx.tauric_ohlcv.get("TLT") or {}
     lines.extend(
         _render_pos_calendar_and_tail(

@@ -48,6 +48,7 @@ from scripts.common.adapters.html_parsers import (
 from scripts.common.adapters.rss import build_google_news_rss_url, parse_rss_feed
 from scripts.common.core_analysis.credit_oas import compute_ladder_spreads
 from scripts.common.core_analysis.hysteresis import HysteresisPolicy, replay_hysteresis_note
+from scripts.common.core_analysis.macro_plumbing import evaluate_software_private_credit_spillover
 from scripts.common.core_analysis.move import summarize_move
 from scripts.common.core_analysis.parsing import clean_text as _clean_text
 from scripts.common.core_analysis.parsing import parse_float as _common_parse_float
@@ -271,6 +272,7 @@ CREDIT_MARKET_ETFS: List[Tuple[str, str, str]] = [
     ("HYG", "US High Yield", "Broad HY Credit Beta"),
     ("BKLN", "Senior Lev Loans", "Floating-Rate Leveraged Loan Market"),
     ("BIZD", "Private Credit BDCs", "Private Credit / Direct Lending Health"),
+    ("IGV", "iShares Software", "Software → Private-Credit Spillover Proxy"),
 ]
 
 # Backward-compatible 46-column CSV schema (first 38 columns unchanged for downstream consumers)
@@ -3418,11 +3420,21 @@ def build_markdown(
     orcl_bbb_prem = (o_bp - bbb_oas) if (o_bp is not None and bbb_oas is not None) else None
 
     owl_m, bizd_m, crwv_m = market_proxies.get("OWL") or {}, market_proxies.get("BIZD") or {}, market_proxies.get("CRWV") or {}
+    igv_m, obdc_m = market_proxies.get("IGV") or {}, market_proxies.get("OBDC") or {}
     bizd_sma200, bizd_ytd, bizd_dd_52w = parse_float(bizd_m.get("sma200")), parse_float(bizd_m.get("perfYtd")), parse_float(bizd_m.get("high52w"))
     bizd_stressed = bool(
         (bizd_sma200 is not None and bizd_sma200 <= -3.0)
         or (bizd_ytd is not None and bizd_ytd <= -10.0)
         or (bizd_dd_52w is not None and bizd_dd_52w <= -15.0)
+    )
+    sw_credit_spillover = evaluate_software_private_credit_spillover(
+        parse_float(igv_m.get("perf4w")),
+        parse_float(bizd_m.get("perf4w")),
+        parse_float(owl_m.get("perf4w")),
+        parse_float(obdc_m.get("perf4w")),
+        igv_sma200=parse_float(igv_m.get("sma200")),
+        bizd_sma200=bizd_sma200,
+        obdc_arcc_spread_bp=obdc_arcc_spread,
     )
     scorecard = evaluate_credit_scorecard(
         regime=regime, orcl_bp=o_bp, crwv_bp=c_bp, hyp_5y_bp=hyp5_bp,
@@ -3485,6 +3497,7 @@ def build_markdown(
         resolved_states=resolved_states, sec_filings=sec_filings,
         xbrl_fundamentals=xbrl_fundamentals, bonds_eco=bonds_eco,
         hysteresis_note=hysteresis_note,
+        sw_credit_spillover=sw_credit_spillover,
     )
 
     return render_ai_credit_markdown(
