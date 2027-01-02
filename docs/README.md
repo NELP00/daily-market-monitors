@@ -9,7 +9,7 @@ Normative architecture docs and domain-level institutional specifications for **
 | [`clean-architecture-and-code-standards.md`](./architecture/clean-architecture-and-code-standards.md) | Concise 4-layer architecture (`v2.0`, L0–L3), provider-neutral `core_analysis/` (Option A), core design rules (`ADR-03`), AST purity & `INV-CA-1..10` |
 | [`workflow-loops-and-architecture-spec.md`](./architecture/workflow-loops-and-architecture-spec.md) | Daily 5-wave polymorphic DAG + Firestore sync, layered `scripts/common/` runtime adapters, 50-file typed shared/ops layer, 10 `GateSpec` CI gates (`INV-CA-9`/`10`), FMEA & traceability |
 | [`tauric-api-usage-spec.md`](./architecture/tauric-api-usage-spec.md) | Optional Tauric API integration spec (`v1.0`): `55/62s` flock pacing, `1800s` canonical + terminal-404 caching, full `/v1/` endpoint catalog (OHLCV, options, enrichment, MOVE, OAS, VTS, NG), `ADR-03` & error taxonomy |
-| [`open-source-companion-stack-proposal.md`](./architecture/open-source-companion-stack-proposal.md) | Peer-review RFC *(non-normative)*: Tier 1–3 open-source companion tools (`edgartools`, `ib_async`, `skfolio`, `OpenBB V5`, `QuantStats`, `TradingAgents`, `FinRobot`, `qlib`, `LEAN`), rejected HFT/crypto repos, isolation diagram & sign-off checklist |
+| [`open-source-companion-stack-proposal.md`](./architecture/open-source-companion-stack-proposal.md) | Non-normative RFC: shortlisted local companion stack (`edgartools`, `skfolio`, `QuantStats`, deferred `ib_async`/`QuantLib`/`qlib`), Firestore read-only isolation diagram & superseded/out-of-scope tools |
 
 ## Portfolio-Level PM & Trader Decision Governance
 
