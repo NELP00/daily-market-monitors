@@ -55,18 +55,18 @@ Normative architecture docs and domain-level institutional specifications for **
 ### Cybersecurity Theme (`v2.0`) — [`scripts/monitors/monitor_cybersecurity.py`](../scripts/monitors/monitor_cybersecurity.py)
 - [`architecture-and-methodology.md`](./specs/cybersecurity/architecture-and-methodology.md) — 14-stock universe, CISA KEV batch-adj velocity, ransomware/SEC `8-K`, 5 regimes, 9-signal scorecard (`max=14`), 3 CSVs, SVG & 7 web regexes
 
-### Cloud GPU Rental Pricing (`v2.3`) — [`scripts/monitors/monitor_gpu_rent.py`](../scripts/monitors/monitor_gpu_rent.py)
-- [`architecture-and-methodology.md`](./specs/gpu-rent/architecture-and-methodology.md) — 5 curated sources (Ornn OCPI/OTPI, Gloom Index & Settle, Nebius, CoreWeave), Jinja2 `gpu_rent_report.md.j2`, 19-col + 6-col CSVs, dual-panel `920×640` SVG, 3 web regexes & downstream consumers
+### Cloud GPU Rental Pricing — [`scripts/monitors/monitor_gpu_rent.py`](../scripts/monitors/monitor_gpu_rent.py)
+- [`architecture-and-methodology.md`](./specs/gpu-rent/architecture-and-methodology.md) — 5 curated sources (Ornn OCPI/OTPI, Gloom Index & Settle, Nebius, CoreWeave), Jinja2 `gpu_rent_report.md.j2`, 19-col + 6-col CSVs, dual-panel OCPI (`920×640`) & OTPI (`920×560`) SVGs, 3 web regexes & `/api/ornn-{ocpi,otpi}-trend` proxies
 
 ## Peer-Review Readiness Matrix
 
 | Monitor | Spec Version | DAG Schedule (UTC / HKT) | CSV Schema(s) | SVG | Web Contract | Primary Tests |
 | :--- | :---: | :--- | :--- | :---: | :---: | :--- |
-| **`gpu-rent`** | `v2.3` | `22:20` / `06:20` (Wave 1) | 19-col + 6-col index | `920×640` / `880×390` | 3 regexes | [`test_monitor_gpu_rent.py`](../tests/python/monitors/test_monitor_gpu_rent.py) |
-| **`fedwatch`** | `v2.1` | `22:20` / `06:20` (Wave 1) | 21-col | `840×440` | 6 regexes | [`test_monitor_fedwatch.py`](../tests/python/monitors/test_monitor_fedwatch.py) |
+| **`gpu-rent`** | `v2.3` | `22:20` / `06:20` (Wave 1) | 19-col + 6-col index | `920×640` / `880×390` + OTPI `920×560` | 3 regexes | [`test_monitor_gpu_rent.py`](../tests/python/monitors/test_monitor_gpu_rent.py) |
+| **`fedwatch`** | `v2.2` | `22:20` / `06:20` (Wave 1) | 25-col | `840×440` | 4 regexes (6 fields) | [`test_monitor_fedwatch.py`](../tests/python/monitors/test_monitor_fedwatch.py) |
 | **`ai-credit`** | `v4.1` | `22:20` / `06:20` (Wave 2) | 46-col | dual/compact | summary contract | [`test_monitor_ai_credit.py`](../tests/python/monitors/test_monitor_ai_credit.py) |
 | **`positioning`** | `v4.3` | `22:20` / `06:20` (Wave 3) | 78-col | `820×460` / `300` | 7 regexes | [`test_monitor_positioning.py`](../tests/python/monitors/test_monitor_positioning.py) |
 | **`cybersecurity`** | `v2.0` | `22:20` / `06:20` (Wave 4) | 33-col + 10-col + 4-col | `840×440` | 7 regexes | [`test_monitor_cybersecurity.py`](../tests/python/monitors/test_monitor_cybersecurity.py) |
-| **`stocks`** | `v4.1` | `22:20` / `06:20` (Wave 5) | 35-col | — | summary contract | [`test_monitor_stock_institutional.py`](../tests/python/monitors/test_monitor_stock_institutional.py) |
+| **`stocks`** | `v4.4` | `22:20` / `06:20` (Wave 5) | 40-col | — | 9 regexes (11 fields) | [`test_monitor_stock_institutional.py`](../tests/python/monitors/test_monitor_stock_institutional.py) |
 
 *Enforced continuously by `python3 scripts/ops/verify_gates.py` (`architecture-and-docs` gate: AST Layer 0 + Layer 1 purity, doc link integrity, monitor→spec coverage, `docs/README.md` indexing, and stale stdlib-only claim checks).*
