@@ -12,12 +12,12 @@ Project instructions for coding agents working on `NELP00/daily-market-monitors`
 
 - **Clean Architecture (`docs/architecture/clean-architecture-and-code-standards.md`):** Provider-neutral Layer 0 lives exclusively in `scripts/common/core_analysis/`; Layer 1 lives in `scripts/common/{tauric,adapters,transport,io}/` (ports in `scripts/common/tauric/ports.py`); ops protocols live in `scripts/ops/protocols.py`. `verify_gates.py` enforces L0 purity/provider-neutrality (`INV-CA-9`), L1 inward imports, and exhaustive package classification (`INV-CA-10`).
 - **Coverage Boundary:** Every `scripts/monitors/monitor_*.py` (or its `.j2` template) must end with a domain-specific `### Coverage Boundary — What Free Public Data Cannot Observe` section, asserted by a unit test.
-- **Schedule & Git Hygiene:** Reports use HKT (UTC+8). Daily runs execute via `.github/workflows/daily-monitors-dag.yml` (`22:20 UTC` / `06:20 HKT`), mirrored in `web/server.js`; individual `*-daily-monitor.yml` files stay `workflow_dispatch`-only. Root `.gitignore` ignores `*.csv` (add `!data/<file>.csv` for tracked CSVs). Automated commits use `[skip ci]` + retry loop via `.github/actions/commit-monitor-data/action.yml`; run `git pull --rebase --autostash origin main` before pushing.
+- **Schedule & Git Hygiene:** Reports use HKT (UTC+8). Daily runs execute via `.github/workflows/daily-monitors-dag.yml` (`22:20 UTC` / `06:20 HKT`), mirrored in `web/server.js`; individual `*-daily-monitor.yml` files stay `workflow_dispatch`-only. Monitor workflows sync CSVs/SVGs/reports via `.github/actions/sync-monitor-firestore/action.yml` (not Git); root `.gitignore` ignores `*.csv` (add `!<path>.csv` only for intentionally tracked static CSVs). Run `git pull --rebase --autostash origin main` before pushing.
 
 ## 2. Deployment & Security
 
 - **Cloud Run Starter Tier:** Project `synthetic-ocean-r3zd3`, region `asia-east1`, service `ibkr-portfolio-analyzer` (`https://daily-market-monitors.cloud.run`). Deploy via `--no-build --run-upload` per `DEPLOY.md` (requires an Antigravity session with the Google Cloud plugin connected). Never add a `Dockerfile`, Cloud Build step, or paid GCP resource without explicit user approval.
-- **Secrets:** Never hardcode keys, PATs, or webhooks. Use GitHub Actions secrets (`FINNHUB_API_KEY`, `TAURIC_API_KEY`, `ALERT_WEBHOOK_URL`), server env vars (`GITHUB_TOKEN`, `GITHUB_REPO`, `AUTHORIZED_GITHUB_USERS`), or browser `localStorage` for user PATs.
+- **Secrets:** Never hardcode keys, PATs, or webhooks. Use GitHub Actions secrets (`FINNHUB_API_KEY`, `TAURIC_API_KEY`, `ALERT_WEBHOOK_URL`, `MONITOR_INGEST_TOKEN`), Cloud Run env vars (`DATA_STORE`, `MONITOR_INGEST_TOKEN`, `DASHBOARD_AUTH_USER`, `DASHBOARD_AUTH_PASS`, `GITHUB_TOKEN`, `GITHUB_REPO`, `AUTHORIZED_GITHUB_USERS`), or browser `localStorage` for user PATs.
 - **Doc Integrity:** Preserve unrelated comments, docstrings, and `DEPLOY.md` notes.
 
 ## 3. Gemini API Guidelines
